@@ -1,0 +1,26 @@
+name = "VeriDisclose"
+defaultTargets = ["VeriDisclose", "veridisclose-studio"]
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = false
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+maxSynthPendingDepth = 3
+maxRecDepth = 10000
+
+[[require]]
+name = "VCVio"
+git = "https://github.com/Verified-zkEVM/VCVio"
+rev = "v4.35.0"
+
+[[lean_lib]]
+name = "VeriDisclose"
+
+[[lean_exe]]
+name = "veridisclose-studio"
+root = "VeriDiscloseStudioMain"
+
+[[lean_exe]]
+name = "veridisclose-tests"
+root = "VeriDiscloseTestsMain"

@@ -1,0 +1,502 @@
+/-
+Copyright (c) 2026 Beneficial AI Foundation. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Beneficial AI Foundation
+-/
+
+module
+
+public import Std.Http
+public import VeriDisclose.UI.RenderSVG
+
+/-!
+# `Std.Http` Server and Randomized World Simulation Driver
+
+Serves:
+1. Interactive three-workspace application (`GET /`, `GET /studio`, `POST /api/ui/action`);
+2. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
+3. OS-CSPRNG-driven **Time Arrow** world simulation (`sampleOneWorldTickIO`), discovering roots
+   via `solvePolyWitnessModQ` and generating zero-knowledge proofs, BLS signatures, and signer-free
+   KZG vector-commitment openings over published records.
+-/
+
+@[expose] public section
+
+namespace VeriDisclose.Server
+
+open Std Async Http Server
+open VeriDisclose.Exec
+open VeriDisclose.Wire
+open VeriDisclose.UI
+
+/-- Parse a gate slug (`"and"`, `"or"`, `"not"`, `"after"`, `"thresh"`) into a `GateKind`. -/
+def parseGateSlug (g : String) (deltaHours : Nat := 6) : GateKind :=
+  match g with
+  | "or" => .orGate
+  | "not" => .notGate
+  | "after" => .afterGate (max 1 deltaHours)
+  | "thresh" => .thresholdGate 2
+  | _ => .andGate
+
+/-- Construct the initial studio state with a freshly sampled OS-CSPRNG world record catalog. -/
+def mkInitialStudioStateIO : IO EditorState := do
+  let (kp, ke) ← sampleRandomKzgWorldIO
+  return initialEditorState.update (.resetWorld kp ke)
+
+/-- Sample newly arrived real-world witness events during a **Time Arrow** step (`IO`). -/
+def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
+  let lits := EditorState.allLedgerSignedLits st.ledger
+  let pending := (EditorState.allLedgerAtoms st.ledger).filter fun atom ↦
+    (match atom with | .time _ => false | _ => true) &&
+      !(st.bulletin.any (fun a ↦ a.lit.atom == atom))
+  let mut evs : List WorldEvent := []
+  for atom in pending do
+    match atom with
+    | .time _ | .after _ _ => pure ()
+    | .sig oid tag =>
+        let rb ← IO.getRandomBytes 2
+        let onlyNeg :=
+          lits.any (fun l ↦ l.atom == atom && !l.expected) &&
+            !lits.any (fun l ↦ l.atom == atom && l.expected)
+        if rb[0]!.toNat % 100 < 45 then
+          let pTrue := if onlyNeg then 25 else 75
+          let exp := rb[1]!.toNat % 100 < pTrue
+          evs := evs ++ [.sigEvent oid tag exp]
+    | .snark a2 a1 a0 y =>
+        let rb ← IO.getRandomBytes 2
+        if rb[0]!.toNat % 100 < 48 then
+          match solvePolyWitnessModQ a2 a1 a0 y with
+          | [] =>
+              evs := evs ++ [.snarkNeg a2 a1 a0 y]
+          | w1 :: rest =>
+              let w := if rb[1]!.toNat % 2 == 0 then w1 else rest.headD w1
+              let zkProof ← execProveR1csIO a2 a1 a0 y w
+              evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
+    | .pubWitness kind target =>
+        let rb ← IO.getRandomBytes 2
+        if rb[0]!.toNat % 100 < 52 then
+          match solvePubWitnessBounded kind target with
+          | [] =>
+              if execIsPubWitnessUnsatisfiable kind target then
+                evs := evs ++ [.pubWitnessNeg kind target]
+          | sols =>
+              let pickIdx := rb[1]!.toNat % sols.length
+              let w := sols[pickIdx]?.getD (sols.headD 1)
+              evs := evs ++ [.pubWitnessPos kind target w]
+    | .kzg pid z y =>
+        let rb ← IO.getRandomBytes 1
+        if rb[0]!.toNat % 100 < 52 then
+          evs := evs ++ [.kzgEvent pid z y]
+  return evs
+
+/-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Proofs Chain`,
+`Public Witnesses Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
+def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
+  let pOffer : Policy := .atom (.kzg "offer" 0 250)
+  let pRecov : Policy := .atom (.snark 1 97 1337 7187223491)
+  let pSwap : Policy := .atom (.pubWitness .hashMod 343)
+  let pRelAudit : Policy := .after 360 (.not (.atom (.kzg "audit" 0 0)))
+  let c1 ← sampleDepositCoinsIO pOffer.toNNF
+  let c2 ← sampleDepositCoinsIO pRecov.toNNF
+  let c3 ← sampleDepositCoinsIO pSwap.toNNF
+  let c4 ← sampleDepositCoinsIO pRelAudit.toNNF
+  return .seedDemoSecrets [
+    ("Asset Transfer Key", "Buyout Offer = 250", pOffer, "buyout-transfer-deed-250", c1),
+    ("Emergency Recovery Key", "Recovery Credential", pRecov, "emergency-recovery-vault-key", c2),
+    ("Atomic Swap Key", "Swap Hashlock", pSwap, "htlc-swap-secret-key", c3),
+    ("Exploit Embargo Key", "+6h after Security Audit ≠ 0", pRelAudit, "audit-exploit-advisory-key", c4)
+  ]
+
+/-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions. -/
+def applyClientRequestIO (curState : EditorState) (body : String) : IO EditorState := do
+  match Lean.Json.parse body with
+  | .error _ => return curState
+  | .ok j =>
+      let kind := (j.getObjValAs? String "kind").toOption.getD ""
+      let pathStr := (j.getObjValAs? String "path").toOption.getD "root"
+      let path := parseNodePath pathStr
+      match kind with
+      | "setTab" =>
+          let t := (j.getObjValAs? Nat "tab").toOption.getD 1
+          return curState.update (.setTab t)
+      | "selectSavedPolicy" =>
+          let pid := (j.getObjValAs? String "policyId").toOption.getD ""
+          return curState.update (.selectSavedPolicy pid)
+      | "createNewPolicy" =>
+          let title := (j.getObjValAs? String "title").toOption.getD ""
+          return curState.update (.createNewPolicy title)
+      | "renameActivePolicy" =>
+          let title := (j.getObjValAs? String "title").toOption.getD ""
+          return curState.update (.renameActivePolicy title)
+      | "toggleStructureMode" =>
+          return curState.update .toggleStructureMode
+      | "selectPolicyInstance" =>
+          let iid := (j.getObjValAs? String "instanceId").toOption.getD ""
+          return curState.update (.selectPolicyInstance iid)
+      | "createPolicyInstance" =>
+          let nm := (j.getObjValAs? String "name").toOption.getD ""
+          return curState.update (.createPolicyInstance nm)
+      | "renamePolicyInstance" =>
+          let nm := (j.getObjValAs? String "name").toOption.getD ""
+          return curState.update (.renamePolicyInstance nm)
+      | "selectSecretInstance" =>
+          let iid := (j.getObjValAs? String "instanceId").toOption.getD ""
+          return curState.update (.selectSecretInstance iid)
+      | "instActiveSigAuth" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          return curState.update (.updateInstanceLeaf path (.sig oid blobScopeTag))
+      | "instActiveSig" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          let topic := (j.getObjValAs? String "topic").toOption.getD blobScopeTag
+          return curState.update (.updateInstanceLeaf path (.sig oid topic))
+      | "instActiveTime" =>
+          let ep := max 1 ((j.getObjValAs? Nat "epoch").toOption.getD 1440)
+          return curState.update (.updateInstanceLeaf path (.time ep))
+      | "instActiveAfter" =>
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 360)
+          return curState.update (.updateInstanceAfter path d)
+      | "instLockAfter" =>
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 360)
+          return curState.update (.instantiateLockAfter path d)
+      | "setElapsedDuration" =>
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 1440)
+          return curState.update (.setElapsedDuration d)
+      | "setElapsedTriggerType" =>
+          let pid := (j.getObjValAs? String "policyId").toOption.getD ""
+          return curState.update (.setElapsedTriggerType pid)
+      | "setElapsedTriggerInstance" =>
+          let iid := (j.getObjValAs? String "instanceId").toOption.getD ""
+          return curState.update (.setElapsedTriggerInstance iid)
+      | "elapsedTrigSigAuth" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          return curState.update (.setElapsedTriggerAtom (.sig oid blobScopeTag) false)
+      | "elapsedTrigSig" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          let topic := (j.getObjValAs? String "topic").toOption.getD blobScopeTag
+          return curState.update (.setElapsedTriggerAtom (.sig oid topic) false)
+      | "elapsedTrigKzg" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          let y := (j.getObjValAs? Nat "y").toOption.getD 1
+          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+          return curState.update (.setElapsedTriggerAtom (.kzg pid z y) neg)
+      | "elapsedTrigKzgAuto" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+          return curState.update (.switchElapsedTriggerFeed (.kzg pid z 0) neg)
+      | "switchElapsedTriggerFeed" =>
+          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+          match (j.getObjValAs? String "predKind").toOption with
+          | some pkSlug =>
+              let pk := PubPredKind.ofSlug pkSlug
+              return curState.update (.switchElapsedTriggerFeed (.pubWitness pk 0) false)
+          | none =>
+              let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+              let z := (j.getObjValAs? Nat "z").toOption.getD 0
+              return curState.update (.switchElapsedTriggerFeed (.kzg pid z 0) neg)
+      | "elapsedTrigSnark" =>
+          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
+          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 97
+          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 1337
+          let y := (j.getObjValAs? Nat "y").toOption.getD 7187223491
+          return curState.update (.setElapsedTriggerAtom (.snark a2 a1 a0 y) false)
+      | "elapsedTrigPubWitness" =>
+          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
+          let tgt := (j.getObjValAs? Nat "target").toOption.getD 0
+          return curState.update (.setElapsedTriggerAtom (.pubWitness pk tgt) false)
+      | "instActiveSnark" =>
+          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
+          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 1
+          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 0
+          let y := (j.getObjValAs? Nat "y").toOption.getD 56
+          return curState.update (.updateInstanceLeaf path (.snark a2 a1 a0 y))
+      | "instActivePubWitness" =>
+          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "factor")
+          let tgt := (j.getObjValAs? Nat "target").toOption.getD 0
+          return curState.update (.updateInstanceLeaf path (.pubWitness pk tgt))
+      | "setCommitmentMatch" =>
+          let markEdited := (j.getObjValAs? Bool "onSecretTab").toOption.getD true
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let y := (j.getObjValAs? Nat "y").toOption.getD 0
+          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+          return curState.update (.setCommitmentMatch markEdited pid y neg)
+      | "setCommitmentMatchAuto" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+          return curState.update (.setCommitmentMatch false pid 0 neg)
+      | "instActiveKzg" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          let y := (j.getObjValAs? Nat "y").toOption.getD 0
+          return curState.update (.updateInstanceLeaf path (.kzg pid z y))
+      | "instActiveKzgAuto" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          return curState.update (.switchLeafFeed path (.kzg pid z 0))
+      | "switchLeafFeed" =>
+          match (j.getObjValAs? String "predKind").toOption with
+          | some pkSlug =>
+              let pk := PubPredKind.ofSlug pkSlug
+              return curState.update (.switchLeafFeed path (.pubWitness pk 0))
+          | none =>
+              let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+              let z := (j.getObjValAs? Nat "z").toOption.getD 0
+              return curState.update (.switchLeafFeed path (.kzg pid z 0))
+      | "usePolicyToLock" =>
+          return curState.update .usePolicyToLock
+      | "selectNode" =>
+          return curState.update (.selectNode path)
+      | "closeEditor" =>
+          return curState.update .closeEditor
+      | "addChildLeaf" =>
+          return curState.update (.addChildLeaf path)
+      | "addTimeChild" =>
+          return curState.update (.addTimeChild path)
+      | "addSnarkChild" =>
+          return curState.update (.addSnarkChild path)
+      | "addPubWitnessChild" =>
+          return curState.update (.addPubWitnessChild path)
+      | "addKzgChild" =>
+          return curState.update (.addKzgChild path)
+      | "setGateKind" =>
+          let g := (j.getObjValAs? String "gate").toOption.getD "and"
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 6)
+          return curState.update (.setGateKind path (parseGateSlug g d))
+      | "adjustThreshold" =>
+          let d := (j.getObjValAs? Int "delta").toOption.getD 0
+          return curState.update (.adjustThreshold path d)
+      | "wrapNode" =>
+          let g := (j.getObjValAs? String "gate").toOption.getD "and"
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 6)
+          return curState.update (.wrapNode path (parseGateSlug g d))
+      | "wrapWithTime" =>
+          return curState.update (.wrapWithTime path)
+      | "deleteNode" =>
+          return curState.update (.deleteNode path)
+      | "updateLeafSig" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          let topic := (j.getObjValAs? String "topic").toOption.getD blobScopeTag
+          return curState.update (.updateLeaf path (.sig oid topic))
+      | "updateLeafTime" =>
+          let ep := (j.getObjValAs? Nat "epoch").toOption.getD 5
+          return curState.update (.updateLeaf path (.time ep))
+      | "updateLeafSnark" =>
+          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
+          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 1
+          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 0
+          let y := (j.getObjValAs? Nat "y").toOption.getD 56
+          return curState.update (.updateLeaf path (.snark a2 a1 a0 y))
+      | "updateLeafPubWitness" =>
+          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "factor")
+          let tgt := (j.getObjValAs? Nat "target").toOption.getD 91
+          return curState.update (.updateLeaf path (.pubWitness pk tgt))
+      | "updateLeafKzg" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          let y := (j.getObjValAs? Nat "y").toOption.getD 1
+          return curState.update (.updateLeaf path (.kzg pid z y))
+      | "instLockPubWitness" =>
+          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
+          let tgt := (j.getObjValAs? Nat "target").toOption.getD 343
+          return curState.update (.instantiateLockLeaf path (.pubWitness pk tgt))
+      | "instLockKzgAuto" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          return curState.update (.instantiateLockLeaf path (.kzg pid z 0))
+      | "commitValues" =>
+          let nm := (j.getObjValAs? String "name").toOption.getD ""
+          let rawVals := (j.getObjValAs? (List Nat) "values").toOption.getD [0]
+          let vals := if rawVals.isEmpty then [0] else rawVals.take 6
+          let mode := (j.getObjValAs? String "mode").toOption.getD "policy"
+          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+          let b ← sampleUniformScalarIO
+          let st1 := curState.update (.commitValues nm vals b)
+          let newPid := (st1.kzgEntries.getLast?).map (·.id) |>.getD "trial"
+          let v0 := vals.headD 0
+          if mode == "ledger" then
+            return st1
+          else if mode == "elapsed" then
+            return st1.update (.setElapsedTriggerAtom (.kzg newPid 0 v0) neg)
+          else if mode == "secret" then
+            return st1.update (.setCommitmentMatch true newPid v0 neg)
+          else if mode == "policy_atomic" then
+            return st1.update (.setCommitmentMatch true newPid v0 neg)
+          else
+            return st1.update (.updateInstanceLeaf path (.kzg newPid 0 v0))
+      | "openCommitment" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD ""
+          let zOpt := (j.getObjValAs? Nat "z").toOption
+          return curState.update (.openCommitment pid zOpt)
+      | "registerZkConstraint" =>
+          let title := (j.getObjValAs? String "title").toOption.getD ""
+          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 0
+          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 0
+          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 0
+          let secretW := max 1 ((j.getObjValAs? Nat "secretW").toOption.getD 84211)
+          let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
+          let st1 := curState.update (.registerZkConstraint title a2 a1 a0 secretW)
+          let (a2f, a1f, a0f, yf) :=
+            match st1.zkConstraints.getLast? with
+            | some t => (t.a2, t.a1, t.a0, t.sampleY)
+            | none => (1, 97, 1337, 7187223491)
+          if mode == "ledger" then
+            return st1
+          else if mode == "elapsed" then
+            return st1.update (.setElapsedTriggerAtom (.snark a2f a1f a0f yf) false)
+          else
+            return st1.update (.updateInstanceLeaf path (.snark a2f a1f a0f yf))
+      | "registerPubWitness" =>
+          let title := (j.getObjValAs? String "title").toOption.getD ""
+          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
+          let secretW := max 1 ((j.getObjValAs? Nat "secretW").toOption.getD 137)
+          let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
+          let st1 := curState.update (.registerPubWitness title pk secretW)
+          let (pkf, tgtf) :=
+            match st1.pubWitnessEntries.getLast? with
+            | some p => (p.kind, p.target)
+            | none => (.hashMod, 343)
+          if mode == "ledger" then
+            return st1
+          else if mode == "elapsed" then
+            return st1.update (.setElapsedTriggerAtom (.pubWitness pkf tgtf) false)
+          else
+            return st1.update (.updateInstanceLeaf path (.pubWitness pkf tgtf))
+      | "proveZkConstraint" =>
+          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
+          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 97
+          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 1337
+          let y := (j.getObjValAs? Nat "y").toOption.getD 7187223491
+          match solvePolyWitnessModQ a2 a1 a0 y with
+          | [] =>
+              return curState.update (.emitWorldEventsNow [.snarkNeg a2 a1 a0 y])
+          | w :: _ =>
+              let zkProof ← execProveR1csIO a2 a1 a0 y w
+              return curState.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
+      | "triggerSigNow" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          let tag := (j.getObjValAs? String "tag").toOption.getD blobScopeTag
+          return curState.update (.emitWorldEventsNow [.sigEvent oid tag true])
+      | "triggerPubWitnessNow" =>
+          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
+          let tgt := (j.getObjValAs? Nat "target").toOption.getD 343
+          match (j.getObjValAs? Nat "w").toOption with
+          | some userW =>
+              if evalPubWitnessPred pk tgt userW then
+                return curState.update (.emitWorldEventsNow [.pubWitnessPos pk tgt userW])
+              else
+                let msg :=
+                  s!"Rejected candidate w = {userW}: does not satisfy {formatPubWitnessFormula pk tgt}."
+                return { curState with worldLog := (msg :: curState.worldLog).take 8 }
+          | none =>
+              match solvePubWitnessBounded pk tgt with
+              | [] =>
+                  return curState.update (.emitWorldEventsNow [.pubWitnessNeg pk tgt])
+              | w :: _ =>
+                  return curState.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
+      | "publishCustomRecord" =>
+          let nm := (j.getObjValAs? String "name").toOption.getD ""
+          let v0 := (j.getObjValAs? Nat "v0").toOption.getD 1
+          let v1 := (j.getObjValAs? Nat "v1").toOption.getD 1
+          let v2 := (j.getObjValAs? Nat "v2").toOption.getD 0
+          let v3 := (j.getObjValAs? Nat "v3").toOption.getD 1
+          return curState.update (.publishCustomRecord nm v0 v1 v2 v3)
+      | "selectLockPolicy" =>
+          let pid := (j.getObjValAs? String "policyId").toOption.getD ""
+          return curState.update (.selectLockPolicy pid)
+      | "instLockSig" =>
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
+          let topic := (j.getObjValAs? String "topic").toOption.getD "approve"
+          return curState.update (.instantiateLockLeaf path (.sig oid topic))
+      | "instLockTime" =>
+          let ep := (j.getObjValAs? Nat "epoch").toOption.getD 5
+          return curState.update (.instantiateLockLeaf path (.time ep))
+      | "instLockSnark" =>
+          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
+          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 97
+          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 1337
+          let y := (j.getObjValAs? Nat "y").toOption.getD 7187223491
+          return curState.update (.instantiateLockLeaf path (.snark a2 a1 a0 y))
+      | "instLockKzg" =>
+          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let z := (j.getObjValAs? Nat "z").toOption.getD 0
+          let y := (j.getObjValAs? Nat "y").toOption.getD 1
+          return curState.update (.instantiateLockLeaf path (.kzg pid z y))
+      | "sealSecret" =>
+          let rawName := (j.getObjValAs? String "secretName").toOption.getD ""
+          let rawSec := (j.getObjValAs? String "secret").toOption.getD ""
+          let activeCanvas :=
+            if !curState.lockInstanceId.isEmpty then curState.lockCanvas else curState.canvas
+          let coins ← sampleDepositCoinsIO activeCanvas.toPolicy.toNNF
+          return ((curState.update (.setSecretNameDraft rawName)).update
+            (.setSecretDraft rawSec)).update (.sealSecret coins)
+      | "toggleLedgerPolicy" =>
+          let bid := (j.getObjValAs? String "blobId").toOption.getD ""
+          return curState.update (.toggleLedgerPolicy bid)
+      | "seedDemo" =>
+          let act ← buildSeedDemoActionIO curState
+          return curState.update act
+      | "stepWorld" =>
+          let rawSteps := (j.getObjValAs? Nat "steps").toOption.getD 1
+          let deltaMins := min (max rawSteps 1) 525600
+          let evs ← sampleWorldEventsIO curState
+          return curState.update (.stepWorldBy deltaMins evs)
+      | "replayWorld" =>
+          return curState.update .replayWorld
+      | "resetWorld" =>
+          let (kp, ke) ← sampleRandomKzgWorldIO
+          return curState.update (.resetWorld kp ke)
+      | _ => return curState
+
+/-- Shared HTTP handler holding an `IO.Ref EditorState`. -/
+structure StudioHandler where
+  /-- Mutable reference to the current studio & ledger state. -/
+  stateRef : IO.Ref EditorState
+
+instance : Handler StudioHandler where
+  ResponseBody := Body.Full
+  onRequest self req := do
+    let rawUri := toString req.line.uri
+    let path := (rawUri.splitOn "?").headD "/"
+    match req.line.method, path with
+    | Method.get, "/" | Method.get, "/studio" =>
+        let st ← self.stateRef.get
+        Response.ok
+          |>.header! "Cache-Control" "no-store"
+          |>.html (renderFullStudioPage st)
+    | Method.post, "/api/ui/action" =>
+        let bodyBytes : ByteArray ← req.body.readAll (maximumSize := some 65536)
+        let bodyStr := String.fromUTF8? bodyBytes |>.getD ""
+        let curSt ← self.stateRef.get
+        let nextSt ← applyClientRequestIO curSt bodyStr
+        self.stateRef.set nextSt
+        Response.ok
+          |>.header! "Cache-Control" "no-store"
+          |>.html (renderStudioInner nextSt)
+    | Method.get, "/api/blobs" =>
+        let st ← self.stateRef.get
+        let arr := Lean.Json.arr (st.ledger.toArray.map (fun e ↦ blobToJson e.blob))
+        Response.ok |>.json (Lean.Json.compress arr)
+    | Method.get, "/api/attestations" =>
+        let st ← self.stateRef.get
+        let arr := Lean.Json.arr <| st.bulletin.toArray.map fun (a : ExecAttestation) ↦
+          Lean.Json.mkObj [
+            ("literal", .str a.lit.prettyHuman),
+            ("entityId", .str a.lit.atom.oracleId),
+            ("expected", .bool a.lit.expected),
+            ("witnessPoints", .arr (a.witness.toArray.map (fun pt ↦ .str pt.shortLabel)))
+          ]
+        Response.ok |>.json (Lean.Json.compress arr)
+    | _, _ =>
+        Response.notFound |>.text s!"Not Found: {path}"
+
+/-- Start the VeriDisclose `Std.Http` server on `127.0.0.1:port`. -/
+def runStudioServer (port : UInt16 := 8080) : IO Unit := Async.block do
+  let initSt ← mkInitialStudioStateIO
+  let stateRef ← IO.mkRef initSt
+  let addr : Net.SocketAddress := .v4 ⟨.ofParts 127 0 0 1, port⟩
+  let server ← Server.serve addr { stateRef := stateRef : StudioHandler }
+  IO.println s!"VeriDisclose Studio listening at http://127.0.0.1:{port}"
+  server.waitShutdown
+
+end VeriDisclose.Server

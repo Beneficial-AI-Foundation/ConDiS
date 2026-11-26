@@ -1,0 +1,835 @@
+/-
+Copyright (c) 2026 Beneficial AI Foundation. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Beneficial AI Foundation
+-/
+
+module
+
+public import VeriDisclose.Wire.Codec
+
+/-!
+# Visual Policy Studio, Parameterizer & Live Ledger MVU Model
+
+Organizes `VeriDisclose` into three dedicated workspaces:
+1. **`Policies` (`activeTab = 1`)**: Policy Library dock (starter templates + `+ New Policy`)
+   and interactive SVG Policy Designer using intuitive condition names (`Signature`, `Time`,
+   `Secret Proof`, `Data Check`).
+2. **`Lock Secret` (`activeTab = 2`)**: Select any saved/custom policy, instantiate concrete
+   leaf parameters (`lockCanvas`), and seal a secret onto the public Ledger.
+3. **`Ledger` (`activeTab = 3`)**: Lists all sealed secrets alongside their dependent events,
+   individual event statuses, policy status symbol, and a **Time Arrow** world simulation that
+   advances `t` and provisions real cryptographic witnesses — automatically unlocking secrets
+   inline on the Ledger as soon as their policy is satisfied.
+-/
+
+@[expose] public section
+
+namespace VeriDisclose.UI
+
+open VeriDisclose.Exec
+
+/-- Path of 0-based child indices from the canvas root (`[]` = root node). -/
+abbrev NodePath : Type := List Nat
+
+/-- Format a `NodePath` as a dot-separated string (`"root"` for `[]`, `"0.1.2"` otherwise). -/
+def formatNodePath (path : NodePath) : String :=
+  if path.isEmpty then "root"
+  else String.intercalate "." (path.map toString)
+
+/-- Parse a dot-separated `NodePath` string (`"root"` or `""` -> `[]`). -/
+def parseNodePath (s : String) : NodePath :=
+  let trimmed := s.trimAscii.toString
+  if trimmed.isEmpty || trimmed == "root" then []
+  else (trimmed.splitOn ".").filterMap String.toNat?
+
+/-- Logic gate kind in the visual circuit editor. -/
+inductive GateKind where
+  /-- Conjunction gate (`AND`). -/
+  | andGate
+  /-- Disjunction gate (`OR`). -/
+  | orGate
+  /-- Unary negation inverter (`NOT`). -/
+  | notGate
+  /-- Unary relative-time operator (`AFTER +deltaHours`). -/
+  | afterGate (deltaHours : Nat)
+  /-- `k`-of-`n` threshold gate (`THRESHOLD k`). -/
+  | thresholdGate (k : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Visual policy circuit node rendered on the interactive SVG canvas. -/
+inductive CanvasNode where
+  /-- Atomic leaf condition (`.sig`, `.time`, `.snark`, or `.kzg`). -/
+  | leaf (atom : EventAtom)
+  /-- Logic gate combining child circuit nodes. -/
+  | gate (kind : GateKind) (children : List CanvasNode)
+  deriving Repr, Inhabited
+
+mutual
+
+/-- Structural decidable equality for `CanvasNode`. -/
+def CanvasNode.decEq : (a b : CanvasNode) → Decidable (a = b)
+  | .leaf ax, .leaf ay =>
+      match _root_.decEq ax ay with
+      | isTrue h => isTrue (by rw [h])
+      | isFalse h => isFalse (by intro heq; injection heq with h'; exact h h')
+  | .gate kx xs, .gate ky ys =>
+      match _root_.decEq kx ky, CanvasNode.decEqList xs ys with
+      | isTrue hk, isTrue hxs => isTrue (by rw [hk, hxs])
+      | isFalse hk, _ => isFalse (by intro h; injection h with hk' _; exact hk hk')
+      | _, isFalse hxs => isFalse (by intro h; injection h with _ hxs'; exact hxs hxs')
+  | .leaf _, .gate _ _ | .gate _ _, .leaf _ =>
+      isFalse (by intro h; nomatch h)
+
+/-- Structural decidable equality for `List CanvasNode`. -/
+def CanvasNode.decEqList : (xs ys : List CanvasNode) → Decidable (xs = ys)
+  | [], [] => isTrue rfl
+  | x :: xs, y :: ys =>
+      match CanvasNode.decEq x y, CanvasNode.decEqList xs ys with
+      | isTrue h1, isTrue h2 => isTrue (by rw [h1, h2])
+      | isFalse h1, _ => isFalse (by intro h; injection h with h1' _; exact h1 h1')
+      | _, isFalse h2 => isFalse (by intro h; injection h with _ h2'; exact h2 h2')
+  | [], _ :: _ => isFalse (by intro h; nomatch h)
+  | _ :: _, [] => isFalse (by intro h; nomatch h)
+
+end
+
+instance : DecidableEq CanvasNode := CanvasNode.decEq
+
+namespace CanvasNode
+
+mutual
+
+/-- Boolean structural well-formedness check on a visual `CanvasNode`:
+- `notGate` has exact arity `1`;
+- `andGate` and `orGate` are non-empty;
+- `thresholdGate k` satisfies `1 ≤ k ≤ children.length`. -/
+def wellFormedB : CanvasNode → Bool
+  | .leaf _ => true
+  | .gate .notGate cs => (cs.length == 1) && wellFormedListB cs
+  | .gate (.afterGate _) cs => (cs.length == 1) && wellFormedListB cs
+  | .gate .andGate cs => !cs.isEmpty && wellFormedListB cs
+  | .gate .orGate cs => !cs.isEmpty && wellFormedListB cs
+  | .gate (.thresholdGate k) cs => decide (1 ≤ k ∧ k ≤ cs.length) && wellFormedListB cs
+
+/-- Structural helper checking `wellFormedB` across child nodes. -/
+def wellFormedListB : List CanvasNode → Bool
+  | [] => true
+  | c :: cs => wellFormedB c && wellFormedListB cs
+
+end
+
+/-- Propositional well-formedness invariant `n.WellFormed`. -/
+def WellFormed (n : CanvasNode) : Prop :=
+  n.wellFormedB = true
+
+mutual
+
+/-- Translate a visual `CanvasNode` into its underlying cryptographic `Policy`. -/
+def toPolicy : CanvasNode → Policy
+  | .leaf a => .atom a
+  | .gate .notGate [c] => .not (toPolicy c)
+  | .gate .notGate cs => .not (.and (toPolicyList cs))
+  | .gate (.afterGate d) [c] => .after d (toPolicy c)
+  | .gate (.afterGate d) cs => .after d (.and (toPolicyList cs))
+  | .gate .andGate cs => .and (toPolicyList cs)
+  | .gate .orGate cs => .or (toPolicyList cs)
+  | .gate (.thresholdGate k) cs => .threshold k (toPolicyList cs)
+
+/-- Translate a list of child `CanvasNode`s into `List Policy`. -/
+def toPolicyList : List CanvasNode → List Policy
+  | [] => []
+  | c :: cs => toPolicy c :: toPolicyList cs
+
+end
+
+mutual
+
+/-- Lift a `Policy` onto a visual `CanvasNode` tree. -/
+def ofPolicy : Policy → CanvasNode
+  | .atom a => .leaf a
+  | .not p => .gate .notGate [ofPolicy p]
+  | .after d p => .gate (.afterGate d) [ofPolicy p]
+  | .and ps => .gate .andGate (ofPolicyList ps)
+  | .or ps => .gate .orGate (ofPolicyList ps)
+  | .threshold k ps => .gate (.thresholdGate k) (ofPolicyList ps)
+
+/-- Lift a list of sub-policies onto `List CanvasNode`. -/
+def ofPolicyList : List Policy → List CanvasNode
+  | [] => []
+  | p :: ps => ofPolicy p :: ofPolicyList ps
+
+end
+
+mutual
+
+/-- Direct three-valued visual circuit evaluation over gates and incoming wires. -/
+def evalVisual (env : EventAtom → TriVal) : CanvasNode → TriVal
+  | .leaf a => env a
+  | .gate .notGate [c] => (evalVisual env c).not
+  | .gate .notGate cs =>
+      let vs := evalVisualList env cs
+      (if TriVal.countVal .false vs ≥ 1 then TriVal.false
+       else if TriVal.countVal .true vs ≥ cs.length then TriVal.true
+       else TriVal.unknown).not
+  | .gate (.afterGate d) [c] => evalVisual (fun a ↦ env (.after a d)) c
+  | .gate (.afterGate d) cs =>
+      let vs := evalVisualList (fun a ↦ env (.after a d)) cs
+      if TriVal.countVal .false vs ≥ 1 then .false
+      else if TriVal.countVal .true vs ≥ cs.length then .true
+      else .unknown
+  | .gate .andGate cs =>
+      let vs := evalVisualList env cs
+      if TriVal.countVal .false vs ≥ 1 then .false
+      else if TriVal.countVal .true vs ≥ cs.length then .true
+      else .unknown
+  | .gate .orGate cs =>
+      let vs := evalVisualList env cs
+      if TriVal.countVal .true vs ≥ 1 then .true
+      else if TriVal.countVal .false vs ≥ cs.length then .false
+      else .unknown
+  | .gate (.thresholdGate k) cs =>
+      let vs := evalVisualList env cs
+      if TriVal.countVal .true vs ≥ k then .true
+      else if TriVal.countVal .false vs ≥ cs.length - k + 1 then .false
+      else .unknown
+
+/-- Evaluate a list of visual child nodes. -/
+def evalVisualList (env : EventAtom → TriVal) : List CanvasNode → List TriVal
+  | [] => []
+  | c :: cs => evalVisual env c :: evalVisualList env cs
+
+end
+
+/-- Look up the sub-node at `path` if the path is valid. -/
+def nodeAt? : CanvasNode → NodePath → Option CanvasNode
+  | n, [] => some n
+  | .leaf _, _ :: _ => none
+  | .gate _ cs, idx :: rest =>
+      match cs[idx]? with
+      | none => none
+      | some child => nodeAt? child rest
+
+mutual
+
+/-- Collect `EventAtom`s referenced in a `CanvasNode` tree. -/
+def collectAtoms : CanvasNode → List EventAtom
+  | .leaf a => [a]
+  | .gate _ cs => collectAtomsList cs
+
+/-- Collect atoms across a list of child nodes. -/
+def collectAtomsList : List CanvasNode → List EventAtom
+  | [] => []
+  | c :: cs => collectAtoms c ++ collectAtomsList cs
+
+end
+
+/-- Deduplicated list of `EventAtom`s appearing on the canvas. -/
+def distinctAtoms (n : CanvasNode) : List EventAtom :=
+  (n.collectAtoms).foldl (fun acc a ↦ if acc.contains a then acc else acc ++ [a]) []
+
+mutual
+
+/-- Collect `(NodePath, EventAtom)` for every leaf in DFS order (used by `Lock Secret`
+parameter instantiation). -/
+def collectLeafPathsAux (prefixPath : NodePath) : CanvasNode → List (NodePath × EventAtom)
+  | .leaf a => [(prefixPath, a)]
+  | .gate _ cs => collectLeafPathsList prefixPath 0 cs
+
+/-- Helper collecting `(NodePath, EventAtom)` across sibling subtrees. -/
+def collectLeafPathsList (prefixPath : NodePath) (idx : Nat) :
+    List CanvasNode → List (NodePath × EventAtom)
+  | [] => []
+  | c :: cs =>
+      collectLeafPathsAux (prefixPath ++ [idx]) c ++
+        collectLeafPathsList prefixPath (idx + 1) cs
+
+end
+
+/-- Enumerate all leaf `(path, atom)` pairs in `n`. -/
+def collectLeafPaths (n : CanvasNode) : List (NodePath × EventAtom) :=
+  collectLeafPathsAux [] n
+
+mutual
+
+/-- Collect `(NodePath, deltaHours, childNode)` for every `afterGate` in DFS order. -/
+def collectAfterPathsAux (prefixPath : NodePath) :
+    CanvasNode → List (NodePath × Nat × CanvasNode)
+  | .leaf _ => []
+  | .gate (.afterGate d) (c :: cs) =>
+      (prefixPath, d, c) :: collectAfterPathsList prefixPath 0 (c :: cs)
+  | .gate _ cs => collectAfterPathsList prefixPath 0 cs
+
+/-- Helper collecting `afterGate` entries across sibling subtrees. -/
+def collectAfterPathsList (prefixPath : NodePath) (idx : Nat) :
+    List CanvasNode → List (NodePath × Nat × CanvasNode)
+  | [] => []
+  | c :: cs =>
+      collectAfterPathsAux (prefixPath ++ [idx]) c ++
+        collectAfterPathsList prefixPath (idx + 1) cs
+
+end
+
+/-- Enumerate all `(path, deltaHours, child)` `AFTER` gates in `n`. -/
+def collectAfterPaths (n : CanvasNode) : List (NodePath × Nat × CanvasNode) :=
+  collectAfterPathsAux [] n
+
+/-- Check whether `targetPath` lies strictly beneath an `afterGate` in `root`. -/
+def isUnderAfterGate (root : CanvasNode) (targetPath : NodePath) : Bool :=
+  (List.range targetPath.length).any fun len ↦
+    match root.nodeAt? (targetPath.take len) with
+    | some (.gate (.afterGate _) _) => true
+    | _ => false
+
+mutual
+
+/-- Whether `n` contains any monotonic `.time` or `AFTER` node (cannot be wrapped in `NOT`
+in non-interactive Witness Encryption). -/
+def containsTimeAtom : CanvasNode → Bool
+  | .leaf (.time _) => true
+  | .leaf (.after _ _) => true
+  | .leaf _ => false
+  | .gate (.afterGate _) _ => true
+  | .gate _ cs => containsTimeAtomList cs
+
+/-- List helper for `containsTimeAtom`. -/
+def containsTimeAtomList : List CanvasNode → Bool
+  | [] => false
+  | c :: cs => containsTimeAtom c || containsTimeAtomList cs
+
+end
+
+end CanvasNode
+
+/-! ## Deterministic SVG Circuit Layout -/
+
+/-- Positioned visual node in the rendered SVG circuit diagram. -/
+structure PositionedNode where
+  /-- Tree address from root. -/
+  path : NodePath
+  /-- Horizontal center coordinate in SVG user units. -/
+  cx : Nat
+  /-- Vertical center coordinate in SVG user units. -/
+  cy : Nat
+  /-- Underlying `CanvasNode`. -/
+  node : CanvasNode
+  /-- Evaluated three-valued signal badge shown on the SVG card. -/
+  status : TriVal
+  /-- Whether this node participates in the active minimal witness cut. -/
+  onWitnessCut : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Positioned Bezier wire connecting a parent gate to a child node in SVG. -/
+structure PositionedWire where
+  /-- Parent center X. -/
+  x1 : Nat
+  /-- Parent bottom Y. -/
+  y1 : Nat
+  /-- Child center X. -/
+  x2 : Nat
+  /-- Child top Y. -/
+  y2 : Nat
+  /-- Signal carried by the child onto the parent input pin. -/
+  signal : TriVal
+  /-- Whether this wire lies on the active minimal witness cut. -/
+  highlighted : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Complete positioned SVG scene produced from a `CanvasNode`. -/
+structure CircuitLayout where
+  /-- Total SVG canvas width. -/
+  width : Nat
+  /-- Total SVG canvas height. -/
+  height : Nat
+  /-- Positioned nodes in top-down order. -/
+  nodes : List PositionedNode
+  /-- Positioned Bezier wires connecting gates to inputs. -/
+  wires : List PositionedWire
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Horizontal half-width (in pixels) of a rendered SVG gate or leaf card. -/
+def nodeHalfWidth : CanvasNode → Nat
+  | .leaf _ => 92
+  | .gate (.afterGate _) _ => 64
+  | .gate _ _ => 54
+
+mutual
+
+/-- Vertical pixel span required by a `CanvasNode` subtree in left-to-right circuit layout. -/
+def subtreeSpan : CanvasNode → Nat
+  | .leaf _ => 62
+  | .gate _ cs => max 62 (subtreeSpanList cs)
+
+/-- Sum of vertical spans across sibling subtrees. -/
+def subtreeSpanList : List CanvasNode → Nat
+  | [] => 0
+  | c :: cs => subtreeSpan c + subtreeSpanList cs
+
+end
+
+mutual
+
+/-- Maximum tree depth (`1` for a single leaf). -/
+def treeDepth : CanvasNode → Nat
+  | .leaf _ => 1
+  | .gate _ cs => 1 + treeDepthList cs
+
+/-- Maximum depth across sibling subtrees. -/
+def treeDepthList : List CanvasNode → Nat
+  | [] => 0
+  | c :: cs => max (treeDepth c) (treeDepthList cs)
+
+end
+
+mutual
+
+/-- Check whether any leaf in a subtree belongs to the active minimal witness cut `cutAtoms`. -/
+def touchesCut (cutAtoms : List EventAtom) : CanvasNode → Bool
+  | .leaf a => cutAtoms.contains a
+  | .gate (.afterGate d) cs =>
+      let innerCut := cutAtoms.filterMap fun a ↦
+        match a with
+        | .after base d' => if d' == d then some base else none
+        | _ => none
+      touchesCutList (cutAtoms ++ innerCut) cs
+  | .gate _ cs => touchesCutList cutAtoms cs
+
+/-- Check whether any sibling touches `cutAtoms`. -/
+def touchesCutList (cutAtoms : List EventAtom) : List CanvasNode → Bool
+  | [] => false
+  | c :: cs => touchesCut cutAtoms c || touchesCutList cutAtoms cs
+
+end
+
+mutual
+
+/-- Recursively assign left-to-right `(cx, cy)` coordinates, signal status, and directional
+wires for a subtree. -/
+def layoutSubtree (env : EventAtom → TriVal) (cutAtoms : List EventAtom) (maxD : Nat)
+    (path : NodePath) (topY depth : Nat) :
+    CanvasNode → (Nat × Nat × TriVal × Bool × List PositionedNode × List PositionedWire)
+  | n@(.leaf _) =>
+      let span := subtreeSpan n
+      let cx := 114
+      let cy := topY + span / 2
+      let st := n.evalVisual env
+      let onCut := touchesCut cutAtoms n
+      let pnode : PositionedNode :=
+        { path := path, cx := cx, cy := cy, node := n, status := st, onWitnessCut := onCut }
+      (cx + nodeHalfWidth n, cy, st, onCut, [pnode], [])
+  | n@(.gate _ cs) =>
+      let span := subtreeSpan n
+      let gateCol := (maxD - 2) - depth
+      let cx := 314 + gateCol * 168
+      let cy := topY + span / 2
+      let st := n.evalVisual env
+      let onCut := st == .true && touchesCut cutAtoms n
+      let (_, childInfos, childNodes, childWires) :=
+        layoutChildren env cutAtoms maxD path 0 topY (depth + 1) cs
+      let parentLeftX := cx - nodeHalfWidth n
+      let inWires := childInfos.map fun (cRightX, ccy, cst, childCut) ↦ {
+        x1 := cRightX
+        y1 := ccy
+        x2 := parentLeftX - 3
+        y2 := cy
+        signal := cst
+        highlighted := onCut && childCut
+      }
+      let pnode : PositionedNode :=
+        { path := path, cx := cx, cy := cy, node := n, status := st, onWitnessCut := onCut }
+      (cx + nodeHalfWidth n, cy, st, onCut, pnode :: childNodes, inWires ++ childWires)
+
+/-- Lay out sibling subtrees top-to-bottom starting at `curY`. -/
+def layoutChildren (env : EventAtom → TriVal) (cutAtoms : List EventAtom) (maxD : Nat)
+    (parentPath : NodePath) (idx curY depth : Nat) :
+    List CanvasNode →
+      (Nat × List (Nat × Nat × TriVal × Bool) × List PositionedNode × List PositionedWire)
+  | [] => (curY, [], [], [])
+  | c :: cs =>
+      let cSpan := subtreeSpan c
+      let (cRightX, ccy, cst, cCut, cNodes, cWires) :=
+        layoutSubtree env cutAtoms maxD (parentPath ++ [idx]) curY depth c
+      let (endY, restInfos, restNodes, restWires) :=
+        layoutChildren env cutAtoms maxD parentPath (idx + 1) (curY + cSpan) depth cs
+      (endY, (cRightX, ccy, cst, cCut) :: restInfos, cNodes ++ restNodes, cWires ++ restWires)
+
+end
+
+/-- Compute the complete left-to-right positioned SVG layout for `root`, including the final
+output wire feeding into the `Secret` node on the right (`x ∈ [width - 68, width - 22]`). -/
+def computeLayout (env : EventAtom → TriVal) (cutAtoms : List EventAtom)
+    (root : CanvasNode) : CircuitLayout :=
+  let maxD := treeDepth root
+  let padY := 18
+  let totalH := max 98 (subtreeSpan root + padY * 2)
+  let startY := (totalH - subtreeSpan root) / 2
+  let (rootRightX, rootCy, rootSt, _, nodes, wires) :=
+    layoutSubtree env cutAtoms maxD [] startY 0 root
+  let secretLeftX := rootRightX + 50
+  let secretW := 46
+  let totalW := secretLeftX + secretW + 22
+  let secretWire : PositionedWire := {
+    x1 := rootRightX
+    y1 := rootCy
+    x2 := secretLeftX - 3
+    y2 := rootCy
+    signal := rootSt
+    highlighted := rootSt == .true
+  }
+  { width := totalW, height := totalH, nodes := nodes, wires := wires ++ [secretWire] }
+
+/-! ## Saved Policy Library, Sealed Ledger Entries, and World Simulation Events -/
+
+/-- Named policy template stored in the user's Policy Library (starter or custom). -/
+structure SavedPolicy where
+  /-- Unique policy template slug (`"single_sig"`, `"custom_1"`, etc.). -/
+  id : String
+  /-- Intuitive human-readable template name. -/
+  title : String
+  /-- Canonical template `Policy` structure (`WellFormed` invariant). -/
+  policy : Policy
+  /-- Whether created by the user (`true`) or preloaded (`false`). -/
+  isCustom : Bool := false
+  deriving DecidableEq, Inhabited
+
+/-- Named concrete instance of a Policy Template (`templateId`), selectable in `Secret`. -/
+structure PolicyInstance where
+  /-- Unique instance slug (`"inst_sig_board"`, `"inst_custom_1"`, etc.). -/
+  id : String
+  /-- Parent template `SavedPolicy.id`. -/
+  templateId : String
+  /-- Concise human-readable instance name (`"Board Approval"`, `"Factor of 91"`, etc.). -/
+  name : String
+  /-- Concrete instantiated `Policy` (`WellFormed` invariant). -/
+  policy : Policy
+  deriving DecidableEq, Inhabited
+
+/-- Sealed secret record on the public `Ledger`, automatically unlocked once its policy holds. -/
+structure LedgerEntry where
+  /-- User-assigned name of the sealed secret (`e.g. "Q4 Financial Report"`). -/
+  secretName : String
+  /-- Human-readable name of the policy under which this secret was sealed. -/
+  policyName : String
+  /-- Cryptographic `ExecServerBlob` stored on the untrusted ledger. -/
+  blob : ExecServerBlob
+  /-- Populated automatically when `execDisclose` recovers the secret and passes verification. -/
+  unlockedProof? : Option ExecDisclosureProof := none
+  /-- Result of public `execVerifyDisclosure` on `unlockedProof?`. -/
+  verified : Bool := false
+  /-- World time `t` when the secret unlocked. -/
+  unlockedAt? : Option Nat := none
+  deriving DecidableEq, Inhabited
+
+/-- Browsable polynomial template `a₂·w² + a₁·w + a₀ = y` for `Witness Proof` conditions. -/
+structure WitnessPolyTemplate where
+  /-- Template slug. -/
+  id : String
+  /-- Short human-readable template name (used on buttons). -/
+  title : String
+  /-- Mathematical formula label. -/
+  formula : String
+  /-- Quadratic coefficient `a₂`. -/
+  a2 : Nat
+  /-- Linear coefficient `a₁`. -/
+  a1 : Nat
+  /-- Constant coefficient `a₀`. -/
+  a0 : Nat
+  /-- Default solvable target output `y`. -/
+  sampleY : Nat
+  /-- Sample input/output pairs shown in the details drawer. -/
+  hint : String
+  deriving DecidableEq, Inhabited
+
+/-- Catalog of public polynomial statements `P(w) ≡ y (mod q)` on the `Private Proofs Chain`. -/
+def witnessPolyTemplates : List WitnessPolyTemplate := [
+  { id := "salted_cred", title := "Recovery Credential", formula := "w² + 97w + 1337",
+    a2 := 1, a1 := 97, a0 := 1337,
+    sampleY := 7187223491, hint := "Secret recovery key w (proven in zero knowledge)" },
+  { id := "rabin_pass", title := "Beneficiary Passcode", formula := "w² + w",
+    a2 := 1, a1 := 1, a0 := 0,
+    sampleY := 1749539756, hint := "Secret claimant passcode w (proven in zero knowledge)" },
+  { id := "keyed_token", title := "Auditor Credential", formula := "2w² + 19w + 257",
+    a2 := 2, a1 := 19, a0 := 257,
+    sampleY := 2036336865, hint := "Secret authorization token w (proven in zero knowledge)" }
+]
+
+/-- Clean mathematical statement for a `Public Witness` condition `(kind, target)`. -/
+def formatPubWitnessFormula (kind : PubPredKind) (target : Nat) : String :=
+  match kind with
+  | .hashMod => s!"SHA-256(w) mod 1000 = {target % 1000}"
+  | .discreteLog => s!"5^w mod 65537 = {target % 65537}"
+  | .factor => s!"1 < w < {target} ∧ w divides {target}"
+  | .powNonce => s!"SHA-256(\"{target}:\" ∥ w) < 2^247"
+
+/-- Public mathematical statement `R(target, w)` registered on the `Public Witnesses Chain`
+(unlocked when `w` is publicly revealed in plaintext on the Ledger). -/
+structure PublicWitnessTemplate where
+  /-- Entry slug (`"pw_hash"`, `"pw_dlog"`, etc.). -/
+  id : String
+  /-- Short human-readable title shown on chain pills and dropdowns. -/
+  title : String
+  /-- Underlying computable predicate kind. -/
+  kind : PubPredKind
+  /-- Public target parameter (`y`, composite `N`, or challenge seed). -/
+  target : Nat
+  /-- Mathematical relation label displayed in monospace. -/
+  formula : String
+  /-- Concise plain-English explanation of how this witness works. -/
+  hint : String
+  deriving DecidableEq, Inhabited
+
+/-- Starter public statements on the `Public Witnesses Chain`. -/
+def pubWitnessTemplates : List PublicWitnessTemplate := [
+  { id := "pw_hash"
+    title := "Swap Hashlock"
+    kind := .hashMod
+    target := 343
+    formula := formatPubWitnessFormula .hashMod 343
+    hint := "Hashlock preimage: reveal integer w whose SHA-256 tag mod 1000 equals 343" },
+  { id := "pw_dlog"
+    title := "Discrete-Log Lock"
+    kind := .discreteLog
+    target := 48694
+    formula := formatPubWitnessFormula .discreteLog 48694
+    hint := "Exponent puzzle in F_65537*: reveal w such that 5^w ≡ 48694 (mod 65537)" },
+  { id := "pw_factor"
+    title := "Factoring Bounty"
+    kind := .factor
+    target := 2021
+    formula := formatPubWitnessFormula .factor 2021
+    hint := "Composite factoring: reveal any nontrivial divisor w of N = 2021" },
+  { id := "pw_pow"
+    title := "PoW Challenge"
+    kind := .powNonce
+    target := 7
+    formula := formatPubWitnessFormula .powNonce 7
+    hint := "Open proof-of-work puzzle: reveal nonce w giving ≥ 9 leading zero hash bits" }
+]
+
+/-- Real-world witness event arising during a randomized **Time Arrow** tick (`stepWorld`). -/
+inductive WorldEvent where
+  /-- Signer `oid` attests `(tag, expected)`. -/
+  | sigEvent (oid : OracleId) (tag : String) (expected : Bool)
+  /-- Network prover submits a zero-knowledge proof `zkProof` for `a₂w²+a₁w+a₀=y` (without `w`). -/
+  | snarkPos (a2 a1 a0 y : Nat) (zkProof : ExecR1csZkProof)
+  /-- Network auditor certifies `a₂w²+a₁w+a₀=y` has no root in `𝔽_q`. -/
+  | snarkNeg (a2 a1 a0 y : Nat)
+  /-- Solver publicly reveals `w : Nat` satisfying computable predicate `(kind, target)`. -/
+  | pubWitnessPos (kind : PubPredKind) (target w : Nat)
+  /-- Auditor certifies `(kind, target)` has no witness on its domain. -/
+  | pubWitnessNeg (kind : PubPredKind) (target : Nat)
+  /-- Data availability node publishes signer-free KZG witness for `polyId(z)` vs `y`. -/
+  | kzgEvent (polyId : String) (z : Nat) (y : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Directory of registered public-key authorities (`pk₁ .. pk₃`) plus protocol verifiers. -/
+def defaultOracles : List ExecOracleKey := [
+  mkDemoOracle "pk1" "Governance Board (pk₁)",
+  mkDemoOracle "pk2" "Security Auditor (pk₂)",
+  mkDemoOracle "pk3" "Price Oracle (pk₃)",
+  mkDemoOracle timeBeaconId "Time",
+  mkDemoOracle zkVerifierId "Private Proof Verifier",
+  mkDemoOracle pubWitnessId "Public Witness Verifier",
+  mkDemoOracle relTimeId "Relative Time Verifier",
+  mkDemoOracle logAuthorityId "Timestamp Log"
+]
+
+/-- Compact authority role name used inside 184px SVG leaf cards so labels never overflow. -/
+def authoritySvgName : OracleId → String
+  | "pk1" => "Board"
+  | "pk2" => "Auditor"
+  | "pk3" => "Oracle"
+  | other => other
+
+/-- Compact key label (`Board (pk₁)`, `Auditor (pk₂)`, `Oracle (pk₃)`) displayed inside `SIGN`
+cards when signing the secret lock itself. -/
+def authorityKeyBadge : OracleId → String
+  | "pk1" => "Board (pk₁)"
+  | "pk2" => "Auditor (pk₂)"
+  | "pk3" => "Oracle (pk₃)"
+  | other => other
+
+/-- Only the operational public-key signer entities (`pk₁, pk₂, pk₃`). -/
+def signerOracles (oracles : List ExecOracleKey) : List ExecOracleKey :=
+  oracles.filter (fun o ↦
+    o.id != timeBeaconId && o.id != zkVerifierId && o.id != pubWitnessId &&
+      o.id != relTimeId && o.id != logAuthorityId)
+
+/-- Default policy template used when clicking `+ New`. -/
+def defaultNewPolicy : Policy :=
+  .and [.atom (.sig "pk1" blobScopeTag), .atom (.time 1440)]
+
+/-- Reusable starter **Policies** (templates) in `1. Policies`. -/
+def starterPolicies : List SavedPolicy := [
+  { id := "single_sig"
+    title := "Single Signature"
+    policy := .atom (.sig "pk1" blobScopeTag) },
+  { id := "timelock"
+    title := "Elapsed Time"
+    policy := .atom (.time 1440) },
+  { id := "data_check"
+    title := "Commitment Match"
+    policy := .atom (.kzg "trial" 0 1) },
+  { id := "secret_proof"
+    title := "Private Proof"
+    policy := .atom (.snark 1 97 1337 7187223491) },
+  { id := "pub_witness"
+    title := "Public Witness"
+    policy := .atom (.pubWitness .hashMod 343) },
+  { id := "relative_time"
+    title := "Relative Time"
+    policy := .after 360 (.atom (.sig "pk1" blobScopeTag)) },
+  { id := "htlc_swap"
+    title := "Witness-Locked Swap"
+    policy := .or [
+      .and [
+        .atom (.sig "pk1" blobScopeTag),
+        .atom (.pubWitness .hashMod 343)
+      ],
+      .atom (.time 1440)
+    ] },
+  { id := "escrow_timeout"
+    title := "Escrow with Timeout"
+    policy := .or [
+      .and [
+        .atom (.sig "pk1" blobScopeTag),
+        .atom (.sig "pk2" blobScopeTag)
+      ],
+      .and [
+        .atom (.time 1440),
+        .not (.atom (.sig "pk3" blobScopeTag))
+      ]
+    ] },
+  { id := "dead_man_switch"
+    title := "Dead-Man Switch"
+    policy := .and [
+      .after 360 (.atom (.sig "pk1" blobScopeTag)),
+      .not (.atom (.sig "pk2" blobScopeTag))
+    ] },
+  { id := "multi_factor"
+    title := "Multi-Factor Release"
+    policy := .and [
+      .atom (.time 1440),
+      .or [
+        .atom (.kzg "trial" 0 1),
+        .atom (.snark 1 97 1337 7187223491)
+      ]
+    ] }
+]
+
+/-- Zero pre-baked trivial instances: policies are instantiated on the fly directly inside
+`Lock Secret` (or from live `Commitments` and `ZK Constraints` on the `Ledger`). -/
+def starterInstances : List PolicyInstance := []
+
+/-- Deduplicate a list of `SignedLit`s while preserving first-seen order. -/
+def distinctSignedLits (ls : List SignedLit) : List SignedLit :=
+  ls.foldl (fun acc l ↦ if acc.contains l then acc else acc ++ [l]) []
+
+/-- Complete verified MVU state for the two-panel `VeriDisclose` application
+(`1. Lock Secret` · `2. Ledger`). -/
+structure EditorState where
+  /-- Active workspace tab (`1` = Lock Secret, `2` = Ledger). -/
+  activeTab : Nat := 1
+  /-- Policy Templates library (starter + custom). -/
+  savedPolicies : List SavedPolicy := starterPolicies
+  /-- Optional named Policy Instances (empty by default; templates are edited on the fly). -/
+  policyInstances : List PolicyInstance := starterInstances
+  /-- Monotonic counter for naming newly created custom templates & instances. -/
+  nextCustomIdx : Nat := 1
+  /-- Currently selected template ID on `1. Lock Secret`. -/
+  activePolicyId : String
+  /-- Currently selected instance ID (`""` when editing templates on the fly). -/
+  activeInstanceId : String
+  /-- Editable title draft for the active template on `1. Lock Secret`. -/
+  policyNameDraft : String
+  /-- Whether `1. Lock Secret` is currently editing gate/class structure (`true`) or leaf parameters (`false`). -/
+  structureMode : Bool := false
+  /-- Visual circuit tree displayed on `1. Lock Secret` (`WellFormed` invariant). -/
+  canvas : CanvasNode
+  /-- Selected node path on `canvas` (`nodeAt?` resolves invariant). -/
+  selectedPath : NodePath
+  /-- Whether the inline structure bar on `1. Lock Secret` is open. -/
+  editingOpen : Bool := true
+  /-- Whether the live draft has concrete parameter edits (`true`). -/
+  draftDirty : Bool := false
+  /-- Leaf `NodePath`s whose numeric target (`y` or `N`) has been explicitly entered by the user. -/
+  editedValuePaths : List NodePath := []
+  /-- Optional saved `PolicyInstance.id` currently selected in `After Event`. -/
+  elapsedTriggerInstId : String := ""
+  /-- Optional `PolicyInstance.id` when sealing from an explicit saved instance (`""` = seal `canvas` directly). -/
+  lockInstanceId : String
+  /-- Parent template ID of `lockCanvas`. -/
+  lockPolicyId : String
+  /-- Display name of `lockCanvas`. -/
+  lockPolicyName : String
+  /-- Secondary lock canvas (`WellFormed` invariant). -/
+  lockCanvas : CanvasNode
+  /-- Public name/label input for the secret being locked on `1. Lock Secret`. -/
+  secretNameDraft : String := ""
+  /-- Confidential secret plaintext input on `1. Lock Secret`. -/
+  secretDraft : String := ""
+  /-- Registered signer keys + `Time` + `Private Proof` + `Public Witness` verifiers. -/
+  oracles : List ExecOracleKey := defaultOracles
+  /-- Public KZG SRS parameters (signer-free Commitment Match WE). -/
+  kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1
+  /-- Published KZG-committed blobs on the `Commitments Chain`. -/
+  kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2
+  /-- Public polynomial statements `P(w) ≡ y (mod q)` on the `Private Proofs Chain`. -/
+  zkConstraints : List WitnessPolyTemplate := witnessPolyTemplates
+  /-- Public mathematical statements `R(target, w)` on the `Public Witnesses Chain`. -/
+  pubWitnessEntries : List PublicWitnessTemplate := pubWitnessTemplates
+  /-- Current world clock `t` driven by the Time Arrow on `Ledger`. -/
+  currentTime : Nat := 0
+  /-- Public bulletin of verified leaf witnesses/attestations in the world. -/
+  bulletin : List ExecAttestation := []
+  /-- Append-only Timestamp Log inclusion receipts `(lit, r₀, sig)` across all event classes. -/
+  inclusionLog : List ExecInclusionReceipt := []
+  /-- Publicly revealed witness numbers `(atom, w)` published when `Public Witness` conditions fire. -/
+  revealedWitnesses : List (EventAtom × Nat) := []
+  /-- Concise log of recent events in the shared world. -/
+  worldLog : List String := []
+  /-- Sealed secrets on the public `Secrets` chain (newest first). -/
+  ledger : List LedgerEntry := []
+  /-- `blobId`s whose Policy Tree visualization is currently expanded on `Ledger`. -/
+  expandedBlobIds : List String := []
+  deriving Inhabited
+
+/-- Pure initial `EditorState` starting on `1. Lock Secret`. -/
+def initialEditorState : EditorState :=
+  let firstTpl := starterPolicies.headD
+    { id := "single_sig", title := "Single Signature", policy := defaultNewPolicy }
+  let tplCanvas := CanvasNode.ofPolicy firstTpl.policy
+  { activeTab := 1
+    savedPolicies := starterPolicies
+    policyInstances := starterInstances
+    nextCustomIdx := 1
+    activePolicyId := firstTpl.id
+    activeInstanceId := ""
+    policyNameDraft := firstTpl.title
+    structureMode := false
+    canvas := tplCanvas
+    selectedPath := []
+    editingOpen := true
+    draftDirty := false
+    editedValuePaths := []
+    elapsedTriggerInstId := ""
+    lockInstanceId := ""
+    lockPolicyId := firstTpl.id
+    lockPolicyName := firstTpl.title
+    lockCanvas := tplCanvas
+    secretNameDraft := ""
+    secretDraft := ""
+    oracles := defaultOracles
+    kzgParams := defaultKzgRegistry.1
+    kzgEntries := defaultKzgRegistry.2
+    zkConstraints := witnessPolyTemplates
+    pubWitnessEntries := pubWitnessTemplates
+    currentTime := 0
+    bulletin := []
+    inclusionLog := []
+    revealedWitnesses := []
+    worldLog := []
+    ledger := []
+    expandedBlobIds := [] }
+
+end VeriDisclose.UI
