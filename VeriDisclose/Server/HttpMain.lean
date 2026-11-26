@@ -107,8 +107,67 @@ def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
     ("Exploit Embargo Key", "+6h after Security Audit ≠ 0", pRelAudit, "audit-exploit-advisory-key", c4)
   ]
 
-/-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions. -/
-def applyClientRequestIO (curState : EditorState) (body : String) : IO EditorState := do
+/-- Drop the notice left by the previous action. -/
+def clearNotice (st : EditorState) : EditorState :=
+  { st with notice := "", noticeIsError := false }
+
+/-- Attach a one-line notice to `st`, shown under the top bar until the next action. -/
+def withNotice (st : EditorState) (msg : String) (isError : Bool := true) : EditorState :=
+  { st with notice := msg, noticeIsError := isError }
+
+/-- Notice shown when a message names a chain entry or a secret that is not (or no longer) there. -/
+def missingEntryNotice : String :=
+  "That entry is not on the Ledger any more. Pick another one."
+
+/-- `Private Proof` chain entry named by the JSON field `zkId` (`"__first__"` is the first entry).
+Statements are named by entry id so their numbers never pass through the browser. -/
+def resolveZk (st : EditorState) (j : Lean.Json) : Option WitnessPolyTemplate :=
+  match (j.getObjValAs? String "zkId").toOption with
+  | some "__first__" => st.zkConstraints.head?
+  | some zid => st.zkConstraints.find? (·.id == zid)
+  | none => none
+
+/-- `Public Witness` chain entry named by the JSON field `pwId` (`"__first__"` is the first entry). -/
+def resolvePw (st : EditorState) (j : Lean.Json) : Option PublicWitnessTemplate :=
+  match (j.getObjValAs? String "pwId").toOption with
+  | some "__first__" => st.pubWitnessEntries.head?
+  | some pid => st.pubWitnessEntries.find? (·.id == pid)
+  | none => none
+
+/-- Literal number `lit` (in `distinctSignedLits` order) of the secret stored under `blobId`. Buttons
+on a secret name their condition this way, so they always act on that secret's own statement. -/
+def resolveLedgerLit (st : EditorState) (j : Lean.Json) : Option SignedLit := do
+  let bid ← (j.getObjValAs? String "blobId").toOption
+  let idx ← (j.getObjValAs? Nat "lit").toOption
+  let entry ← st.ledger.find? (·.blob.blobId == bid)
+  (distinctSignedLits entry.blob.policy.toNNF.leafLiterals)[idx]?
+
+/-- Display title of the `Public Witness` statement `(pk, tgt)`: its chain entry title when listed. -/
+def pubWitnessTitle (st : EditorState) (pk : PubPredKind) (tgt : Nat) : String :=
+  match st.pubWitnessEntries.find? (fun p ↦ p.kind == pk && p.target == tgt) with
+  | some p => p.title
+  | none => pk.describe tgt
+
+/-- Reveal a public witness for `(pk, tgt)`: check `userW?` when one is given, otherwise let the
+simulated solver search the bounded domain. A refused candidate becomes a notice and changes nothing
+in the shared world. -/
+def revealPubWitness (st : EditorState) (pk : PubPredKind) (tgt : Nat) (userW? : Option Nat) :
+    EditorState :=
+  match userW? with
+  | some userW =>
+      if evalPubWitnessPred pk tgt userW then
+        st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt userW])
+      else
+        withNotice st s!"{userW} does not unlock {pubWitnessTitle st pk tgt}. Nothing was revealed."
+  | none =>
+      match solvePubWitnessBounded pk tgt with
+      | [] => st.update (.emitWorldEventsNow [.pubWitnessNeg pk tgt])
+      | w :: _ => st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
+
+/-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions.
+The notice of the previous action is dropped first; a refused action sets a new one. -/
+def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorState := do
+  let curState := clearNotice prevState
   match Lean.Json.parse body with
   | .error _ => return curState
   | .ok j =>
@@ -196,25 +255,26 @@ def applyClientRequestIO (curState : EditorState) (body : String) : IO EditorSta
               let z := (j.getObjValAs? Nat "z").toOption.getD 0
               return curState.update (.switchElapsedTriggerFeed (.kzg pid z 0) neg)
       | "elapsedTrigSnark" =>
-          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
-          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 97
-          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 1337
-          let y := (j.getObjValAs? Nat "y").toOption.getD 7187223491
-          return curState.update (.setElapsedTriggerAtom (.snark a2 a1 a0 y) false)
+          match resolveZk curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some t =>
+              return curState.update
+                (.setElapsedTriggerAtom (.snark t.a2 t.a1 t.a0 t.sampleY) false)
       | "elapsedTrigPubWitness" =>
-          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
-          let tgt := (j.getObjValAs? Nat "target").toOption.getD 0
-          return curState.update (.setElapsedTriggerAtom (.pubWitness pk tgt) false)
+          match resolvePw curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some p =>
+              return curState.update (.setElapsedTriggerAtom (.pubWitness p.kind p.target) false)
       | "instActiveSnark" =>
-          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
-          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 1
-          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 0
-          let y := (j.getObjValAs? Nat "y").toOption.getD 56
-          return curState.update (.updateInstanceLeaf path (.snark a2 a1 a0 y))
+          match resolveZk curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some t =>
+              return curState.update (.updateInstanceLeaf path (.snark t.a2 t.a1 t.a0 t.sampleY))
       | "instActivePubWitness" =>
-          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "factor")
-          let tgt := (j.getObjValAs? Nat "target").toOption.getD 0
-          return curState.update (.updateInstanceLeaf path (.pubWitness pk tgt))
+          match resolvePw curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some p =>
+              return curState.update (.updateInstanceLeaf path (.pubWitness p.kind p.target))
       | "setCommitmentMatch" =>
           let markEdited := (j.getObjValAs? Bool "onSecretTab").toOption.getD true
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
@@ -282,15 +342,15 @@ def applyClientRequestIO (curState : EditorState) (body : String) : IO EditorSta
           let ep := (j.getObjValAs? Nat "epoch").toOption.getD 5
           return curState.update (.updateLeaf path (.time ep))
       | "updateLeafSnark" =>
-          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
-          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 1
-          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 0
-          let y := (j.getObjValAs? Nat "y").toOption.getD 56
-          return curState.update (.updateLeaf path (.snark a2 a1 a0 y))
+          match resolveZk curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some t =>
+              return curState.update (.updateLeaf path (.snark t.a2 t.a1 t.a0 t.sampleY))
       | "updateLeafPubWitness" =>
-          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "factor")
-          let tgt := (j.getObjValAs? Nat "target").toOption.getD 91
-          return curState.update (.updateLeaf path (.pubWitness pk tgt))
+          match resolvePw curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some p =>
+              return curState.update (.updateLeaf path (.pubWitness p.kind p.target))
       | "updateLeafKzg" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
@@ -363,37 +423,39 @@ def applyClientRequestIO (curState : EditorState) (body : String) : IO EditorSta
           else
             return st1.update (.updateInstanceLeaf path (.pubWitness pkf tgtf))
       | "proveZkConstraint" =>
-          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
-          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 97
-          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 1337
-          let y := (j.getObjValAs? Nat "y").toOption.getD 7187223491
-          match solvePolyWitnessModQ a2 a1 a0 y with
-          | [] =>
-              return curState.update (.emitWorldEventsNow [.snarkNeg a2 a1 a0 y])
-          | w :: _ =>
-              let zkProof ← execProveR1csIO a2 a1 a0 y w
-              return curState.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
+          match resolveZk curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some t =>
+              match solvePolyWitnessModQ t.a2 t.a1 t.a0 t.sampleY with
+              | [] =>
+                  return curState.update
+                    (.emitWorldEventsNow [.snarkNeg t.a2 t.a1 t.a0 t.sampleY])
+              | w :: _ =>
+                  let zkProof ← execProveR1csIO t.a2 t.a1 t.a0 t.sampleY w
+                  return curState.update
+                    (.emitWorldEventsNow [.snarkPos t.a2 t.a1 t.a0 t.sampleY zkProof])
       | "triggerSigNow" =>
           let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
           let tag := (j.getObjValAs? String "tag").toOption.getD blobScopeTag
           return curState.update (.emitWorldEventsNow [.sigEvent oid tag true])
       | "triggerPubWitnessNow" =>
-          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
-          let tgt := (j.getObjValAs? Nat "target").toOption.getD 343
-          match (j.getObjValAs? Nat "w").toOption with
-          | some userW =>
-              if evalPubWitnessPred pk tgt userW then
-                return curState.update (.emitWorldEventsNow [.pubWitnessPos pk tgt userW])
-              else
-                let msg :=
-                  s!"Rejected candidate w = {userW}: does not satisfy {formatPubWitnessFormula pk tgt}."
-                return { curState with worldLog := (msg :: curState.worldLog).take 8 }
-          | none =>
-              match solvePubWitnessBounded pk tgt with
-              | [] =>
-                  return curState.update (.emitWorldEventsNow [.pubWitnessNeg pk tgt])
-              | w :: _ =>
-                  return curState.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
+          match resolvePw curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some p =>
+              return revealPubWitness curState p.kind p.target (j.getObjValAs? Nat "w").toOption
+      | "actOnSecretLit" =>
+          match resolveLedgerLit curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some lit =>
+              let base := match lit.atom with
+                | .after inner _ => inner
+                | other => other
+              match base with
+              | .sig oid tag =>
+                  return curState.update (.emitWorldEventsNow [.sigEvent oid tag true])
+              | .pubWitness pk tgt =>
+                  return revealPubWitness curState pk tgt none
+              | _ => return curState
       | "publishCustomRecord" =>
           let nm := (j.getObjValAs? String "name").toOption.getD ""
           let v0 := (j.getObjValAs? Nat "v0").toOption.getD 1
@@ -460,7 +522,9 @@ instance : Handler StudioHandler where
     let path := (rawUri.splitOn "?").headD "/"
     match req.line.method, path with
     | Method.get, "/" | Method.get, "/studio" =>
-        let st ← self.stateRef.get
+        -- A full page load starts without the notice of an earlier action.
+        let st := clearNotice (← self.stateRef.get)
+        self.stateRef.set st
         Response.ok
           |>.header! "Cache-Control" "no-store"
           |>.html (renderFullStudioPage st)
@@ -496,7 +560,7 @@ def runStudioServer (port : UInt16 := 8080) : IO Unit := Async.block do
   let stateRef ← IO.mkRef initSt
   let addr : Net.SocketAddress := .v4 ⟨.ofParts 127 0 0 1, port⟩
   let server ← Server.serve addr { stateRef := stateRef : StudioHandler }
-  IO.println s!"VeriDisclose Studio listening at http://127.0.0.1:{port}"
+  IO.println s!"ConDiS studio listening at http://127.0.0.1:{port}"
   server.waitShutdown
 
 end VeriDisclose.Server

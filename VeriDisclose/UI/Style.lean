@@ -668,24 +668,169 @@ details.tech-drawer > summary {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* One-line notice under the top bar: a refused action or a short confirmation */
+.notice {
+  margin: 0 0 14px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.notice-error { border-color: #fca5a5; background: var(--err-soft); color: #991b1b; }
+.notice-info { border-color: #6ee7b7; background: var(--ok-soft); color: #065f46; }
+.studio-shell[aria-busy] { cursor: progress; }
 "#
 
-/-- Minimal client-side event forwarder talking to `/api/ui/action`. -/
+/-- Client-side event forwarder talking to `/api/ui/action`. Every action redraws the whole page from
+the server's answer; the code below keeps what the server does not know about across that redraw:
+text typed but not yet sent, open drawers and keyboard focus. Actions run one at a time, in order,
+and a redraw waits until the mouse button is up, so a click that follows a field edit still lands.
+This is a raw string: it must not contain a double quote directly followed by a hash sign. -/
 def studioClientJs : String := r#"
-async function sendAction(payload) {
+// Draft fields that survive everything until they are submitted, even a change of page.
+const CONDIS_KEEP = { 'secret-name-input': true, 'secret-input': true };
+// Typed-but-unsent text by input id: { ctx, value }.
+const condisDrafts = {};
+// Actions run one after the other, in the order they were triggered.
+let condisQueue = Promise.resolve();
+// A redraw waits while a mouse button or finger is down.
+let condisPointerDown = false;
+let condisPointerWaiters = [];
+
+function condisCtx() {
+  const el = document.getElementById('ui-ctx');
+  return el ? (el.dataset.ctx || '') : '';
+}
+
+// A draft input is read only when its form is submitted (it has no `onchange` of its own).
+function condisIsDraft(el) {
+  if (!el || !el.id || el.hasAttribute('onchange')) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const t = (el.getAttribute('type') || 'text').toLowerCase();
+  return t === 'text' || t === 'number' || t === 'search' || t === 'password';
+}
+
+function condisSnapshot(root) {
+  const ctx = condisCtx();
+  root.querySelectorAll('input, textarea').forEach(el => {
+    if (!condisIsDraft(el)) return;
+    if (el.value !== el.defaultValue) {
+      condisDrafts[el.id] = { ctx: CONDIS_KEEP[el.id] ? '' : ctx, value: el.value };
+    } else {
+      delete condisDrafts[el.id];
+    }
+  });
+  const open = [];
+  root.querySelectorAll('details[open]').forEach(d => { if (d.id) open.push(d.id); });
+  const act = document.activeElement;
+  const focus = (act && act.id && root.contains(act)) ? act.id : '';
+  let sel = null;
+  try {
+    if (focus && act.selectionStart != null) sel = [act.selectionStart, act.selectionEnd];
+  } catch (e) { sel = null; }
+  return { ctx: ctx, open: open, focus: focus, sel: sel };
+}
+
+function condisRestore(snap, resetIds) {
+  const ctx = condisCtx();
+  const sameCtx = ctx === snap.ctx;
+  const reset = {};
+  (resetIds || []).forEach(id => { reset[id] = true; });
+  Object.keys(condisDrafts).forEach(id => {
+    const d = condisDrafts[id];
+    if (reset[id] || (d.ctx !== '' && d.ctx !== ctx)) { delete condisDrafts[id]; return; }
+    const el = document.getElementById(id);
+    if (el && condisIsDraft(el)) el.value = d.value;
+  });
+  snap.open.forEach(id => {
+    if (reset[id]) return;
+    if (id !== 'details-drawer' && !sameCtx) return;
+    const d = document.getElementById(id);
+    if (d && d.tagName === 'DETAILS') d.open = true;
+  });
+  if (sameCtx && snap.focus) {
+    const el = document.getElementById(snap.focus);
+    if (el && typeof el.focus === 'function') {
+      el.focus({ preventScroll: true });
+      try {
+        if (snap.sel) el.setSelectionRange(snap.sel[0], snap.sel[1]);
+      } catch (e) { /* number inputs have no selection range */ }
+    }
+  }
+}
+
+function condisPointerIdle() {
+  if (!condisPointerDown) return Promise.resolve();
+  return new Promise(resolve => { condisPointerWaiters.push(resolve); });
+}
+
+function condisPointerReleased() {
+  condisPointerDown = false;
+  // Let the click that follows the release reach the page as it was when the press began.
+  setTimeout(() => {
+    const waiters = condisPointerWaiters;
+    condisPointerWaiters = [];
+    waiters.forEach(resolve => resolve());
+  }, 0);
+}
+
+document.addEventListener('pointerdown', () => { condisPointerDown = true; }, true);
+document.addEventListener('pointerup', condisPointerReleased, true);
+document.addEventListener('pointercancel', condisPointerReleased, true);
+
+// A notice raised in the browser itself (the server could not be reached, or a field is invalid).
+function condisClientNotice(text) {
+  const root = document.getElementById('studio-root');
+  if (!root) return;
+  let box = document.getElementById('notice');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'notice';
+    box.setAttribute('role', 'status');
+    const bar = root.querySelector('.topbar');
+    if (bar) bar.insertAdjacentElement('afterend', box); else root.prepend(box);
+  }
+  box.className = 'notice notice-error';
+  box.textContent = text;
+}
+
+async function condisSend(payload, resetIds) {
+  const root = document.getElementById('studio-root');
+  if (!root) return;
+  root.setAttribute('aria-busy', 'true');
   try {
     const res = await fetch('/api/ui/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      condisClientNotice('The studio answered with an error (' + res.status + '). Nothing changed.');
+      return;
+    }
     const html = await res.text();
-    const root = document.getElementById('studio-root');
-    if (root) root.innerHTML = html;
+    await condisPointerIdle();
+    const snap = condisSnapshot(root);
+    root.innerHTML = html;
+    const refused = !!root.querySelector('.notice-error');
+    condisRestore(snap, refused ? [] : resetIds);
   } catch (err) {
-    console.error('VeriDisclose RPC error:', err);
+    console.error('ConDiS request failed:', err);
+    condisClientNotice('Could not reach the studio. Is it still running?');
+  } finally {
+    root.removeAttribute('aria-busy');
   }
+}
+
+// Send one action. `resetIds` lists the inputs and drawers to clear once the action is accepted.
+function sendAction(payload, resetIds) {
+  condisQueue = condisQueue.then(() => condisSend(payload, resetIds));
+  return condisQueue;
 }
 
 function parseNatOr(id, fallback) {
@@ -695,7 +840,7 @@ function parseNatOr(id, fallback) {
 
 function submitNewPolicy() {
   const name = document.getElementById('new-pol-name')?.value || '';
-  sendAction({ kind: 'createNewPolicy', title: name });
+  sendAction({ kind: 'createNewPolicy', title: name }, ['new-pol-name']);
 }
 
 function submitRenamePolicy() {
@@ -779,7 +924,7 @@ function submitElapsedNewCommitment(suffix) {
     values: [val],
     mode: 'elapsed',
     negated: neg
-  });
+  }, [prefixId + '-cname', prefixId + '-cval', 'elapsed-newkzg-box-' + suffix]);
 }
 
 function submitElapsedKzg(suffix) {
@@ -791,25 +936,21 @@ function submitElapsedKzg(suffix) {
   sendAction({ kind: 'elapsedTrigKzg', polyId: pid, z: 0, y: y, negated: neg });
 }
 
+// Statement pickers send the chain entry id (the option value); statement numbers stay on the
+// server, because large ones would be rounded here.
 function onElapsedSnarkPresetChange(suffix) {
   const sel = document.getElementById('elapsed-zktpl-' + suffix);
-  const raw = sel?.value || '1,97,1337,7187223491';
-  if (raw === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+  const zid = sel ? sel.value : '';
+  if (zid === '__new__') {
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('elapsed-newzk-box-' + suffix);
     if (box) box.open = true;
     const inp = document.getElementById('elapsed-newzk-' + suffix + '-zname');
     if (inp) inp.focus();
     return;
   }
-  const parts = raw.split(',').map(x => parseInt(x, 10) || 0);
-  sendAction({
-    kind: 'elapsedTrigSnark',
-    a2: parts[0] ?? 1,
-    a1: parts[1] ?? 97,
-    a0: parts[2] ?? 1337,
-    y: parts[3] ?? 7187223491
-  });
+  if (!zid) return;
+  sendAction({ kind: 'elapsedTrigSnark', zkId: zid });
 }
 
 function submitElapsedNewZkConstraint(suffix) {
@@ -824,38 +965,22 @@ function submitElapsedNewZkConstraint(suffix) {
     a0: 0,
     secretW: Math.max(1, w),
     mode: 'elapsed'
-  });
-}
-
-function submitElapsedSnark(suffix) {
-  const raw = document.getElementById('elapsed-zktpl-' + suffix)?.value || '1,97,1337,7187223491';
-  const parts = raw.split(',').map(x => parseInt(x, 10) || 0);
-  sendAction({
-    kind: 'elapsedTrigSnark',
-    a2: parts[0] ?? 1,
-    a1: parts[1] ?? 97,
-    a0: parts[2] ?? 1337,
-    y: parts[3] ?? 7187223491
-  });
+  }, [prefixId + '-zname', prefixId + '-zw', 'elapsed-newzk-box-' + suffix]);
 }
 
 function onElapsedPubPresetChange(suffix) {
   const sel = document.getElementById('elapsed-pwtpl-' + suffix);
-  const raw = sel?.value || 'hash,343';
-  if (raw === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+  const pid = sel ? sel.value : '';
+  if (pid === '__new__') {
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('elapsed-newpw-box-' + suffix);
     if (box) box.open = true;
     const inp = document.getElementById('elapsed-newpw-' + suffix + '-pname');
     if (inp) inp.focus();
     return;
   }
-  const parts = raw.split(',');
-  sendAction({
-    kind: 'elapsedTrigPubWitness',
-    predKind: parts[0] || 'hash',
-    target: parseInt(parts[1], 10) || 343
-  });
+  if (!pid) return;
+  sendAction({ kind: 'elapsedTrigPubWitness', pwId: pid });
 }
 
 function submitElapsedNewPubWitness(suffix) {
@@ -869,7 +994,7 @@ function submitElapsedNewPubWitness(suffix) {
     predKind: pkind,
     secretW: Math.max(1, w),
     mode: 'elapsed'
-  });
+  }, [prefixId + '-pname', prefixId + '-pw', 'elapsed-newpw-box-' + suffix]);
 }
 
 function submitInstTimeOffset(pathStr, idx) {
@@ -887,47 +1012,27 @@ function onInstTriggerKindChange(pathStr, idx) {
   if (kind === 'kzg') {
     sendAction({ kind: 'switchLeafFeed', path: pathStr, polyId: 'trial', z: 0 });
   } else if (kind === 'snark') {
-    sendAction({ kind: 'instActiveSnark', path: pathStr, a2: 1, a1: 97, a0: 1337, y: 7187223491 });
+    sendAction({ kind: 'instActiveSnark', path: pathStr, zkId: '__first__' });
   } else if (kind === 'pub') {
-    sendAction({ kind: 'instActivePubWitness', path: pathStr, predKind: 'hash', target: 343 });
+    sendAction({ kind: 'instActivePubWitness', path: pathStr, pwId: '__first__' });
   } else {
     sendAction({ kind: 'instActiveSig', path: pathStr, oracleId: 'pk1', topic: '@blob' });
   }
 }
 
-function submitInstSnarkPreset(pathStr, idx) {
-  const raw = document.getElementById('inst-zktpl-' + idx)?.value || '1,97,1337,7187223491';
-  const parts = raw.split(',').map(x => parseInt(x, 10) || 0);
-  sendAction({
-    kind: 'instActiveSnark',
-    path: pathStr,
-    a2: parts[0] ?? 1,
-    a1: parts[1] ?? 97,
-    a0: parts[2] ?? 1337,
-    y: parts[3] ?? 7187223491
-  });
-}
-
 function onInstSnarkPresetChange(pathStr, idx) {
   const sel = document.getElementById('inst-zktpl-' + idx);
-  const raw = sel?.value || '1,97,1337,7187223491';
-  if (raw === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+  const zid = sel ? sel.value : '';
+  if (zid === '__new__') {
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('inst-newzk-box-' + idx);
     if (box) box.open = true;
     const inp = document.getElementById('inst-newzk-' + idx + '-zname');
     if (inp) inp.focus();
     return;
   }
-  const parts = raw.split(',').map(x => parseInt(x, 10) || 0);
-  sendAction({
-    kind: 'instActiveSnark',
-    path: pathStr,
-    a2: parts[0] ?? 1,
-    a1: parts[1] ?? 97,
-    a0: parts[2] ?? 1337,
-    y: parts[3] ?? 7187223491
-  });
+  if (!zid) return;
+  sendAction({ kind: 'instActiveSnark', path: pathStr, zkId: zid });
 }
 
 function submitNewZkConstraint(pathStr, idx) {
@@ -943,7 +1048,7 @@ function submitNewZkConstraint(pathStr, idx) {
     a0: 0,
     secretW: Math.max(1, w),
     mode: 'policy'
-  });
+  }, [prefixId + '-zname', prefixId + '-zw', 'inst-newzk-box-' + idx]);
 }
 
 function submitLedgerNewZkConstraint() {
@@ -958,38 +1063,22 @@ function submitLedgerNewZkConstraint() {
     a0: 0,
     secretW: Math.max(1, w),
     mode: 'ledger'
-  });
-}
-
-function submitInstSnarkCustom(pathStr, idx) {
-  sendAction({
-    kind: 'instActiveSnark',
-    path: pathStr,
-    a2: parseNatOr('inst-a2-' + idx, 1),
-    a1: parseNatOr('inst-a1-' + idx, 97),
-    a0: parseNatOr('inst-a0-' + idx, 1337),
-    y: parseNatOr('inst-y-' + idx, 7187223491)
-  });
+  }, [prefixId + '-zname', prefixId + '-zw', 'ledger-newzk-box']);
 }
 
 function onInstPubPresetChange(pathStr, idx) {
   const sel = document.getElementById('inst-pwtpl-' + idx);
-  const raw = sel?.value || 'hash,343';
-  if (raw === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+  const pid = sel ? sel.value : '';
+  if (pid === '__new__') {
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('inst-newpw-box-' + idx);
     if (box) box.open = true;
     const inp = document.getElementById('inst-newpw-' + idx + '-pname');
     if (inp) inp.focus();
     return;
   }
-  const parts = raw.split(',');
-  sendAction({
-    kind: 'instActivePubWitness',
-    path: pathStr,
-    predKind: parts[0] || 'hash',
-    target: parseInt(parts[1], 10) || 343
-  });
+  if (!pid) return;
+  sendAction({ kind: 'instActivePubWitness', path: pathStr, pwId: pid });
 }
 
 function submitNewPubWitness(pathStr, idx) {
@@ -1004,7 +1093,7 @@ function submitNewPubWitness(pathStr, idx) {
     predKind: pkind,
     secretW: Math.max(1, w),
     mode: 'policy'
-  });
+  }, [prefixId + '-pname', prefixId + '-pw', 'inst-newpw-box-' + idx]);
 }
 
 function submitLedgerNewPubWitness() {
@@ -1018,20 +1107,23 @@ function submitLedgerNewPubWitness() {
     predKind: pkind,
     secretW: Math.max(1, w),
     mode: 'ledger'
-  });
+  }, [prefixId + '-pname', prefixId + '-pw', 'ledger-newpw-box']);
 }
 
-function submitRevealPubWitness(idx, predKind, target) {
-  const inp = document.getElementById('ledger-pw-w-' + idx);
+// Reveal on the Ledger: `pwId` names the chain entry; a typed candidate is checked by the server,
+// an empty field lets the simulated solver search.
+function submitRevealPubWitness(idx, pwId) {
+  const inputId = 'ledger-pw-w-' + idx;
+  const inp = document.getElementById(inputId);
   const raw = inp ? inp.value.trim() : '';
   if (raw !== '') {
     const w = parseInt(raw, 10);
     if (!Number.isNaN(w) && w >= 1) {
-      sendAction({ kind: 'triggerPubWitnessNow', predKind: predKind, target: target, w: w });
+      sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId, w: w }, [inputId]);
       return;
     }
   }
-  sendAction({ kind: 'triggerPubWitnessNow', predKind: predKind, target: target });
+  sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId }, [inputId]);
 }
 
 function submitInstKzg(pathStr, idx) {
@@ -1139,7 +1231,7 @@ function submitNewCommitment(pathStr, idx, mode) {
     values: [val],
     mode: mode || 'policy',
     negated: neg
-  });
+  }, [prefixId + '-cname', prefixId + '-cval', 'inst-newkzg-box-' + idx]);
 }
 
 function submitLedgerNewCommitment() {
@@ -1151,13 +1243,14 @@ function submitLedgerNewCommitment() {
     name: nm,
     values: [val],
     mode: 'ledger'
-  });
+  }, [prefixId + '-cname', prefixId + '-cval', 'ledger-newkzg-box']);
 }
 
 function submitSealSecret() {
   const nm = document.getElementById('secret-name-input')?.value || '';
   const sec = document.getElementById('secret-input')?.value || '';
-  sendAction({ kind: 'sealSecret', secretName: nm, secret: sec });
+  sendAction({ kind: 'sealSecret', secretName: nm, secret: sec },
+    ['secret-name-input', 'secret-input']);
 }
 "#
 

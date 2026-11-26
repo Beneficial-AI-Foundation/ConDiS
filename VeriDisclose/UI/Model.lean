@@ -792,6 +792,10 @@ structure EditorState where
   ledger : List LedgerEntry := []
   /-- `blobId`s whose Policy Tree visualization is currently expanded on `Ledger`. -/
   expandedBlobIds : List String := []
+  /-- One-line message for the person at the screen. Set by the HTTP layer, never by `update`. -/
+  notice : String := ""
+  /-- Whether `notice` reports a refused action (`true`) or plain information (`false`). -/
+  noticeIsError : Bool := false
   deriving Inhabited
 
 /-- Pure initial `EditorState` starting on `1. Lock Secret`. -/

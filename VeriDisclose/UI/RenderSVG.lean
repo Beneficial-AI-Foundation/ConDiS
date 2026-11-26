@@ -120,6 +120,43 @@ def compactPubWitnessLabel (pws : List PublicWitnessTemplate) (k : PubPredKind) 
       let desc := k.describe t
       if desc.length > 13 then (desc.take 11).toString ++ "…" else desc
 
+/-- Chain entry id of the `Private Proof` statement `(a2, a1, a0, y)`, or `""` when it is not on the
+`Private Proofs Chain`. The page names statements by entry id: their numbers never pass through
+the browser, where large ones would be rounded. -/
+def zkEntryId (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
+  match zks.find? (fun t ↦ t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
+  | some t => t.id
+  | none => ""
+
+/-- Chain entry id of the `Public Witness` statement `(k, t)`, or `""` when it is unlisted. -/
+def pwEntryId (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) : String :=
+  match pws.find? (fun p ↦ p.kind == k && p.target == t) with
+  | some p => p.id
+  | none => ""
+
+/-- `<option>` list for picking a `Private Proof` chain entry by id. A statement that is not on the
+chain (`curId = ""`) keeps a disabled placeholder, so the picker never shows a wrong selection. -/
+def renderZkOptions (zks : List WitnessPolyTemplate) (curId : String) : String :=
+  let unlisted :=
+    if curId.isEmpty then "<option value=\"\" selected disabled>(unlisted statement)</option>"
+    else ""
+  let opts := String.intercalate "" <| zks.map fun t ↦
+    let sel := if t.id == curId then "selected" else ""
+    s!"<option value=\"{escapeHtml t.id}\" {sel}>{escapeHtml t.title}</option>"
+  unlisted ++ opts ++ "<option value=\"__new__\">+ New private proof...</option>"
+
+/-- `<option>` list for picking a `Public Witness` chain entry by id (`unlistedLabel` names a
+statement that is not on the chain). -/
+def renderPwOptions (pws : List PublicWitnessTemplate) (curId unlistedLabel : String) : String :=
+  let unlisted :=
+    if curId.isEmpty then
+      s!"<option value=\"\" selected disabled>{escapeHtml unlistedLabel}</option>"
+    else ""
+  let opts := String.intercalate "" <| pws.map fun p ↦
+    let sel := if p.id == curId then "selected" else ""
+    s!"<option value=\"{escapeHtml p.id}\" {sel}>{escapeHtml p.title}</option>"
+  unlisted ++ opts ++ "<option value=\"__new__\">+ New public witness...</option>"
+
 mutual
 
 /-- Abstract schematic pattern of a `Policy` (showing condition classes without concrete numbers). -/
@@ -523,7 +560,7 @@ def renderEvaluatedPolicyTreeSvg (oracles : List ExecOracleKey) (entries : List 
       (layout.nodes.map (renderEvalSvgNode oracles entries zks pws revealed))
   s!"<svg style=\"width:100%;max-width:{layout.width}px;height:auto;display:block;margin:0 auto;\" viewBox=\"0 0 {layout.width} {layout.height}\" xmlns=\"http://www.w3.org/2000/svg\">
     <defs>
-      <filter id=\"ledgerCutGlow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"140%\">
+      <filter id=\"ledgerCutGlow\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{layout.width}\" height=\"{layout.height}\">
         <feDropShadow dx=\"0\" dy=\"0\" stdDeviation=\"2.5\" flood-color=\"#10b981\" flood-opacity=\"0.5\"/>
       </filter>
       <marker id=\"vdEvalArrowTrue\" viewBox=\"0 0 10 10\" refX=\"7\" refY=\"5\" markerWidth=\"5.8\" markerHeight=\"5.8\" orient=\"auto\">
@@ -636,8 +673,8 @@ def renderStructureToolbar (s : EditorState) : String :=
               <button class=\"{clsSig}\" onclick=\"sendAction(\{kind:'updateLeafSig', path:'{pathStr}', oracleId:'pk1', topic:'@blob'})\">Single Signature</button>
               {timeTabBtn}
               <button class=\"{clsKzg}\" onclick=\"sendAction(\{kind:'updateLeafKzg', path:'{pathStr}', polyId:'trial', z:0, y:1})\">Commitment Match</button>
-              <button class=\"{clsZk}\" onclick=\"sendAction(\{kind:'updateLeafSnark', path:'{pathStr}', a2:1, a1:97, a0:1337, y:7187223491})\">Private Proof</button>
-              <button class=\"{clsPub}\" onclick=\"sendAction(\{kind:'updateLeafPubWitness', path:'{pathStr}', predKind:'hash', target:343})\">Public Witness</button>
+              <button class=\"{clsZk}\" onclick=\"sendAction(\{kind:'updateLeafSnark', path:'{pathStr}', zkId:'__first__'})\">Private Proof</button>
+              <button class=\"{clsPub}\" onclick=\"sendAction(\{kind:'updateLeafPubWitness', path:'{pathStr}', pwId:'__first__'})\">Public Witness</button>
             </div>
           </div>
           <div class=\"toolbar-row\">
@@ -865,29 +902,14 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                      </select>
                      <input id=\"elapsed-ky-{suffix}\" class=\"input-sm mono\" type=\"text\" {valAttr} style=\"width:86px;\" onchange=\"submitElapsedKzg('{suffix}')\"/>")
             | .leaf (.snark a2 a1 a0 y) =>
-                let curValStr := s!"{a2},{a1},{a0},{y}"
-                let presetOpts := String.intercalate "" <| s.zkConstraints.map fun t ↦
-                  let valStr := s!"{t.a2},{t.a1},{t.a0},{t.sampleY}"
-                  let sel :=
-                    if t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y then "selected"
-                    else ""
-                  s!"<option value=\"{valStr}\" {sel}>{escapeHtml t.title}</option>"
+                let curId := zkEntryId s.zkConstraints a2 a1 a0 y
                 ("secret_proof",
-                  s!"<select id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curValStr}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{presetOpts}<option value=\"__new__\">+ New private proof...</option></select>
+                  s!"<select id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId}</select>
                      <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {y}</span>")
             | .leaf (.pubWitness k t) =>
-                let curValStr := s!"{k.slug},{t}"
-                let matchedInChain := s.pubWitnessEntries.any (fun p ↦ p.kind == k && p.target == t)
-                let extraOpt :=
-                  if matchedInChain then ""
-                  else
-                    s!"<option value=\"{escapeHtml curValStr}\" selected>{escapeHtml (k.describe t)}</option>"
-                let presetOpts := String.intercalate "" <| s.pubWitnessEntries.map fun p ↦
-                  let valStr := s!"{p.kind.slug},{p.target}"
-                  let sel := if p.kind == k && p.target == t then "selected" else ""
-                  s!"<option value=\"{valStr}\" {sel}>{escapeHtml p.title}</option>"
+                let curId := pwEntryId s.pubWitnessEntries k t
                 ("pub_witness",
-                  s!"<select id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curValStr}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{extraOpt}{presetOpts}<option value=\"__new__\">+ New public witness...</option></select>
+                  s!"<select id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
                      <span class=\"mono\" style=\"font-size:11.5px;color:#92400e;background:#fffbeb;padding:3px 8px;border-radius:6px;border:1px solid #fde68a;\">{escapeHtml (formatPubWitnessFormula k t)}</span>")
             | _ =>
                 ("single_sig",
@@ -1067,13 +1089,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             {newCommHtml}
           </div>"
     | .snark a2 a1 a0 y =>
-        let curValStr := s!"{a2},{a1},{a0},{y}"
-        let presetOpts := String.intercalate "" <| s.zkConstraints.map fun (t : WitnessPolyTemplate) ↦
-          let valStr := s!"{t.a2},{t.a1},{t.a0},{t.sampleY}"
-          let sel :=
-            if t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y then "selected"
-            else ""
-          s!"<option value=\"{valStr}\" {sel}>{escapeHtml t.title}</option>"
+        let curId := zkEntryId s.zkConstraints a2 a1 a0 y
         let badge := renderPrivateProofBadge s.bulletin a2 a1 a0 y
         let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "snark"
         let newZkHtml :=
@@ -1084,7 +1100,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               <span class=\"pill\" style=\"background:#f3e8ff;color:#7e22ce;\">Private Proof</span>
               {trigSel}
-              <select id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curValStr}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{presetOpts}<option value=\"__new__\">+ New private proof...</option></select>
+              <select id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
               <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {y}</span>
             </div>
             {badge}
@@ -1092,16 +1108,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           {newZkHtml}
         </div>"
     | .pubWitness k t =>
-        let curValStr := s!"{k.slug},{t}"
-        let matchedInChain := s.pubWitnessEntries.any (fun p ↦ p.kind == k && p.target == t)
-        let extraOpt :=
-          if matchedInChain then ""
-          else
-            s!"<option value=\"{escapeHtml curValStr}\" selected>{escapeHtml (k.describe t)}</option>"
-        let presetOpts := String.intercalate "" <| s.pubWitnessEntries.map fun (p : PublicWitnessTemplate) ↦
-          let valStr := s!"{p.kind.slug},{p.target}"
-          let sel := if p.kind == k && p.target == t then "selected" else ""
-          s!"<option value=\"{valStr}\" {sel}>{escapeHtml p.title}</option>"
+        let curId := pwEntryId s.pubWitnessEntries k t
         let badge := renderPubWitnessBadge s.revealedWitnesses k t
         let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "pub"
         let newPwHtml :=
@@ -1112,7 +1119,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               <span class=\"pill\" style=\"background:#fef3c7;color:#b45309;\">Public Witness</span>
               {trigSel}
-              <select id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curValStr}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{extraOpt}{presetOpts}<option value=\"__new__\">+ New public witness...</option></select>
+              <select id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
               <span class=\"mono\" style=\"font-size:11.5px;color:#92400e;background:#fffbeb;padding:3px 8px;border-radius:6px;border:1px solid #fde68a;\">{escapeHtml (formatPubWitnessFormula k t)}</span>
             </div>
             {badge}
@@ -1216,9 +1223,9 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
           else "border:1px solid #cbd5e1;background:#ffffff;"
         let clickJs :=
           if isElapsed then
-            s!"sendAction(\{kind:'elapsedTrigSnark', a2:{t.a2}, a1:{t.a1}, a0:{t.a0}, y:{t.sampleY}})"
+            s!"sendAction(\{kind:'elapsedTrigSnark', zkId:'{escapeJsSingle t.id}'})"
           else
-            s!"sendAction(\{kind:'instActiveSnark', path:'{pathStr}', a2:{t.a2}, a1:{t.a1}, a0:{t.a0}, y:{t.sampleY}})"
+            s!"sendAction(\{kind:'instActiveSnark', path:'{pathStr}', zkId:'{escapeJsSingle t.id}'})"
         let proven := s.bulletin.any (fun a ↦
           a.lit == { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true })
         let suf := toString (t.sampleY % 10000)
@@ -1264,9 +1271,9 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
           else "border:1px solid #cbd5e1;background:#ffffff;"
         let clickJs :=
           if isElapsed then
-            s!"sendAction(\{kind:'elapsedTrigPubWitness', predKind:'{p.kind.slug}', target:{p.target}})"
+            s!"sendAction(\{kind:'elapsedTrigPubWitness', pwId:'{escapeJsSingle p.id}'})"
           else
-            s!"sendAction(\{kind:'instActivePubWitness', path:'{pathStr}', predKind:'{p.kind.slug}', target:{p.target}})"
+            s!"sendAction(\{kind:'instActivePubWitness', path:'{pathStr}', pwId:'{escapeJsSingle p.id}'})"
         let revOpt := s.revealedWitnesses.find? (fun (a, _) ↦
           a == EventAtom.pubWitness p.kind p.target)
         let shortMath :=
@@ -1493,7 +1500,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
       else if isRefuted then
         "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Unsatisfiable</span>"
       else
-        s!"<button class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"sendAction(\{kind:'proveZkConstraint', a2:{t.a2}, a1:{t.a1}, a0:{t.a0}, y:{t.sampleY}})\">Prove</button>"
+        s!"<button class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"sendAction(\{kind:'proveZkConstraint', zkId:'{escapeJsSingle t.id}'})\">Prove</button>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
@@ -1543,7 +1550,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
           else
             s!"<div style=\"display:flex;align-items:center;gap:5px;flex-shrink:0;\">
               <input id=\"ledger-pw-w-{idx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" placeholder=\"w (auto)\" style=\"width:76px;padding:4px 6px;font-size:11.5px;\" title=\"Optional: enter a specific witness w, or leave blank to auto-solve\"/>
-              <button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitRevealPubWitness({idx}, '{p.kind.slug}', {p.target})\">Reveal w</button>
+              <button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitRevealPubWitness({idx}, '{escapeJsSingle p.id}')\">Reveal w</button>
             </div>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
@@ -1574,26 +1581,27 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   </div>"
 
 /-- Extract pending interactive world actions (`Sign` / `Reveal w`) inside an expanded secret policy. -/
-def renderExpandedPolicyActions (s : EditorState) (validLits : List SignedLit) (pol : Policy) :
-    String :=
-  let baseAtoms := distinctSignedLits pol.toNNF.leafLiterals |>.map fun l ↦
-    match l.atom with
-    | .after inner _ => inner
-    | other => other
-  let btns := baseAtoms.filterMap fun atom ↦
+def renderExpandedPolicyActions (s : EditorState) (validLits : List SignedLit) (blobId : String)
+    (pol : Policy) : String :=
+  -- Each button names its secret (`blobId`) and the literal's index in `distinctSignedLits` order,
+  -- so the server acts on this secret's own statement and no number passes through the browser.
+  let bidJs := escapeJsSingle blobId
+  let btns := (List.zipIdx (distinctSignedLits pol.toNNF.leafLiterals)).filterMap fun (l, i) ↦
+    let atom :=
+      match l.atom with
+      | .after inner _ => inner
+      | other => other
     let alreadyResolved :=
       validLits.contains { atom := atom, expected := true } ||
       validLits.contains { atom := atom, expected := false }
     if alreadyResolved then none
     else
       match atom with
-      | .sig oid tag =>
+      | .sig oid _ =>
           let pkName := (s.oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
-          let oidJs := escapeJsSingle oid
-          let tagJs := escapeJsSingle tag
-          some s!"<button class=\"btn btn-primary\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'triggerSigNow', oracleId:'{oidJs}', tag:'{tagJs}'})\">Sign as {escapeHtml pkName}</button>"
+          some s!"<button class=\"btn btn-primary\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">Sign as {escapeHtml pkName}</button>"
       | .pubWitness k t =>
-          some s!"<button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'triggerPubWitnessNow', predKind:'{k.slug}', target:{t}})\">Reveal w ({escapeHtml (k.describe t)})</button>"
+          some s!"<button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">Reveal w ({escapeHtml (k.describe t)})</button>"
       | _ => none
   let revChips := distinctSignedLits pol.toNNF.leafLiterals |>.filterMap fun l ↦
     match s.revealedWitnesses.find? (fun (a, _) ↦ a == l.atom) with
@@ -1648,8 +1656,9 @@ def renderLedgerPage (s : EditorState) : String :=
         let isUnlocked := entry.unlockedProof?.isSome
         let isExpanded := s.expandedBlobIds.contains entry.blob.blobId
         let bidJs := escapeJsSingle entry.blob.blobId
+        -- Icon and text follow the same fact (`unlockedProof?`), so they cannot disagree.
         let (cardCls, symCls, symChar, symTitle) :=
-          if isUnlocked || polEval == TriVal.true then
+          if isUnlocked then
             ("chain-secret-item unlocked", "status-symbol-sm sym-true", "✓", "Policy Satisfied")
           else if polEval == TriVal.false then
             ("chain-secret-item refuted", "status-symbol-sm sym-false", "✗", "Policy Refuted")
@@ -1689,7 +1698,7 @@ def renderLedgerPage (s : EditorState) : String :=
                 <button class=\"link-btn\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\">Close</button>
               </div>
               {renderEvaluatedPolicyTreeSvg s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.bulletin s.revealedWitnesses entry.blob.policy}
-              {renderExpandedPolicyActions s validLits entry.blob.policy}
+              {renderExpandedPolicyActions s validLits entry.blob.blobId entry.blob.policy}
             </div>"
         s!"<div class=\"{cardCls}\">
           <div class=\"chain-secret-head\">
@@ -1739,7 +1748,7 @@ def renderDetailsDrawer (s : EditorState) : String :=
     else
       String.intercalate "" <| s.worldLog.map fun ln ↦
         s!"<div class=\"mono\" style=\"padding:2px 0;font-size:11.5px;\">{escapeHtml ln}</div>"
-  s!"<details class=\"tech-drawer\">
+  s!"<details class=\"tech-drawer\" id=\"details-drawer\">
     <summary>
       <span>Details · Cryptography &amp; Lean 4 Verification</span>
       <span class=\"pill pill-unknown mono\">Show on demand</span>
@@ -1807,6 +1816,14 @@ def renderStudioInner (s : EditorState) : String :=
   let pageBody :=
     if s.activeTab == 1 then renderLockSecretPage s
     else renderLedgerPage s
+  let noticeHtml :=
+    if s.notice.isEmpty then ""
+    else
+      let cls := if s.noticeIsError then "notice notice-error" else "notice notice-info"
+      s!"<div id=\"notice\" class=\"{cls}\" role=\"status\">{escapeHtml s.notice}</div>"
+  -- The browser keeps typed-but-unsent text and open drawers across a redraw only while this
+  -- context (page, policy, mode) is unchanged.
+  let uiCtx := s!"{s.activeTab}:{s.activePolicyId}:{if s.structureMode then "edit" else "view"}"
   s!"<div class=\"topbar\">
     <div class=\"brand-block\">
       {brandLogoSvg}
@@ -1818,6 +1835,8 @@ def renderStudioInner (s : EditorState) : String :=
       </button>
     </div>
   </div>
+  <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" hidden></span>
+  {noticeHtml}
 
   {pageBody}
 
@@ -1830,7 +1849,7 @@ def renderFullStudioPage (s : EditorState) : String :=
 <head>
   <meta charset=\"UTF-8\"/>
   <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/>
-  <title>VeriDisclose</title>
+  <title>ConDiS</title>
   <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\"/>
   <link href=\"https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap\" rel=\"stylesheet\"/>
   <style>{studioCss}</style>

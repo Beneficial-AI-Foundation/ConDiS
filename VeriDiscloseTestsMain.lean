@@ -536,4 +536,52 @@ def main : IO Unit := do
       decodeBlobFrames (encodeBlobFrames govAtR363.blob) == some govAtR363.blob &&
       decodeBlobFrames (encodeBlobFrames dlogEntry2.blob) == some dlogEntry2.blob)
 
-  IO.println "=== All 28 End-to-End VeriDisclose Checks Passed! ==="
+  -- 12. HTTP layer (`applyClientRequestIO`): statements are named by chain entry id or by the
+  -- secret's own literal, never by number; a refused action leaves a notice and changes nothing.
+  let stHttp0 := initialEditorState.update (.selectSavedPolicy "secret_proof")
+  let stHttp1 ← applyClientRequestIO stHttp0
+    "{\"kind\":\"instActiveSnark\",\"path\":\"root\",\"zkId\":\"rabin_pass\"}"
+  assertCond "HTTP: a message naming a chain entry by id selects exactly that statement"
+    (stHttp1.canvas == .leaf (.snark 1 1 0 1749539756) && stHttp1.notice.isEmpty)
+
+  let stHttp2 ← applyClientRequestIO stHttp1
+    "{\"kind\":\"instActiveSnark\",\"path\":\"root\",\"zkId\":\"no_such_entry\"}"
+  let htmlHttp2 := renderFullStudioPage stHttp2
+  let stHttp3 ← applyClientRequestIO stHttp2 "{\"kind\":\"setTab\",\"tab\":1}"
+  assertCond "HTTP: an unknown entry id changes nothing and shows a notice until the next action"
+    (stHttp2.canvas == stHttp1.canvas && stHttp2.noticeIsError &&
+      (htmlHttp2.splitOn "class=\"notice notice-error\"").length ≥ 2 &&
+      stHttp3.notice.isEmpty && !stHttp3.noticeIsError)
+
+  let stHttpPw0 := initialEditorState.update (.setTab 2)
+  let stHttpPw1 ← applyClientRequestIO stHttpPw0
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"w\":5}"
+  let stHttpPw2 ← applyClientRequestIO stHttpPw1
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"w\":43}"
+  assertCond "HTTP: Reveal by entry id refuses a wrong candidate and publishes a right one"
+    (stHttpPw1.noticeIsError && stHttpPw1.revealedWitnesses.isEmpty &&
+      stHttpPw1.worldLog == stHttpPw0.worldLog &&
+      stHttpPw2.notice.isEmpty &&
+      stHttpPw2.revealedWitnesses.contains (.pubWitness .factor 2021, 43))
+
+  let dlpBlobId :=
+    ((stAfter2.ledger.find? (·.secretName == "DLP Escape")).getD default).blob.blobId
+  let stHttpLit ← applyClientRequestIO stAfter2
+    s!"\{\"kind\":\"actOnSecretLit\",\"blobId\":\"{dlpBlobId}\",\"lit\":0}"
+  let dlpAfterLit := (stHttpLit.ledger.find? (·.secretName == "DLP Escape")).getD default
+  let facAfterLit := (stHttpLit.ledger.find? (·.secretName == "Factor Bounty")).getD default
+  assertCond "HTTP: a button on a secret acts on that secret's own condition and no other"
+    (dlpAfterLit.unlockedProof?.isSome && dlpAfterLit.verified &&
+      facAfterLit.unlockedProof?.isNone)
+
+  let htmlLedgerIds := renderFullStudioPage (initialEditorState.update (.setTab 2))
+  let htmlZkIds := renderFullStudioPage stHttp1
+  assertCond "Pages name statements by entry id; statement numbers stay out of the handlers"
+    ((htmlLedgerIds.splitOn "zkId:'rabin_pass'").length ≥ 2 &&
+      (htmlLedgerIds.splitOn "'pw_factor')").length ≥ 2 &&
+      (htmlLedgerIds.splitOn "y:1749539756").length == 1 &&
+      (htmlLedgerIds.splitOn "target:2021").length == 1 &&
+      (htmlZkIds.splitOn "value=\"rabin_pass\" selected").length ≥ 2 &&
+      (htmlZkIds.splitOn "value=\"1,1,0,1749539756\"").length == 1)
+
+  IO.println "=== All 33 End-to-End VeriDisclose Checks Passed! ==="
