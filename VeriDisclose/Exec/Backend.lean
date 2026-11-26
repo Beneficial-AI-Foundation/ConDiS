@@ -822,6 +822,17 @@ def solvePolyWitnessModQ (a2 a1 a0 y : Nat) : List Nat :=
 def execIsPolyUnsatisfiable (a2 a1 a0 y : Nat) : Bool :=
   (solvePolyWitnessModQ a2 a1 a0 y).isEmpty
 
+/-- Public value `y = a₂·w² + a₁·w + a₀ (mod q)` of the `Private Proof` statement that witness `w`
+satisfies. -/
+def zkStatementY (a2 a1 a0 w : Nat) : Nat :=
+  evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
+
+/-- Witness scalar of a secret phrase: SHA-256 over a domain prefix, mapped into `1 .. q - 1`.
+The phrase itself is never stored; only the statement computed from this scalar is published.
+A short or guessable phrase can still be found by trying candidates against that statement. -/
+def phraseToZkScalar (phrase : String) : Nat :=
+  1 + bytesToNatBE (Sha256.sha256 ("ConDiS.Phrase.v1|" ++ phrase).toUTF8) % (ss512Q - 1)
+
 /-! ## Public-Witness Cryptographic Predicates (Factoring, SHA-256 Preimage, Discrete Log, PoW) -/
 
 /-- 3-digit SHA-256 hashlock tag `SHA256("VeriDisclose.PubWitness.Hash|" || w) mod 1000`. -/
@@ -837,11 +848,54 @@ def verifyPowNonce9Bits (challenge w : Nat) : Bool :=
     let h := Sha256.sha256 s!"VeriDisclose.PubWitness.PoW|{challenge}:{w}".toUTF8
     h[0]!.toNat == 0 && h[1]!.toNat < 128
 
+/-! ### Claim codes (`PubPredKind.hashLock`)
+
+A claim code is any text. Its lock is the full SHA-256 digest of the code behind a domain prefix,
+and the witness revealed on the Ledger is the code itself, encoded as a number. -/
+
+/-- Domain-separation prefix of the claim-code hash lock. -/
+def claimCodeDomain : String := "ConDiS.ClaimCode.v1|"
+
+/-- Encode a claim code as the witness number revealed on the Ledger: its UTF-8 bytes read
+big-endian behind a leading `1`, so the length and leading zero bytes survive. -/
+def claimCodeToNat (code : String) : Nat :=
+  code.toUTF8.data.foldl (fun acc b ↦ acc * 256 + b.toNat) 1
+
+/-- Peel bytes off the low end of `w` until only the leading `1` marker is left. -/
+def natToClaimBytesAux : Nat → Nat → List UInt8 → Option (List UInt8)
+  | 0, _, _ => none
+  | fuel + 1, w, acc =>
+      if w == 1 then some acc
+      else if w == 0 then none
+      else natToClaimBytesAux fuel (w / 256) (UInt8.ofNat (w % 256) :: acc)
+
+/-- Bytes encoded by `claimCodeToNat` (`none` when `w` does not carry the leading `1` marker). -/
+def natToClaimBytes? (w : Nat) : Option ByteArray :=
+  (natToClaimBytesAux (w.log2 / 8 + 2) w []).map fun bs ↦ ByteArray.mk bs.toArray
+
+/-- Text of a revealed claim-code witness (`none` when `w` does not encode valid UTF-8 text). -/
+def natToClaimCode? (w : Nat) : Option String :=
+  (natToClaimBytes? w).bind String.fromUTF8?
+
+/-- Lock of a claim code given as bytes: SHA-256 over the domain prefix and the bytes, read as a
+256-bit number. -/
+def hashLockOfBytes (bs : ByteArray) : Nat :=
+  bytesToNatBE (Sha256.sha256 (claimCodeDomain.toUTF8 ++ bs))
+
+/-- Public lock of the claim code `code` (the `target` of a `.hashLock` statement). -/
+def hashLockTarget (code : String) : Nat :=
+  hashLockOfBytes code.toUTF8
+
+/-- Lock of the code encoded by witness `w` (the lock of the empty code when `w` is malformed). -/
+def hashLockOfWitness (w : Nat) : Nat :=
+  hashLockOfBytes ((natToClaimBytes? w).getD ByteArray.empty)
+
 /-- Direct computable evaluator for `Public Witness` when `w : Nat` is publicly revealed:
 - `.factor`: non-trivial factor `1 < w < N` dividing semiprime `N`;
 - `.hashMod`: SHA-256 hashlock preimage matching `target % 1000`;
 - `.discreteLog`: modular discrete logarithm `5^w ≡ target (mod 65537)`;
-- `.powNonce`: SHA-256 proof-of-work nonce with `≥ 9` leading zero bits. -/
+- `.powNonce`: SHA-256 proof-of-work nonce with `≥ 9` leading zero bits;
+- `.hashLock`: `w` encodes a claim code whose full SHA-256 lock equals `target`. -/
 def evalPubWitnessPred (kind : PubPredKind) (target w : Nat) : Bool :=
   match kind with
   | .factor => 1 < w && w < target && target % w == 0
@@ -849,24 +903,31 @@ def evalPubWitnessPred (kind : PubPredKind) (target w : Nat) : Bool :=
   | .discreteLog => 1 ≤ w && w ≤ 2000 && target % 65537 != 0 &&
       powMod 5 w 65537 == target % 65537
   | .powNonce => 1 ≤ w && w ≤ 4096 && verifyPowNonce9Bits target w
+  | .hashLock =>
+      match natToClaimBytes? w with
+      | some bs => hashLockOfBytes bs == target
+      | none => false
 
 /-- Dynamic witness finder over the bounded domain for a `Public Witness` predicate `(kind, target)`
-(zero hardwired solutions). -/
+(zero hardwired solutions). A claim-code lock has no bounded domain: the search is empty. -/
 def solvePubWitnessBounded (kind : PubPredKind) (target : Nat) : List Nat :=
   let hi :=
     match kind with
     | .factor => Nat.min (if target > 0 then target - 1 else 0) 5000
     | .hashMod | .discreteLog => 2000
     | .powNonce => 4096
+    | .hashLock => 0
   (List.range hi).filterMap fun idx ↦
     let cand := idx + 1
     if evalPubWitnessPred kind target cand then some cand else none
 
-/-- Decide whether `(kind, target)` is exhaustively unsatisfiable on its domain. -/
+/-- Decide whether `(kind, target)` is exhaustively unsatisfiable on its domain. An empty search
+proves nothing about a claim-code lock, so it is never reported as unsatisfiable. -/
 def execIsPubWitnessUnsatisfiable (kind : PubPredKind) (target : Nat) : Bool :=
   let domainComplete :=
     match kind with
     | .factor => target ≤ 5001
+    | .hashLock => false
     | _ => true
   domainComplete && (solvePubWitnessBounded kind target).isEmpty
 

@@ -534,24 +534,49 @@ structure WitnessPolyTemplate where
   a1 : Nat
   /-- Constant coefficient `a₀`. -/
   a0 : Nat
-  /-- Default solvable target output `y`. -/
+  /-- Public value `y` of the statement `a₂·w² + a₁·w + a₀ ≡ y (mod q)`. -/
   sampleY : Nat
-  /-- Sample input/output pairs shown in the details drawer. -/
+  /-- One plain-language line saying what this entry stands for. -/
   hint : String
+  /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
+  shortTitle : String := ""
+  /-- Public demo phrase of a starter entry. Empty for entries registered by a user: their phrase
+  is never stored. -/
+  demoSecret : String := ""
   deriving DecidableEq, Inhabited
+
+/-- Starter `Private Proof` entry whose statement is derived from the public demo phrase `demo`,
+exactly as a user-registered phrase would be. -/
+def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo hint : String) :
+    WitnessPolyTemplate :=
+  { id := id, title := title, formula := formatQuadPoly "w" a2 a1 a0, a2 := a2, a1 := a1, a0 := a0,
+    sampleY := zkStatementY a2 a1 a0 (phraseToZkScalar demo), hint := hint,
+    shortTitle := shortTitle, demoSecret := demo }
+
+/-- Starter entry `Recovery Credential`: the default `Private Proof` wherever one is needed. -/
+def recoveryCredential : WitnessPolyTemplate :=
+  mkStarterZk "salted_cred" "Recovery Credential" "Recovery" 1 97 1337 "tulip-harbor-42"
+    "The holder proves they know the recovery phrase; the phrase stays private"
 
 /-- Catalog of public polynomial statements `P(w) ≡ y (mod q)` on the `Private Proofs Chain`. -/
 def witnessPolyTemplates : List WitnessPolyTemplate := [
-  { id := "salted_cred", title := "Recovery Credential", formula := "w² + 97w + 1337",
-    a2 := 1, a1 := 97, a0 := 1337,
-    sampleY := 7187223491, hint := "Secret recovery key w (proven in zero knowledge)" },
-  { id := "rabin_pass", title := "Beneficiary Passcode", formula := "w² + w",
-    a2 := 1, a1 := 1, a0 := 0,
-    sampleY := 1749539756, hint := "Secret claimant passcode w (proven in zero knowledge)" },
-  { id := "keyed_token", title := "Auditor Credential", formula := "2w² + 19w + 257",
-    a2 := 2, a1 := 19, a0 := 257,
-    sampleY := 2036336865, hint := "Secret authorization token w (proven in zero knowledge)" }
+  recoveryCredential,
+  mkStarterZk "rabin_pass" "Beneficiary Passcode" "Beneficiary" 1 1 0 "maple-quartz-7"
+    "The beneficiary proves they know the passcode; it stays private",
+  mkStarterZk "keyed_token" "Auditor Credential" "Auditor" 2 19 257 "audit-token-2026"
+    "The auditor proves they know the access token; it stays private"
 ]
+
+/-- Statement of `recoveryCredential` as a policy atom (new leaves, starter policies, seed demo). -/
+def defaultZkAtom : EventAtom :=
+  .snark recoveryCredential.a2 recoveryCredential.a1 recoveryCredential.a0
+    recoveryCredential.sampleY
+
+/-- A long number shortened for narrow places (`1234…6789`); short numbers print in full. -/
+def shortNat (n : Nat) : String :=
+  let s := toString n
+  if s.length ≤ 14 then s
+  else (s.take 4).toString ++ "…" ++ (s.drop (s.length - 4)).toString
 
 /-- Clean mathematical statement for a `Public Witness` condition `(kind, target)`. -/
 def formatPubWitnessFormula (kind : PubPredKind) (target : Nat) : String :=
@@ -560,6 +585,17 @@ def formatPubWitnessFormula (kind : PubPredKind) (target : Nat) : String :=
   | .discreteLog => s!"5^w mod 65537 = {target % 65537}"
   | .factor => s!"1 < w < {target} ∧ w divides {target}"
   | .powNonce => s!"SHA-256(\"{target}:\" ∥ w) < 2^247"
+  | .hashLock => s!"SHA-256(code) = 0x{shortHex (bytesToHex (natToBytesBE target 32)) 8}"
+
+/-- How a revealed public witness reads on screen: a claim code in quotes, a puzzle answer as a
+number. The code is text typed by a user, so every caller must HTML-escape the result. -/
+def revealedText (kind : PubPredKind) (w : Nat) : String :=
+  match kind with
+  | .hashLock =>
+      match natToClaimCode? w with
+      | some code => s!"“{code}”"
+      | none => s!"#{shortNat w}"
+  | _ => toString w
 
 /-- Public mathematical statement `R(target, w)` registered on the `Public Witnesses Chain`
 (unlocked when `w` is publicly revealed in plaintext on the Ledger). -/
@@ -574,37 +610,77 @@ structure PublicWitnessTemplate where
   target : Nat
   /-- Mathematical relation label displayed in monospace. -/
   formula : String
-  /-- Concise plain-English explanation of how this witness works. -/
+  /-- One plain-language line saying what this entry stands for. -/
   hint : String
+  /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
+  shortTitle : String := ""
+  /-- Public demo code of a starter claim-code entry. Empty for entries registered by a user:
+  their code is never stored. -/
+  demoSecret : String := ""
   deriving DecidableEq, Inhabited
 
-/-- Starter public statements on the `Public Witnesses Chain`. -/
+/-- Public demo claim code behind the starter entry `Swap Claim Code`. -/
+def demoSwapCode : String := "swap-alpha"
+
+/-- Starter entry `Swap Claim Code`: a real hash lock on `demoSwapCode`, and the default
+`Public Witness` wherever one is needed. -/
+def swapClaimCode : PublicWitnessTemplate :=
+  { id := "pw_code"
+    title := "Swap Claim Code"
+    kind := .hashLock
+    target := hashLockTarget demoSwapCode
+    formula := formatPubWitnessFormula .hashLock (hashLockTarget demoSwapCode)
+    hint := "One-time code, public once used"
+    shortTitle := "Swap code"
+    demoSecret := demoSwapCode }
+
+/-- Starter public statements on the `Public Witnesses Chain`: one claim code (only its holder can
+reveal it) and two open puzzles (anyone can compute the answer). -/
 def pubWitnessTemplates : List PublicWitnessTemplate := [
-  { id := "pw_hash"
-    title := "Swap Hashlock"
-    kind := .hashMod
-    target := 343
-    formula := formatPubWitnessFormula .hashMod 343
-    hint := "Hashlock preimage: reveal integer w whose SHA-256 tag mod 1000 equals 343" },
-  { id := "pw_dlog"
-    title := "Discrete-Log Lock"
-    kind := .discreteLog
-    target := 48694
-    formula := formatPubWitnessFormula .discreteLog 48694
-    hint := "Exponent puzzle in F_65537*: reveal w such that 5^w ≡ 48694 (mod 65537)" },
+  swapClaimCode,
   { id := "pw_factor"
     title := "Factoring Bounty"
     kind := .factor
     target := 2021
     formula := formatPubWitnessFormula .factor 2021
-    hint := "Composite factoring: reveal any nontrivial divisor w of N = 2021" },
+    hint := "Open puzzle, anyone can solve it"
+    shortTitle := "Factoring" },
   { id := "pw_pow"
-    title := "PoW Challenge"
+    title := "Work Puzzle"
     kind := .powNonce
     target := 7
     formula := formatPubWitnessFormula .powNonce 7
-    hint := "Open proof-of-work puzzle: reveal nonce w giving ≥ 9 leading zero hash bits" }
+    hint := "Open puzzle, anyone can solve it"
+    shortTitle := "Work puzzle" }
 ]
+
+/-- Statement of `swapClaimCode` as a policy atom (new leaves, starter policies, seed demo). -/
+def defaultPwAtom : EventAtom :=
+  .pubWitness swapClaimCode.kind swapClaimCode.target
+
+/-- Chain entry carrying the `Private Proof` statement `(a2, a1, a0, y)`, when it is listed. -/
+def findZkEntry? (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : Option WitnessPolyTemplate :=
+  zks.find? (fun t ↦ t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y)
+
+/-- Chain entry carrying the `Public Witness` statement `(k, t)`, when it is listed. -/
+def findPwEntry? (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) :
+    Option PublicWitnessTemplate :=
+  pws.find? (fun p ↦ p.kind == k && p.target == t)
+
+/-- Name a private-proof or public-witness statement by its chain entry title, so that pages, logs
+and policy names never have to print a 255-bit number. Other atoms, and statements that are not
+listed, get a generic name. -/
+def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) :
+    EventAtom → String
+  | .snark a2 a1 a0 y =>
+      match findZkEntry? zks a2 a1 a0 y with
+      | some t => t.title
+      | none => "Private Proof"
+  | .pubWitness k t =>
+      match findPwEntry? pws k t with
+      | some p => p.title
+      | none => k.describe t
+  | other => other.prettyHuman
 
 /-- Real-world witness event arising during a randomized **Time Arrow** tick (`stepWorld`). -/
 inductive WorldEvent where
@@ -672,10 +748,10 @@ def starterPolicies : List SavedPolicy := [
     policy := .atom (.kzg "trial" 0 1) },
   { id := "secret_proof"
     title := "Private Proof"
-    policy := .atom (.snark 1 97 1337 7187223491) },
+    policy := .atom defaultZkAtom },
   { id := "pub_witness"
     title := "Public Witness"
-    policy := .atom (.pubWitness .hashMod 343) },
+    policy := .atom defaultPwAtom },
   { id := "relative_time"
     title := "Relative Time"
     policy := .after 360 (.atom (.sig "pk1" blobScopeTag)) },
@@ -684,7 +760,7 @@ def starterPolicies : List SavedPolicy := [
     policy := .or [
       .and [
         .atom (.sig "pk1" blobScopeTag),
-        .atom (.pubWitness .hashMod 343)
+        .atom defaultPwAtom
       ],
       .atom (.time 1440)
     ] },
@@ -712,7 +788,7 @@ def starterPolicies : List SavedPolicy := [
       .atom (.time 1440),
       .or [
         .atom (.kzg "trial" 0 1),
-        .atom (.snark 1 97 1337 7187223491)
+        .atom defaultZkAtom
       ]
     ] }
 ]

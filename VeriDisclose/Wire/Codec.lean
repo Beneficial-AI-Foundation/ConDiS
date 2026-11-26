@@ -48,12 +48,14 @@ def decodeOptNat : List WireFrame → Option (Option Nat × List WireFrame)
   | .tag 1 :: .nat n :: rest => some (some n, rest)
   | _ => none
 
-/-- Encode a `PubPredKind` as a tag frame (`0=factor, 1=hashMod, 2=discreteLog, 3=powNonce`). -/
+/-- Encode a `PubPredKind` as a tag frame
+(`0=factor, 1=hashMod, 2=discreteLog, 3=powNonce, 4=hashLock`). -/
 def encodePubPredKind : PubPredKind → List WireFrame
   | .factor => [.tag 0]
   | .hashMod => [.tag 1]
   | .discreteLog => [.tag 2]
   | .powNonce => [.tag 3]
+  | .hashLock => [.tag 4]
 
 /-- Decode a `PubPredKind` from the front of a wire frame stream. -/
 def decodePubPredKind : List WireFrame → Option (PubPredKind × List WireFrame)
@@ -61,6 +63,7 @@ def decodePubPredKind : List WireFrame → Option (PubPredKind × List WireFrame
   | .tag 1 :: rest => some (.hashMod, rest)
   | .tag 2 :: rest => some (.discreteLog, rest)
   | .tag 3 :: rest => some (.powNonce, rest)
+  | .tag 4 :: rest => some (.hashLock, rest)
   | _ => none
 
 /-- Encode an `EventAtom` into domain-tagged wire frames

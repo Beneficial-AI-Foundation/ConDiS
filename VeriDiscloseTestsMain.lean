@@ -210,8 +210,7 @@ def main : IO Unit := do
       zkVaultEntry.verified &&
       (htmlZkProven.splitOn "Private Proofs Chain").length ≥ 2 &&
       (htmlZkProven.splitOn "ZK Constraints Chain").length == 1 &&
-      (htmlZkProven.splitOn "✓ Proven (w hidden)").length ≥ 2 &&
-      (htmlZkProven.splitOn (toString customSecretW)).length == 1)
+      (htmlZkProven.splitOn "✓ Proven").length ≥ 2)
 
   let stCustom := ([
     UIAction.createNewPolicy "Oracle + Proof Gate",
@@ -301,9 +300,9 @@ def main : IO Unit := do
   let stTick2 := stTick1.update (.stepWorld [.pubWitnessPos .discreteLog 48694 19])
   let dlogEntry2 := (stTick2.ledger.find? (·.secretName == "DLP Escape")).getD default
   let htmlTick2 := renderFullStudioPage stTick2
-  assertCond "Second secret unlocks on Discrete Log witness and Ledger renders [revealed w=19]"
+  assertCond "Second secret unlocks on Discrete Log witness and its Ledger row reads `solved 19`"
     (dlogEntry2.unlockedProof?.isSome && dlogEntry2.verified &&
-      (htmlTick2.splitOn "revealed w=19").length ≥ 2)
+      (htmlTick2.splitOn "solved 19").length ≥ 2)
 
   -- Concrete live template view vs. Edit Structure schematic view + zero pre-reveal KZG leakage + blank target inputs
   let stLiveSwap := initialEditorState.update (.selectSavedPolicy "htlc_swap")
@@ -331,7 +330,7 @@ def main : IO Unit := do
   let stPureDms := initialEditorState.update (.selectSavedPolicy "dead_man_switch")
   let htmlPureDms := renderFullStudioPage stPureDms
   assertCond "Lock Secret leaves target inputs blank until edited, derives Public Witnesses & Private Proofs cleanly, and leaks zero values"
-    ((htmlLiveSwap.splitOn "Hashlock").length ≥ 2 &&
+    ((htmlLiveSwap.splitOn "Swap code").length ≥ 2 &&
       (htmlLiveSwap.splitOn "Public Witnesses Chain").length ≥ 2 &&
       (htmlLiveSwap.splitOn "inst-pwtgt-").length == 1 &&
       (htmlStructSwap.splitOn "Reveal w").length ≥ 2 &&
@@ -541,8 +540,10 @@ def main : IO Unit := do
   let stHttp0 := initialEditorState.update (.selectSavedPolicy "secret_proof")
   let stHttp1 ← applyClientRequestIO stHttp0
     "{\"kind\":\"instActiveSnark\",\"path\":\"root\",\"zkId\":\"rabin_pass\"}"
+  let rabinTpl := (witnessPolyTemplates.find? (·.id == "rabin_pass")).getD default
   assertCond "HTTP: a message naming a chain entry by id selects exactly that statement"
-    (stHttp1.canvas == .leaf (.snark 1 1 0 1749539756) && stHttp1.notice.isEmpty)
+    (stHttp1.canvas == .leaf (.snark rabinTpl.a2 rabinTpl.a1 rabinTpl.a0 rabinTpl.sampleY) &&
+      rabinTpl.title == "Beneficiary Passcode" && stHttp1.notice.isEmpty)
 
   let stHttp2 ← applyClientRequestIO stHttp1
     "{\"kind\":\"instActiveSnark\",\"path\":\"root\",\"zkId\":\"no_such_entry\"}"
@@ -555,9 +556,9 @@ def main : IO Unit := do
 
   let stHttpPw0 := initialEditorState.update (.setTab 2)
   let stHttpPw1 ← applyClientRequestIO stHttpPw0
-    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"w\":5}"
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"secretText\":\"5\"}"
   let stHttpPw2 ← applyClientRequestIO stHttpPw1
-    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"w\":43}"
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"secretText\":\"43\"}"
   assertCond "HTTP: Reveal by entry id refuses a wrong candidate and publishes a right one"
     (stHttpPw1.noticeIsError && stHttpPw1.revealedWitnesses.isEmpty &&
       stHttpPw1.worldLog == stHttpPw0.worldLog &&
@@ -578,10 +579,149 @@ def main : IO Unit := do
   let htmlZkIds := renderFullStudioPage stHttp1
   assertCond "Pages name statements by entry id; statement numbers stay out of the handlers"
     ((htmlLedgerIds.splitOn "zkId:'rabin_pass'").length ≥ 2 &&
-      (htmlLedgerIds.splitOn "'pw_factor')").length ≥ 2 &&
-      (htmlLedgerIds.splitOn "y:1749539756").length == 1 &&
+      (htmlLedgerIds.splitOn "submitProve('rabin_pass'").length ≥ 2 &&
+      (htmlLedgerIds.splitOn "submitReveal('pw_factor'").length ≥ 2 &&
+      (htmlLedgerIds.splitOn s!"y:{rabinTpl.sampleY}").length == 1 &&
       (htmlLedgerIds.splitOn "target:2021").length == 1 &&
       (htmlZkIds.splitOn "value=\"rabin_pass\" selected").length ≥ 2 &&
-      (htmlZkIds.splitOn "value=\"1,1,0,1749539756\"").length == 1)
+      (htmlZkIds.splitOn s!"value=\"{rabinTpl.a2},{rabinTpl.a1},{rabinTpl.a0},").length == 1)
 
-  IO.println "=== All 33 End-to-End VeriDisclose Checks Passed! ==="
+  -- 13. Claim codes are a real hash lock (`PubPredKind.hashLock`). The reference values below were
+  -- computed outside Lean (Python `hashlib`), so they check SHA-256, the domain prefix and the
+  -- witness encoding together.
+  let swapLockRef : Nat := 0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2
+  let lockBlue := hashLockTarget "blue-heron-17"
+  assertCond "Claim code: the lock is SHA-256 of the code (reference value); the witness reads back as text"
+    (hashLockTarget demoSwapCode == swapLockRef &&
+      swapClaimCode.target == swapLockRef &&
+      claimCodeToNat "swap-alpha" == 1754200148851125335910497 &&
+      natToClaimCode? (claimCodeToNat "swap-alpha") == some "swap-alpha" &&
+      natToClaimCode? (claimCodeToNat "") == some "" &&
+      natToClaimCode? (claimCodeToNat "clé-ñ-✓") == some "clé-ñ-✓" &&
+      natToClaimCode? 0 == none &&
+      revealedText .hashLock (claimCodeToNat "swap-alpha") == "“swap-alpha”" &&
+      revealedText .factor 43 == "43")
+  assertCond "Claim code: only the right code passes, no search finds it, it is never certified unsatisfiable"
+    (evalPubWitnessPred .hashLock lockBlue (claimCodeToNat "blue-heron-17") &&
+      !evalPubWitnessPred .hashLock lockBlue (claimCodeToNat "blue-heron-18") &&
+      !evalPubWitnessPred .hashLock lockBlue 42 &&
+      (solvePubWitnessBounded .hashLock lockBlue).isEmpty &&
+      !execIsPubWitnessUnsatisfiable .hashLock lockBlue &&
+      (execStatelessPubWitnessNeg defaultOracles .hashLock lockBlue).isNone &&
+      decodePolicyFrames (encodePolicyFrames (.atom defaultPwAtom)) ==
+        some (Policy.atom defaultPwAtom))
+
+  -- A claim code registered from text through the HTTP layer: only its lock is kept, a wrong code
+  -- is refused, the right code reveals itself and unlocks the secret.
+  let stCode0 := initialEditorState.update (.selectSavedPolicy "pub_witness")
+  let stCode1 ← applyClientRequestIO stCode0
+    ("{\"kind\":\"registerPubWitness\",\"title\":\"Buyer Claim Code\"," ++
+      "\"secretText\":\"blue-heron-17\",\"mode\":\"policy\",\"path\":\"root\"}")
+  let codeTpl := stCode1.pubWitnessEntries.getLastD default
+  let htmlCode1 := renderFullStudioPage stCode1
+  let cCode ← sampleDepositCoinsIO stCode1.canvas.toPolicy.toNNF
+  let stCode2 := ([
+    UIAction.setSecretNameDraft "Swap Vault",
+    UIAction.setSecretDraft "SWAP-VAULT-PAYLOAD",
+    UIAction.sealSecret cCode
+  ]).foldl EditorState.update stCode1
+  let stCode3 ← applyClientRequestIO stCode2
+    s!"\{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"{codeTpl.id}\",\"secretText\":\"blue-heron-18\"}"
+  let stCode4 ← applyClientRequestIO stCode3
+    s!"\{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"{codeTpl.id}\",\"secretText\":\" blue-heron-17 \"}"
+  let htmlCode4 := renderFullStudioPage stCode4
+  let swapVault := (stCode4.ledger.find? (·.secretName == "Swap Vault")).getD default
+  assertCond "Claim code from text: the code is not kept, a wrong code is refused, the right one unlocks"
+    (codeTpl.kind == .hashLock && codeTpl.target == lockBlue &&
+      codeTpl.title == "Buyer Claim Code" &&
+      stCode1.canvas == .leaf (.pubWitness .hashLock lockBlue) &&
+      (htmlCode1.splitOn "blue-heron-17").length == 1 &&
+      stCode3.noticeIsError && stCode3.revealedWitnesses.isEmpty &&
+      (stCode3.ledger.find? (·.secretName == "Swap Vault")).any (·.unlockedProof?.isNone) &&
+      stCode4.notice.isEmpty &&
+      swapVault.unlockedProof?.isSome && swapVault.verified &&
+      (htmlCode4.splitOn "Revealed “blue-heron-17”").length ≥ 2)
+
+  -- A private proof registered from a phrase: only its statement is kept, a wrong or missing
+  -- phrase is refused, the right phrase proves, and the page never shows the phrase.
+  let stPhr0 := initialEditorState.update (.selectSavedPolicy "secret_proof")
+  let stPhr1 ← applyClientRequestIO stPhr0
+    ("{\"kind\":\"registerZkConstraint\",\"title\":\"Vault Phrase\"," ++
+      "\"secretText\":\"zebra-orchid-secret\",\"mode\":\"policy\",\"path\":\"root\"}")
+  let phrTpl := stPhr1.zkConstraints.getLastD default
+  let htmlPhr1 := renderFullStudioPage stPhr1
+  let cPhr ← sampleDepositCoinsIO stPhr1.canvas.toPolicy.toNNF
+  let stPhr2 := ([
+    UIAction.setSecretNameDraft "Phrase Vault",
+    UIAction.setSecretDraft "PHRASE-VAULT-PAYLOAD",
+    UIAction.sealSecret cPhr
+  ]).foldl EditorState.update stPhr1
+  let stPhr3 ← applyClientRequestIO stPhr2
+    s!"\{\"kind\":\"proveZkConstraint\",\"zkId\":\"{phrTpl.id}\",\"secretText\":\"zebra-orchid-secrex\"}"
+  let stPhr3b ← applyClientRequestIO stPhr3
+    s!"\{\"kind\":\"proveZkConstraint\",\"zkId\":\"{phrTpl.id}\"}"
+  let stPhr4 ← applyClientRequestIO stPhr3b
+    s!"\{\"kind\":\"proveZkConstraint\",\"zkId\":\"{phrTpl.id}\",\"secretText\":\"zebra-orchid-secret\"}"
+  let htmlPhr4 := renderFullStudioPage stPhr4
+  let phraseVault := (stPhr4.ledger.find? (·.secretName == "Phrase Vault")).getD default
+  assertCond "Private proof from a phrase: the phrase is not kept, a wrong or missing one is refused, the right one proves"
+    (phrTpl.title == "Vault Phrase" &&
+      phrTpl.sampleY ==
+        zkStatementY phrTpl.a2 phrTpl.a1 phrTpl.a0 (phraseToZkScalar "zebra-orchid-secret") &&
+      stPhr1.canvas == .leaf (.snark phrTpl.a2 phrTpl.a1 phrTpl.a0 phrTpl.sampleY) &&
+      (htmlPhr1.splitOn "zebra-orchid-secret").length == 1 &&
+      stPhr3.noticeIsError && stPhr3.bulletin.length == stPhr2.bulletin.length &&
+      stPhr3b.noticeIsError && stPhr3b.bulletin.length == stPhr2.bulletin.length &&
+      phraseVault.unlockedProof?.isSome && phraseVault.verified &&
+      (htmlPhr4.splitOn "zebra-orchid-secret").length == 1 &&
+      (htmlPhr4.splitOn "✓ Proven").length ≥ 2)
+
+  -- Starter entries come from public demo secrets. The reference value was computed outside Lean.
+  let recoveryRef : Nat :=
+    37718807447041145595167171426572144089237424600043090583143399695555568927395
+  let provenLit := fun (t : WitnessPolyTemplate) ↦
+    ({ atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true } : SignedLit)
+  let stDemo0 := initialEditorState.update (.setTab 2)
+  let stDemo1 ← applyClientRequestIO stDemo0
+    "{\"kind\":\"proveZkConstraint\",\"zkId\":\"salted_cred\",\"secretText\":\"tulip-harbor-42\"}"
+  let stDemo2 ← applyClientRequestIO stDemo1
+    "{\"kind\":\"simulateZkHolder\",\"zkId\":\"rabin_pass\"}"
+  let stDemo3 ← applyClientRequestIO stDemo2
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_code\"}"
+  assertCond "Starters: the demo phrase proves (reference value), Simulate holder needs no phrase, the demo code reveals"
+    (recoveryCredential.sampleY == recoveryRef &&
+      defaultZkAtom == .snark 1 97 1337 recoveryRef &&
+      stDemo1.bulletin.any (fun a ↦ a.lit == provenLit recoveryCredential) &&
+      !stDemo1.bulletin.any (fun a ↦ a.lit == provenLit rabinTpl) &&
+      stDemo2.bulletin.any (fun a ↦ a.lit == provenLit rabinTpl) &&
+      stDemo3.revealedWitnesses.contains (defaultPwAtom, claimCodeToNat demoSwapCode))
+
+  -- NOT over a claim code could never be met (nothing can prove a hash lock wrong): the structure
+  -- toolbar does not offer it, and locking such a policy is refused.
+  let stNot0 := initialEditorState.update (.selectSavedPolicy "pub_witness")
+  let htmlNotBar := renderFullStudioPage (stNot0.update .toggleStructureMode)
+  let htmlSigBar := renderFullStudioPage
+    ((initialEditorState.update (.selectSavedPolicy "single_sig")).update .toggleStructureMode)
+  let stNot1 ← applyClientRequestIO stNot0
+    "{\"kind\":\"wrapNode\",\"path\":\"root\",\"gate\":\"not\"}"
+  let stNot2 ← applyClientRequestIO stNot1
+    "{\"kind\":\"sealSecret\",\"secretName\":\"Never\",\"secret\":\"x\"}"
+  assertCond "NOT over a claim code is not offered, and locking a policy that needs one is refused"
+    ((htmlSigBar.splitOn "gate:'not'").length ≥ 2 &&
+      (htmlNotBar.splitOn "gate:'not'").length == 1 &&
+      stNot1.canvas == .gate .notGate [.leaf defaultPwAtom] &&
+      stNot2.noticeIsError && stNot2.ledger.isEmpty)
+
+  -- The seeded swap secret opens from the button on its own row, with the starter's demo code.
+  let seedAct ← buildSeedDemoActionIO initialEditorState
+  let stSeed := initialEditorState.update seedAct
+  let swapSeedBlob :=
+    ((stSeed.ledger.find? (·.secretName == "Atomic Swap Key")).getD default).blob.blobId
+  let stSeed1 ← applyClientRequestIO stSeed
+    s!"\{\"kind\":\"actOnSecretLit\",\"blobId\":\"{swapSeedBlob}\",\"lit\":0}"
+  let swapSeed := (stSeed1.ledger.find? (·.secretName == "Atomic Swap Key")).getD default
+  assertCond "The seeded swap secret opens from its own Reveal button with the starter's demo code"
+    (swapSeed.policyName == "Swap Claim Code" &&
+      swapSeed.unlockedProof?.isSome && swapSeed.verified)
+
+  IO.println "=== All 40 End-to-End VeriDisclose Checks Passed! ==="

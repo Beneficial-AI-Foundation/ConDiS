@@ -153,11 +153,11 @@ def defaultTimeLeaf : CanvasNode :=
 
 /-- Default `Private Proof` leaf (`ZK Recovery Key`). -/
 def defaultSnarkLeaf : CanvasNode :=
-  .leaf (.snark 1 97 1337 7187223491)
+  .leaf defaultZkAtom
 
 /-- Default `Public Witness` leaf (`HTLC Preimage SHA256≡343`). -/
 def defaultPubWitnessLeaf : CanvasNode :=
-  .leaf (.pubWitness .hashMod 343)
+  .leaf defaultPwAtom
 
 /-- Default `Sealed Commitment` leaf (`Embargoed Clinical Trial: Passed = 1`). -/
 def defaultKzgLeaf : CanvasNode :=
@@ -395,7 +395,8 @@ def describeCommitmentPolicy (entries : List ExecKzgEntry) : Policy → String
 /-- Concise human-readable description of a trigger `Policy` for auto-naming `Elapsed Time` /
 `Relative Time` instances when no explicit name was typed. -/
 def describeShortTrigger (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
-    (hasVal : Bool := true) : Policy → String
+    (hasVal : Bool := true) (zks : List WitnessPolyTemplate := [])
+    (pws : List PublicWitnessTemplate := []) : Policy → String
   | .atom (.sig oid _) =>
       (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
   | .atom (.kzg pid z y) =>
@@ -404,20 +405,21 @@ def describeShortTrigger (oracles : List ExecOracleKey) (entries : List ExecKzgE
   | .not (.atom (.kzg pid z y)) =>
       if hasVal then s!"{lookupCommTitle entries pid z} ≠ {y}"
       else s!"{lookupCommTitle entries pid z} ≠ ?"
-  | .atom (.snark _ _ _ y) => s!"Private Proof ({y})"
-  | .atom (.pubWitness k t) => k.describe t
+  | .atom (.snark a2 a1 a0 y) => statementTitle zks pws (.snark a2 a1 a0 y)
+  | .atom (.pubWitness k t) => statementTitle zks pws (.pubWitness k t)
   | _ => "event"
 
 /-- Compute the display name for an `Elapsed Time` or `Relative Time` policy `pol`. -/
 def suggestTimelockName (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (insts : List PolicyInstance) (trigInstId : String) (pol : Policy)
-    (hasVal : Bool := true) : String :=
+    (hasVal : Bool := true) (zks : List WitnessPolyTemplate := [])
+    (pws : List PublicWitnessTemplate := []) : String :=
   match pol with
   | .after d sub =>
       let dStr := formatDuration (max 1 d)
       match if trigInstId.isEmpty then none else insts.find? (·.id == trigInstId) with
       | some ti => s!"+{dStr} after {ti.name}"
-      | none => s!"+{dStr} after {describeShortTrigger oracles entries hasVal sub}"
+      | none => s!"+{dStr} after {describeShortTrigger oracles entries hasVal zks pws sub}"
   | .atom (.time d) =>
       s!"Now + {formatDuration (max 1 d)}"
   | _ =>
@@ -452,7 +454,7 @@ def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEnt
     (trigInstId tplId tplTitle : String) (pol : Policy) : String :=
   if tplId == "timelock" || tplId == "relative_time" then
     let hasTrigVal := editedPaths.contains [0] || editedPaths.contains [0, 0]
-    suggestTimelockName oracles entries insts trigInstId pol hasTrigVal
+    suggestTimelockName oracles entries insts trigInstId pol hasTrigVal zkConstraints pubWitnesses
   else if tplId == "data_check" then
     if editedPaths.contains [] || editedPaths.contains [0] then
       describeCommitmentPolicy entries pol
@@ -476,7 +478,7 @@ def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEnt
         match zkConstraints.find? (fun t ↦
           t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
         | some t => t.title
-        | none => s!"{formatQuadPoly "w" a2 a1 a0} = {y}"
+        | none => s!"{formatQuadPoly "w" a2 a1 a0} = {shortNat y}"
     | _ => tplTitle
   else if tplId == "pub_witness" then
     match pol with
@@ -501,7 +503,9 @@ def curTimelockCanvas (s : EditorState) : CanvasNode :=
 def applyTimelockCanvasUpdate (s : EditorState) (newCanvas : CanvasNode)
     (newTrigInstId : String) : EditorState :=
   let pol' := newCanvas.toPolicy
-  let autoName := suggestTimelockName s.oracles s.kzgEntries s.policyInstances newTrigInstId pol'
+  let autoName :=
+    suggestTimelockName s.oracles s.kzgEntries s.policyInstances newTrigInstId pol'
+      (zks := s.zkConstraints) (pws := s.pubWitnessEntries)
   if s.activePolicyId == "timelock" || s.activePolicyId == "relative_time" then
     let insts' :=
       if s.activeInstanceId.isEmpty then s.policyInstances
@@ -661,9 +665,11 @@ def reconcileLedger (oracles : List ExecOracleKey)
             else e
 
 /-- Validate and apply a single `WorldEvent` to `bulletin` and `revealedWitnesses` (ignoring if
-its atom is already attested so world trajectories remain epistemically consistent). -/
+its atom is already attested so world trajectories remain epistemically consistent). `titleOf`
+names a private-proof or public-witness statement in the log by its chain entry title. -/
 def applyWorldEvent (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
+    (titleOf : EventAtom → String)
     (t : Nat)
     (acc : List ExecAttestation × List (EventAtom × Nat) × List String)
     (ev : WorldEvent) :
@@ -691,9 +697,8 @@ def applyWorldEvent (oracles : List ExecOracleKey)
         match execStatelessSnarkBridgePos oracles a2 a1 a0 y zkProof with
         | none => (bul, revWits, logs)
         | some att =>
-            let polyStr := formatQuadPoly "w" a2 a1 a0
             (bul ++ [att], revWits,
-              logs ++ [s!"Private Proof verified ({polyStr} = {y}, w hidden) (✓ @ r#{t})"])
+              logs ++ [s!"{titleOf atom} proven. The secret behind it stays private."])
   | .snarkNeg a2 a1 a0 y =>
       let atom : EventAtom := .snark a2 a1 a0 y
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
@@ -701,9 +706,8 @@ def applyWorldEvent (oracles : List ExecOracleKey)
         match execStatelessSnarkBridgeNeg oracles a2 a1 a0 y with
         | none => (bul, revWits, logs)
         | some att =>
-            let polyStr := formatQuadPoly "w" a2 a1 a0
             (bul ++ [att], revWits,
-              logs ++ [s!"Certified {polyStr} = {y} has no solution (✗)"])
+              logs ++ [s!"{titleOf atom} can never be proven: its statement has no solution."])
   | .pubWitnessPos kind target w =>
       let atom : EventAtom := .pubWitness kind target
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
@@ -711,8 +715,9 @@ def applyWorldEvent (oracles : List ExecOracleKey)
         match execStatelessPubWitnessPos oracles kind target w with
         | none => (bul, revWits, logs)
         | some att =>
+            let verb := if kind == .hashLock then "revealed" else "solved"
             (bul ++ [att], revWits ++ [(atom, w)],
-              logs ++ [s!"Public Witness revealed w = {w} satisfying {kind.describe target} (✓ @ r#{t})"])
+              logs ++ [s!"{titleOf atom} {verb}: {revealedText kind w}"])
   | .pubWitnessNeg kind target =>
       let atom : EventAtom := .pubWitness kind target
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
@@ -721,7 +726,7 @@ def applyWorldEvent (oracles : List ExecOracleKey)
         | none => (bul, revWits, logs)
         | some att =>
             (bul ++ [att], revWits,
-              logs ++ [s!"Certified no witness w satisfies {kind.describe target} (✗)"])
+              logs ++ [s!"{titleOf atom} can never be solved: no answer exists."])
   | .kzgEvent pid z y =>
       let atom : EventAtom := .kzg pid z y
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
@@ -744,7 +749,9 @@ def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List World
   let dt := max 1 deltaMinutes
   let t' := s.currentTime + dt
   let (bulWithEvs, revWits', evLogs) :=
-    events.foldl (applyWorldEvent s.oracles s.kzgParams s.kzgEntries t')
+    events.foldl
+      (applyWorldEvent s.oracles s.kzgParams s.kzgEntries
+        (statementTitle s.zkConstraints s.pubWitnessEntries) t')
       (s.bulletin, s.revealedWitnesses, [])
   let bulAfterBeacon :=
     emitBeaconArchiveUpTo s.oracles bulWithEvs (allLedgerTimeRounds s.ledger) t'
@@ -1004,10 +1011,10 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         applyTimelockCanvasUpdate sClean (.gate (.afterGate d) [.leaf (.kzg "trial" 0 0)]) ""
       else if tplId == "secret_proof" then
         applyTimelockCanvasUpdate sClean
-          (.gate (.afterGate d) [.leaf (.snark 1 97 1337 7187223491)]) ""
+          (.gate (.afterGate d) [.leaf defaultZkAtom]) ""
       else if tplId == "pub_witness" then
         applyTimelockCanvasUpdate sClean
-          (.gate (.afterGate d) [.leaf (.pubWitness .hashMod 343)]) ""
+          (.gate (.afterGate d) [.leaf defaultPwAtom]) ""
       else
         let cand? :=
           if tplId == "saved_inst" then
@@ -1334,7 +1341,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
   | .registerZkConstraint rawTitle a2 a1 a0 secretW =>
       let nextIdx := s.zkConstraints.length + 1
       let cleanTitle :=
-        if rawTitle.trimAscii.isEmpty then s!"ZK Constraint #{nextIdx}"
+        if rawTitle.trimAscii.isEmpty then s!"Private Proof #{nextIdx}"
         else rawTitle.trimAscii.toString
       let (a2c, a1c, a0c) :=
         if a2 == 0 && a1 == 0 && a0 == 0 then
@@ -1345,7 +1352,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
           (g2, g1, g0)
         else
           (if a2 == 0 && a1 == 0 then 1 else a2, a1, a0)
-      let y := evalPolyModQ [a0c % ss512Q, a1c % ss512Q, a2c % ss512Q] (secretW % ss512Q)
+      let y := zkStatementY a2c a1c a0c secretW
       let newTpl : WitnessPolyTemplate := {
         id := s!"zk_{nextIdx}"
         title := cleanTitle
@@ -1354,7 +1361,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         a1 := a1c
         a0 := a0c
         sampleY := y
-        hint := "Registered on Private Proofs Chain (w hidden)"
+        hint := "The holder proves they know the phrase; the phrase stays private"
       }
       { s with zkConstraints := s.zkConstraints ++ [newTpl] }
   | .registerPubWitness rawTitle kind secretW =>
@@ -1377,18 +1384,25 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
             let baseC := max 1 (secretW % 9900)
             let cands := (List.range 16).map (fun i ↦ baseC + i)
             (cands.find? (fun c ↦ !(solvePubWitnessBounded .powNonce c).isEmpty)).getD 7
+        | .hashLock =>
+            -- `secretW` encodes the claim code (`claimCodeToNat`); only its lock is kept.
+            hashLockOfWitness secretW
       let newPw : PublicWitnessTemplate := {
         id := s!"pw_{nextIdx}"
         title := cleanTitle
         kind := kind
         target := target
         formula := formatPubWitnessFormula kind target
-        hint := "Registered on Public Witnesses Chain (w discarded)"
+        hint :=
+          if kind == .hashLock then "One-time code, public once used"
+          else "Open puzzle, anyone can solve it"
       }
       { s with pubWitnessEntries := s.pubWitnessEntries ++ [newPw] }
   | .emitWorldEventsNow events =>
       let (bulWithEvs, revWits', evLogs) :=
-        events.foldl (applyWorldEvent s.oracles s.kzgParams s.kzgEntries s.currentTime)
+        events.foldl
+          (applyWorldEvent s.oracles s.kzgParams s.kzgEntries
+            (statementTitle s.zkConstraints s.pubWitnessEntries) s.currentTime)
           (s.bulletin, s.revealedWitnesses, [])
       let inc0 :=
         syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bulWithEvs s.inclusionLog

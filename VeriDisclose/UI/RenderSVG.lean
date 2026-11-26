@@ -82,40 +82,27 @@ def formatCommLhs (entries : List ExecKzgEntry) (pid : String) (z : Nat) : Strin
   if z == 0 && len ≤ 1 then base
   else s!"{base}[#{z}]"
 
-/-- Format a `Private Proof` statement compactly for `184px` SVG pills (using its named title
-on the `Private Proofs Chain` when registered, or `w²+w=56` / `Cred(w)=…3491`). -/
+/-- Label of a chain entry on a `184px` diagram card: its `shortTitle`, or its title cut to fit. -/
+def cardLabel (shortTitle title : String) : String :=
+  if !shortTitle.isEmpty then shortTitle
+  else if title.length ≤ 12 then title
+  else (title.take 11).toString ++ "…"
+
+/-- Format a `Private Proof` statement compactly for `184px` SVG pills: the chain entry's card
+label when it is listed, otherwise the equation if it is short enough. -/
 def compactZkLabel (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
-  match zks.find? (fun t ↦ t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
-  | some t =>
-      match t.title with
-      | "Recovery Credential" => "Recovery"
-      | "Beneficiary Passcode" => "Beneficiary"
-      | "Auditor Credential" => "Auditor"
-      | custom =>
-          if custom.length ≤ 12 then custom
-          else (custom.take 11).toString ++ "…"
+  match findZkEntry? zks a2 a1 a0 y with
+  | some t => cardLabel t.shortTitle t.title
   | none =>
       let eqStr := s!"{formatQuadPoly "w" a2 a1 a0}={y}"
-      if eqStr.length ≤ 13 then eqStr
-      else
-        let suf := toString (y % 10000)
-        let pad := String.ofList (List.replicate (4 - min 4 suf.length) '0') ++ suf
-        s!"Cred(w)=…{pad}"
+      if eqStr.length ≤ 13 then eqStr else "Unlisted proof"
 
 /-- Format a `Public Witness` statement compactly for `184px` SVG pills (using its named title
 on the `Public Witnesses Chain` when registered, or falling back to `k.describe t`). -/
 def compactPubWitnessLabel (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) :
     String :=
-  match pws.find? (fun p ↦ p.kind == k && p.target == t) with
-  | some p =>
-      match p.title with
-      | "Swap Hashlock" => "Hashlock"
-      | "Discrete-Log Lock" => "DLog Lock"
-      | "Factoring Bounty" => "Factoring"
-      | "PoW Challenge" => "PoW Puzzle"
-      | custom =>
-          if custom.length ≤ 12 then custom
-          else (custom.take 11).toString ++ "…"
+  match findPwEntry? pws k t with
+  | some p => cardLabel p.shortTitle p.title
   | none =>
       let desc := k.describe t
       if desc.length > 13 then (desc.take 11).toString ++ "…" else desc
@@ -124,13 +111,13 @@ def compactPubWitnessLabel (pws : List PublicWitnessTemplate) (k : PubPredKind) 
 `Private Proofs Chain`. The page names statements by entry id: their numbers never pass through
 the browser, where large ones would be rounded. -/
 def zkEntryId (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
-  match zks.find? (fun t ↦ t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
+  match findZkEntry? zks a2 a1 a0 y with
   | some t => t.id
   | none => ""
 
 /-- Chain entry id of the `Public Witness` statement `(k, t)`, or `""` when it is unlisted. -/
 def pwEntryId (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) : String :=
-  match pws.find? (fun p ↦ p.kind == k && p.target == t) with
+  match findPwEntry? pws k t with
   | some p => p.id
   | none => ""
 
@@ -525,8 +512,12 @@ def renderEvalSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEnt
         | .snark a2 a1 a0 y =>
             s!"Private · {compactZkLabel zks a2 a1 a0 y}"
         | .pubWitness k t =>
+            -- The revealed code or answer is shown on the row below the tree, not on the card:
+            -- a code can be long, and the card is 184px wide.
             match revealed.find? (fun (a, _) ↦ a == atom) with
-            | some (_, w) => s!"w={w} · {compactPubWitnessLabel pws k t}"
+            | some _ =>
+                let verb := if k == .hashLock then "Revealed" else "Solved"
+                s!"{verb} · {compactPubWitnessLabel pws k t}"
             | none => s!"Witness · {compactPubWitnessLabel pws k t}"
         | .kzg pid z y =>
             s!"Commit · {formatCommLhs entries pid z}={y}"
@@ -659,8 +650,13 @@ def renderStructureToolbar (s : EditorState) : String :=
         let timeTabBtn :=
           if underNot then ""
           else s!"<button class=\"{clsTime}\" onclick=\"sendAction(\{kind:'updateLeafTime', path:'{pathStr}', epoch:1440})\">Elapsed Time</button>"
+        -- NOT is not offered over a claim code: nothing can ever prove a hash lock wrong.
+        let isClaimCode :=
+          match atom with
+          | .pubWitness .hashLock _ => true
+          | _ => false
         let leafNotBtn :=
-          if selected.containsTimeAtom then ""
+          if selected.containsTimeAtom || isClaimCode then ""
           else s!"<button class=\"btn\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'not'})\">NOT</button>"
         let leafAfterBtn :=
           match atom with
@@ -688,31 +684,37 @@ def renderStructureToolbar (s : EditorState) : String :=
           </div>
         </div>"
 
-/-- Live status badge for a `Private Proof` (`w` hidden). -/
+/-- Live status badge for a `Private Proof`, read from the Ledger alone: proven, certified
+impossible, or still waiting. (It used to solve the statement on every render to guess.) -/
 def renderPrivateProofBadge (bulletin : List ExecAttestation) (a2 a1 a0 y : Nat) : String :=
-  let proven := bulletin.any (fun a ↦
-    a.lit == { atom := .snark a2 a1 a0 y, expected := true })
-  if proven then
-    "<span class=\"pill pill-true\">✓ Proven on Chain (w hidden)</span>"
+  let atom : EventAtom := .snark a2 a1 a0 y
+  if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := true }) then
+    "<span class=\"pill pill-true\">✓ Proven</span>"
+  else if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then
+    "<span class=\"pill pill-false\">✗ Cannot be met</span>"
   else
-    let roots := solvePolyWitnessModQ a2 a1 a0 y
-    if !roots.isEmpty then
-      "<span class=\"pill pill-unknown\">◌ Awaiting proof (w hidden)</span>"
-    else
-      "<span class=\"pill pill-false\">✗ Unsatisfiable</span>"
+    "<span class=\"pill pill-unknown\">◌ Waiting</span>"
 
-/-- Live status badge for a `Public Witness` (never revealing `w` before on-chain disclosure). -/
-def renderPubWitnessBadge (revealed : List (EventAtom × Nat)) (kind : PubPredKind)
-    (target : Nat) : String :=
-  match revealed.find? (fun (a, _) ↦ a == EventAtom.pubWitness kind target) with
+/-- What a revealed public witness reads like: `Revealed “code”` for a claim code, `Solved: 43`
+for a puzzle. HTML-escaped, because a claim code is text typed by a user. -/
+def revealedLabel (kind : PubPredKind) (w : Nat) : String :=
+  let verb := if kind == .hashLock then "Revealed" else "Solved:"
+  s!"{verb} {escapeHtml (revealedText kind w)}"
+
+/-- Live status badge for a `Public Witness`, read from the Ledger alone. "Cannot be met" needs a
+certificate on the Ledger that no answer exists; an empty search proves nothing, and for a claim
+code there is no search at all. -/
+def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (EventAtom × Nat))
+    (kind : PubPredKind) (target : Nat) : String :=
+  let atom : EventAtom := .pubWitness kind target
+  match revealed.find? (fun (a, _) ↦ a == atom) with
   | some (_, w) =>
-      s!"<span class=\"pill pill-true mono\">✓ Revealed (w = {w})</span>"
+      s!"<span class=\"pill pill-true\">✓ {revealedLabel kind w}</span>"
   | none =>
-      match solvePubWitnessBounded kind target with
-      | _ :: _ =>
-          "<span class=\"pill pill-unknown\">◌ Awaiting w on Chain</span>"
-      | [] =>
-          "<span class=\"pill pill-false\">✗ Unsatisfiable</span>"
+      if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then
+        "<span class=\"pill pill-false\">✗ Cannot be met</span>"
+      else
+        "<span class=\"pill pill-unknown\">◌ Waiting</span>"
 
 /-- Commit → Lock → Reveal lifecycle badge for `(pid, z, y)` — shows only the blinded commitment
 `Com = F(τ)•G` (plus 1-pt KZG vs 2-pt Bézout proof mode) until index `z` is opened on `bulletin`! -/
@@ -772,38 +774,30 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
     </div>
   </details>"
 
-/-- Reusable `+ New private proof` composer (`Name` + secret `w` → computes `y = P(w)` & posts only
-the public polynomial relation to `Private Proofs Chain`). -/
+/-- Reusable `+ New private proof` composer (`Name` + a secret phrase). The server turns the phrase
+into the witness, publishes only the statement computed from it, and stores neither. -/
 def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#7e22ce;font-weight:600;\">+ New private proof (derive P(w) = y from secret w &amp; post to Private Proofs Chain)</summary>
+    <summary style=\"cursor:pointer;color:#7e22ce;font-weight:600;\">+ New private proof (a phrase someone can prove they know without showing it)</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#3b0764;\">Name:</span>
       <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\"/>
-      <span style=\"font-weight:600;color:#3b0764;\">Secret w:</span>
-      <input id=\"{prefixId}-zw\" class=\"input-sm mono\" type=\"number\" min=\"1\" placeholder=\"e.g. 94821\" style=\"width:110px;\"/>
+      <span style=\"font-weight:600;color:#3b0764;\">Secret phrase:</span>
+      <input id=\"{prefixId}-zw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. quiet-river-91\" style=\"width:170px;\"/>
       <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
 
-/-- Reusable `+ New public witness` composer (`Name` + mathematical relation + secret `w` →
-derives public target automatically, discards `w`, and posts only the public statement to
-`Public Witnesses Chain`). -/
+/-- Reusable `+ New public witness` composer (`Name` + a claim code). The server keeps only the
+SHA-256 lock of the code; whoever knows the code can later reveal it. -/
 def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#b45309;font-weight:600;\">+ New public witness (derive public statement from secret w &amp; post to Public Witnesses Chain)</summary>
+    <summary style=\"cursor:pointer;color:#b45309;font-weight:600;\">+ New public witness (a claim code that opens the lock once it is published)</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#78350f;\">Name:</span>
-      <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Swap Secret\" style=\"width:140px;\"/>
-      <span style=\"font-weight:600;color:#78350f;\">Relation:</span>
-      <select id=\"{prefixId}-pkind\" class=\"select-sm\">
-        <option value=\"hash\">Hash Preimage: y = SHA-256(w) mod 1000</option>
-        <option value=\"dlog\">Discrete Log: y = 5^w mod 65537</option>
-        <option value=\"factor\">Composite Factor: N = w · 53 (w divides N)</option>
-        <option value=\"pow\">Proof-of-Work: SHA-256(seed ∥ w) &lt; 2^247</option>
-      </select>
-      <span style=\"font-weight:600;color:#78350f;\">Secret w:</span>
-      <input id=\"{prefixId}-pw\" class=\"input-sm mono\" type=\"number\" min=\"1\" max=\"2000\" placeholder=\"e.g. 137\" style=\"width:92px;\"/>
+      <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\"/>
+      <span style=\"font-weight:600;color:#78350f;\">Claim code:</span>
+      <input id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\"/>
       <button type=\"button\" class=\"btn btn-amber\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
@@ -905,7 +899,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                 let curId := zkEntryId s.zkConstraints a2 a1 a0 y
                 ("secret_proof",
                   s!"<select id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId}</select>
-                     <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {y}</span>")
+                     <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {shortNat y}</span>")
             | .leaf (.pubWitness k t) =>
                 let curId := pwEntryId s.pubWitnessEntries k t
                 ("pub_witness",
@@ -1101,7 +1095,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               <span class=\"pill\" style=\"background:#f3e8ff;color:#7e22ce;\">Private Proof</span>
               {trigSel}
               <select id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
-              <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {y}</span>
+              <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {shortNat y}</span>
             </div>
             {badge}
           </div>
@@ -1109,7 +1103,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         </div>"
     | .pubWitness k t =>
         let curId := pwEntryId s.pubWitnessEntries k t
-        let badge := renderPubWitnessBadge s.revealedWitnesses k t
+        let badge := renderPubWitnessBadge s.bulletin s.revealedWitnesses k t
         let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "pub"
         let newPwHtml :=
           renderNewPubWitnessDrawer s!"inst-newpw-box-{idx}" s!"inst-newpw-{idx}"
@@ -1228,13 +1222,11 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
             s!"sendAction(\{kind:'instActiveSnark', path:'{pathStr}', zkId:'{escapeJsSingle t.id}'})"
         let proven := s.bulletin.any (fun a ↦
           a.lit == { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true })
-        let suf := toString (t.sampleY % 10000)
-        let pad := String.ofList (List.replicate (4 - min 4 suf.length) '0') ++ suf
         let statusChip :=
           if proven then
             "<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Proven</span>"
           else
-            s!"<span class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">…{pad}</span>"
+            "<span style=\"font-size:11px;color:#64748b;\">waiting</span>"
         s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml t.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</span>
           {statusChip}
@@ -1276,18 +1268,14 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
             s!"sendAction(\{kind:'instActivePubWitness', path:'{pathStr}', pwId:'{escapeJsSingle p.id}'})"
         let revOpt := s.revealedWitnesses.find? (fun (a, _) ↦
           a == EventAtom.pubWitness p.kind p.target)
-        let shortMath :=
-          match p.kind with
-          | .hashMod => s!"H(w)≡{p.target % 1000}"
-          | .discreteLog => s!"5^w≡{p.target % 65537}"
-          | .factor => s!"w|{p.target}"
-          | .powNonce => s!"PoW #{p.target}"
+        let kindWord := if p.kind == PubPredKind.hashLock then "claim code" else "open puzzle"
         let statusChip :=
           match revOpt with
-          | some (_, w) =>
-              s!"<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ w={w}</span>"
+          | some _ =>
+              let done := if p.kind == PubPredKind.hashLock then "Revealed" else "Solved"
+              s!"<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ {done}</span>"
           | none =>
-              s!"<span class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">{escapeHtml shortMath}</span>"
+              s!"<span style=\"font-size:11px;color:#64748b;\">{kindWord}</span>"
         s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml p.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</span>
           {statusChip}
@@ -1494,19 +1482,28 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     let isProven := s.bulletin.any (fun a ↦ a.lit == posLit)
     let isRefuted := s.bulletin.any (fun a ↦ a.lit == negLit)
     let rowCls := if isProven then "chain-row resolved" else "chain-row"
+    let zidJs := escapeJsSingle t.id
+    let phraseId := s!"ledger-zk-phrase-{idx}"
+    -- A starter entry shows its public demo phrase as a hint; a user's phrase is never stored.
+    let phraseHint := if t.demoSecret.isEmpty then "phrase" else s!"demo: {t.demoSecret}"
     let actionHtml :=
       if isProven then
-        "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Proven (w hidden)</span>"
+        "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Proven</span>"
       else if isRefuted then
-        "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Unsatisfiable</span>"
+        "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Cannot be met</span>"
       else
-        s!"<button class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"sendAction(\{kind:'proveZkConstraint', zkId:'{escapeJsSingle t.id}'})\">Prove</button>"
+        s!"<div class=\"chain-actions\">
+          <input id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" title=\"The phrase this entry was made from\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
+          <button type=\"button\" class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"submitProve('{zidJs}', '{phraseId}')\">Prove</button>
+          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" title=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"sendAction(\{kind:'simulateZkHolder', zkId:'{zidJs}'})\">Simulate holder</button>
+        </div>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
         <div>
           <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</div>
-          <div class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">{escapeHtml (formatQuadPoly "w" t.a2 t.a1 t.a0)} = {t.sampleY}</div>
+          <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml t.hint}</div>
+          <div class=\"mono\" style=\"font-size:11px;color:#64748b;\">{escapeHtml (formatQuadPoly "w" t.a2 t.a1 t.a0)} = {shortNat t.sampleY}</div>
         </div>
       </div>
       {actionHtml}
@@ -1540,24 +1537,36 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
     let isProven := s.bulletin.any (fun a ↦ a.lit == posLit)
     let isRefuted := s.bulletin.any (fun a ↦ a.lit == negLit)
     let rowCls := if isProven then "chain-row resolved" else "chain-row"
+    let pidJs := escapeJsSingle p.id
+    let inputId := s!"ledger-pw-w-{idx}"
     let actionHtml :=
       match revOpt with
       | some (_, w) =>
-          s!"<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Revealed w = {w}</span>"
+          s!"<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ {revealedLabel p.kind w}</span>"
       | none =>
           if isRefuted then
-            "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Unsatisfiable</span>"
+            "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Cannot be met</span>"
+          else if p.kind == PubPredKind.hashLock then
+            -- A claim code: only someone who knows it can reveal it. A starter entry shows its
+            -- public demo code as a hint and uses it when the field is left empty.
+            let codeHint := if p.demoSecret.isEmpty then "code" else s!"demo: {p.demoSecret}"
+            s!"<div class=\"chain-actions\">
+              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml codeHint}\" title=\"The claim code that opens this lock\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
+              <button type=\"button\" class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Reveal</button>
+            </div>"
           else
-            s!"<div style=\"display:flex;align-items:center;gap:5px;flex-shrink:0;\">
-              <input id=\"ledger-pw-w-{idx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" placeholder=\"w (auto)\" style=\"width:76px;padding:4px 6px;font-size:11.5px;\" title=\"Optional: enter a specific witness w, or leave blank to auto-solve\"/>
-              <button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitRevealPubWitness({idx}, '{escapeJsSingle p.id}')\">Reveal w</button>
+            -- An open puzzle: with no answer typed, the simulated solver computes one.
+            s!"<div class=\"chain-actions\">
+              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" title=\"Type an answer to check it, or leave empty and let the studio solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\"/>
+              <button type=\"button\" class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Solve</button>
             </div>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
         <div>
           <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</div>
-          <div class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">{escapeHtml p.formula}</div>
+          <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml p.hint}</div>
+          <div class=\"mono\" style=\"font-size:11px;color:#64748b;\">{escapeHtml p.formula}</div>
         </div>
       </div>
       {actionHtml}
@@ -1600,13 +1609,18 @@ def renderExpandedPolicyActions (s : EditorState) (validLits : List SignedLit) (
       | .sig oid _ =>
           let pkName := (s.oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
           some s!"<button class=\"btn btn-primary\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">Sign as {escapeHtml pkName}</button>"
-      | .pubWitness k t =>
-          some s!"<button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">Reveal w ({escapeHtml (k.describe t)})</button>"
+      | .pubWitness k _ =>
+          -- A starter claim code is revealed with its public demo code, a puzzle by the simulated
+          -- solver. A code registered by a user has to be typed on its own row in the chain card.
+          let title := statementTitle s.zkConstraints s.pubWitnessEntries atom
+          let verb := if k == .hashLock then "Reveal" else "Solve"
+          some s!"<button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">{verb} {escapeHtml title}</button>"
       | _ => none
   let revChips := distinctSignedLits pol.toNNF.leafLiterals |>.filterMap fun l ↦
     match s.revealedWitnesses.find? (fun (a, _) ↦ a == l.atom) with
     | some (.pubWitness k t, w) =>
-        some s!"<span class=\"pill pill-true mono\" style=\"font-size:11px;\">{escapeHtml (k.describe t)} [revealed w={w}]</span>"
+        let title := statementTitle s.zkConstraints s.pubWitnessEntries (.pubWitness k t)
+        some s!"<span class=\"pill pill-true\" style=\"font-size:11px;\">{escapeHtml title} · {revealedLabel k w}</span>"
     | _ => none
   if btns.isEmpty && revChips.isEmpty then ""
   else
@@ -1668,9 +1682,11 @@ def renderLedgerPage (s : EditorState) : String :=
         let revInline :=
           let revs := distinctSignedLits entry.blob.policy.toNNF.leafLiterals |>.filterMap fun l ↦
             match s.revealedWitnesses.find? (fun (a, _) ↦ a == l.atom) with
-            | some (_, w) => some s!"[revealed w={w}]"
-            | none => none
-          if revs.isEmpty then "" else " · " ++ String.intercalate " " revs
+            | some (.pubWitness k _, w) =>
+                let verb := if k == .hashLock then "revealed" else "solved"
+                some s!"{verb} {revealedText k w}"
+            | _ => none
+          if revs.isEmpty then "" else " · " ++ String.intercalate ", " revs
         let secretZone :=
           match entry.unlockedProof? with
           | some proof =>
@@ -1761,8 +1777,8 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon round <code>T = Now + Δ</code>.</div>
           <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, r₀)</code> + beacon <code>σ(r₁)</code> with <code>r₁ ≥ r₀ + Δ</code>).</div>
           <div><b>Commitment Match · Commitments Chain</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
-          <div><b>Private Proof · Private Proofs Chain</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain.</div>
-          <div><b>Public Witness · Public Witnesses Chain</b> — Publicly revealing <code>w</code> in plaintext satisfies <code>R(x, w)</code> (hash preimages, discrete logs, composite factors, PoW puzzles).</div>
+          <div><b>Private Proof · Private Proofs Chain</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. A phrase becomes <code>w</code> through SHA-256. The demo relation is a quadratic, so anyone can solve it for a valid <code>w</code>: that is what <b>Simulate holder</b> does.</div>
+          <div><b>Public Witness · Public Witnesses Chain</b> — Publicly revealing <code>w</code> satisfies <code>R(x, w)</code>. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code or phrase can be found by trying candidates against the public statement.</div>
         </div>
         <div class=\"mono\" style=\"font-size:11px;color:#64748b;margin-top:9px;\">{pkRows}</div>
         <div class=\"mono\" style=\"font-size:11px;color:#0369a1;margin-top:4px;\">SRS₂={escapeHtml s.kzgParams.srsG2.shortLabel} · {kzgSummary}</div>

@@ -178,6 +178,10 @@ inductive PubPredKind where
   | discreteLog
   /-- SHA-256 Proof-of-Work puzzle (`SHA256(challenge ‖ w)` has `≥ 9` leading zero bits). -/
   | powNonce
+  /-- Claim-code hash lock: `target` is the full 256-bit SHA-256 digest of a claim code, and the
+  revealed `w` encodes the code's bytes. Unlike the bounded puzzles above, no search finds `w` and
+  a wrong code never passes; only someone who knows the code can reveal it. -/
+  | hashLock
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 namespace PubPredKind
@@ -188,12 +192,14 @@ def slug : PubPredKind → String
   | .hashMod => "hash"
   | .discreteLog => "dlog"
   | .powNonce => "pow"
+  | .hashLock => "code"
 
 /-- Parse slug back into `PubPredKind`. -/
 def ofSlug : String → PubPredKind
   | "hash" => .hashMod
   | "dlog" => .discreteLog
   | "pow" => .powNonce
+  | "code" => .hashLock
   | _ => .factor
 
 /-- Concise human description of `PubPredKind` at `target` (`≤ 13` chars for SVG pills). -/
@@ -203,6 +209,7 @@ def describe (k : PubPredKind) (target : Nat) : String :=
   | .hashMod => s!"SHA256(w)≡{target % 1000}"
   | .discreteLog => s!"5^w≡{target % 65537}"
   | .powNonce => s!"PoW(#{target})"
+  | .hashLock => "Claim code"
 
 end PubPredKind
 

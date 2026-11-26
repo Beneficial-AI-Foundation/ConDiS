@@ -75,14 +75,23 @@ def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
     | .pubWitness kind target =>
         let rb ← IO.getRandomBytes 2
         if rb[0]!.toNat % 100 < 52 then
-          match solvePubWitnessBounded kind target with
-          | [] =>
-              if execIsPubWitnessUnsatisfiable kind target then
-                evs := evs ++ [.pubWitnessNeg kind target]
-          | sols =>
-              let pickIdx := rb[1]!.toNat % sols.length
-              let w := sols[pickIdx]?.getD (sols.headD 1)
-              evs := evs ++ [.pubWitnessPos kind target w]
+          if kind == .hashLock then
+            -- Nobody can search for a claim code. The simulated world only knows the public demo
+            -- code of a starter entry; a code registered by a user is revealed by that user alone.
+            match findPwEntry? st.pubWitnessEntries kind target with
+            | some p =>
+                if !p.demoSecret.isEmpty then
+                  evs := evs ++ [.pubWitnessPos kind target (claimCodeToNat p.demoSecret)]
+            | none => pure ()
+          else
+            match solvePubWitnessBounded kind target with
+            | [] =>
+                if execIsPubWitnessUnsatisfiable kind target then
+                  evs := evs ++ [.pubWitnessNeg kind target]
+            | sols =>
+                let pickIdx := rb[1]!.toNat % sols.length
+                let w := sols[pickIdx]?.getD (sols.headD 1)
+                evs := evs ++ [.pubWitnessPos kind target w]
     | .kzg pid z y =>
         let rb ← IO.getRandomBytes 1
         if rb[0]!.toNat % 100 < 52 then
@@ -93,8 +102,8 @@ def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
 `Public Witnesses Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
 def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let pOffer : Policy := .atom (.kzg "offer" 0 250)
-  let pRecov : Policy := .atom (.snark 1 97 1337 7187223491)
-  let pSwap : Policy := .atom (.pubWitness .hashMod 343)
+  let pRecov : Policy := .atom defaultZkAtom
+  let pSwap : Policy := .atom defaultPwAtom
   let pRelAudit : Policy := .after 360 (.not (.atom (.kzg "audit" 0 0)))
   let c1 ← sampleDepositCoinsIO pOffer.toNNF
   let c2 ← sampleDepositCoinsIO pRecov.toNNF
@@ -102,8 +111,8 @@ def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let c4 ← sampleDepositCoinsIO pRelAudit.toNNF
   return .seedDemoSecrets [
     ("Asset Transfer Key", "Buyout Offer = 250", pOffer, "buyout-transfer-deed-250", c1),
-    ("Emergency Recovery Key", "Recovery Credential", pRecov, "emergency-recovery-vault-key", c2),
-    ("Atomic Swap Key", "Swap Hashlock", pSwap, "htlc-swap-secret-key", c3),
+    ("Emergency Recovery Key", recoveryCredential.title, pRecov, "emergency-recovery-vault-key", c2),
+    ("Atomic Swap Key", swapClaimCode.title, pSwap, "htlc-swap-secret-key", c3),
     ("Exploit Embargo Key", "+6h after Security Audit ≠ 0", pRelAudit, "audit-exploit-advisory-key", c4)
   ]
 
@@ -142,27 +151,57 @@ def resolveLedgerLit (st : EditorState) (j : Lean.Json) : Option SignedLit := do
   let entry ← st.ledger.find? (·.blob.blobId == bid)
   (distinctSignedLits entry.blob.policy.toNNF.leafLiterals)[idx]?
 
-/-- Display title of the `Public Witness` statement `(pk, tgt)`: its chain entry title when listed. -/
-def pubWitnessTitle (st : EditorState) (pk : PubPredKind) (tgt : Nat) : String :=
-  match st.pubWitnessEntries.find? (fun p ↦ p.kind == pk && p.target == tgt) with
-  | some p => p.title
-  | none => pk.describe tgt
+/-- Trimmed text of the JSON field `secretText` (`""` when the field is absent). Phrases and claim
+codes travel as text, never as numbers. -/
+def secretTextOf (j : Lean.Json) : String :=
+  ((j.getObjValAs? String "secretText").toOption.getD "").trimAscii.toString
 
-/-- Reveal a public witness for `(pk, tgt)`: check `userW?` when one is given, otherwise let the
-simulated solver search the bounded domain. A refused candidate becomes a notice and changes nothing
-in the shared world. -/
-def revealPubWitness (st : EditorState) (pk : PubPredKind) (tgt : Nat) (userW? : Option Nat) :
+/-- Reveal a public witness for the statement `(pk, tgt)` with the text the user typed (`""` when
+nothing was typed). `title` names the statement in notices; `demoCode` is the public demo code of
+a starter entry (`""` otherwise).
+- Claim code: the typed code (or the demo code) must hash to the lock. Nobody can search for it.
+- Puzzle: a typed answer is checked; with no text the simulated solver searches the bounded domain.
+
+A refused candidate becomes a notice and changes nothing in the shared world. -/
+def revealPubWitness (st : EditorState) (title demoCode : String) (pk : PubPredKind) (tgt : Nat)
+    (text : String) : EditorState :=
+  if pk == .hashLock then
+    let code := if text.isEmpty then demoCode else text
+    if code.isEmpty then
+      withNotice st s!"Type the code for {title}. Only someone who knows it can reveal it."
+    else if evalPubWitnessPred pk tgt (claimCodeToNat code) then
+      st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt (claimCodeToNat code)])
+    else
+      withNotice st s!"That code does not open {title}. Nothing was revealed."
+  else if text.isEmpty then
+    match solvePubWitnessBounded pk tgt with
+    | [] => st.update (.emitWorldEventsNow [.pubWitnessNeg pk tgt])
+    | w :: _ => st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
+  else
+    match text.toNat? with
+    | none => withNotice st s!"The answer to {title} is a whole number."
+    | some w =>
+        if evalPubWitnessPred pk tgt w then
+          st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
+        else
+          withNotice st s!"{w} does not solve {title}. Nothing was revealed."
+
+/-- `revealPubWitness` for the statement `(pk, tgt)`, taking the title and the demo code from its
+chain entry when it is listed. -/
+def revealStatement (st : EditorState) (pk : PubPredKind) (tgt : Nat) (text : String) :
     EditorState :=
-  match userW? with
-  | some userW =>
-      if evalPubWitnessPred pk tgt userW then
-        st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt userW])
-      else
-        withNotice st s!"{userW} does not unlock {pubWitnessTitle st pk tgt}. Nothing was revealed."
-  | none =>
-      match solvePubWitnessBounded pk tgt with
-      | [] => st.update (.emitWorldEventsNow [.pubWitnessNeg pk tgt])
-      | w :: _ => st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
+  match findPwEntry? st.pubWitnessEntries pk tgt with
+  | some p => revealPubWitness st p.title p.demoSecret pk tgt text
+  | none => revealPubWitness st (pk.describe tgt) "" pk tgt text
+
+/-- Whether `pol` waits for a claim code to be proved wrong. Nothing can disprove a hash lock, so
+such a policy could never open through that branch. -/
+def needsDisprovedClaimCode (pol : Policy) : Bool :=
+  pol.toNNF.leafLiterals.any fun l ↦
+    !l.expected &&
+      match l.atom.baseAtom with
+      | .pubWitness .hashLock _ => true
+      | _ => false
 
 /-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions.
 The notice of the previous action is dropped first; a refused action sets a new one. -/
@@ -357,9 +396,10 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let y := (j.getObjValAs? Nat "y").toOption.getD 1
           return curState.update (.updateLeaf path (.kzg pid z y))
       | "instLockPubWitness" =>
-          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
-          let tgt := (j.getObjValAs? Nat "target").toOption.getD 343
-          return curState.update (.instantiateLockLeaf path (.pubWitness pk tgt))
+          match resolvePw curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some p =>
+              return curState.update (.instantiateLockLeaf path (.pubWitness p.kind p.target))
       | "instLockKzgAuto" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
@@ -389,40 +429,67 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let zOpt := (j.getObjValAs? Nat "z").toOption
           return curState.update (.openCommitment pid zOpt)
       | "registerZkConstraint" =>
+          -- A new private proof is made from a phrase: the phrase becomes the witness, only the
+          -- statement computed from it is kept.
           let title := (j.getObjValAs? String "title").toOption.getD ""
-          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 0
-          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 0
-          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 0
-          let secretW := max 1 ((j.getObjValAs? Nat "secretW").toOption.getD 84211)
+          let phrase := secretTextOf j
           let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
-          let st1 := curState.update (.registerZkConstraint title a2 a1 a0 secretW)
-          let (a2f, a1f, a0f, yf) :=
+          if phrase.isEmpty then
+            return withNotice curState "Type the secret phrase this entry will stand for."
+          else
+            let st1 :=
+              curState.update (.registerZkConstraint title 0 0 0 (phraseToZkScalar phrase))
             match st1.zkConstraints.getLast? with
-            | some t => (t.a2, t.a1, t.a0, t.sampleY)
-            | none => (1, 97, 1337, 7187223491)
-          if mode == "ledger" then
-            return st1
-          else if mode == "elapsed" then
-            return st1.update (.setElapsedTriggerAtom (.snark a2f a1f a0f yf) false)
-          else
-            return st1.update (.updateInstanceLeaf path (.snark a2f a1f a0f yf))
+            | none => return st1
+            | some t =>
+                let atom : EventAtom := .snark t.a2 t.a1 t.a0 t.sampleY
+                let st2 :=
+                  if mode == "ledger" then st1
+                  else if mode == "elapsed" then st1.update (.setElapsedTriggerAtom atom false)
+                  else st1.update (.updateInstanceLeaf path atom)
+                return withNotice st2
+                  s!"{t.title} is on the Ledger. The phrase itself was not stored." false
       | "registerPubWitness" =>
+          -- A new public witness is a claim code: only its SHA-256 lock is kept.
           let title := (j.getObjValAs? String "title").toOption.getD ""
-          let pk := PubPredKind.ofSlug ((j.getObjValAs? String "predKind").toOption.getD "hash")
-          let secretW := max 1 ((j.getObjValAs? Nat "secretW").toOption.getD 137)
+          let code := secretTextOf j
           let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
-          let st1 := curState.update (.registerPubWitness title pk secretW)
-          let (pkf, tgtf) :=
-            match st1.pubWitnessEntries.getLast? with
-            | some p => (p.kind, p.target)
-            | none => (.hashMod, 343)
-          if mode == "ledger" then
-            return st1
-          else if mode == "elapsed" then
-            return st1.update (.setElapsedTriggerAtom (.pubWitness pkf tgtf) false)
+          if code.isEmpty then
+            return withNotice curState "Type the claim code that will open this entry."
           else
-            return st1.update (.updateInstanceLeaf path (.pubWitness pkf tgtf))
+            let st1 :=
+              curState.update (.registerPubWitness title .hashLock (claimCodeToNat code))
+            match st1.pubWitnessEntries.getLast? with
+            | none => return st1
+            | some p =>
+                let atom : EventAtom := .pubWitness p.kind p.target
+                let st2 :=
+                  if mode == "ledger" then st1
+                  else if mode == "elapsed" then st1.update (.setElapsedTriggerAtom atom false)
+                  else st1.update (.updateInstanceLeaf path atom)
+                return withNotice st2
+                  s!"{p.title} is on the Ledger. The code itself was not stored." false
       | "proveZkConstraint" =>
+          -- Prove with the phrase: it must be the one the statement was made from.
+          match resolveZk curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some t =>
+              let phrase := secretTextOf j
+              if phrase.isEmpty then
+                return withNotice curState
+                  s!"Type the phrase for {t.title}, or use Simulate holder."
+              else
+                let w := phraseToZkScalar phrase
+                if zkStatementY t.a2 t.a1 t.a0 w == t.sampleY then
+                  let zkProof ← execProveR1csIO t.a2 t.a1 t.a0 t.sampleY w
+                  return curState.update
+                    (.emitWorldEventsNow [.snarkPos t.a2 t.a1 t.a0 t.sampleY zkProof])
+                else
+                  return withNotice curState
+                    s!"That phrase does not match {t.title}. Nothing was proved."
+      | "simulateZkHolder" =>
+          -- The studio plays the holder without the phrase. This works only because the demo
+          -- relation is a quadratic, which anyone can solve for a valid witness.
           match resolveZk curState j with
           | none => return withNotice curState missingEntryNotice
           | some t =>
@@ -442,7 +509,8 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           match resolvePw curState j with
           | none => return withNotice curState missingEntryNotice
           | some p =>
-              return revealPubWitness curState p.kind p.target (j.getObjValAs? Nat "w").toOption
+              return revealPubWitness curState p.title p.demoSecret p.kind p.target
+                (secretTextOf j)
       | "actOnSecretLit" =>
           match resolveLedgerLit curState j with
           | none => return withNotice curState missingEntryNotice
@@ -454,7 +522,7 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
               | .sig oid tag =>
                   return curState.update (.emitWorldEventsNow [.sigEvent oid tag true])
               | .pubWitness pk tgt =>
-                  return revealPubWitness curState pk tgt none
+                  return revealStatement curState pk tgt (secretTextOf j)
               | _ => return curState
       | "publishCustomRecord" =>
           let nm := (j.getObjValAs? String "name").toOption.getD ""
@@ -474,11 +542,11 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let ep := (j.getObjValAs? Nat "epoch").toOption.getD 5
           return curState.update (.instantiateLockLeaf path (.time ep))
       | "instLockSnark" =>
-          let a2 := (j.getObjValAs? Nat "a2").toOption.getD 1
-          let a1 := (j.getObjValAs? Nat "a1").toOption.getD 97
-          let a0 := (j.getObjValAs? Nat "a0").toOption.getD 1337
-          let y := (j.getObjValAs? Nat "y").toOption.getD 7187223491
-          return curState.update (.instantiateLockLeaf path (.snark a2 a1 a0 y))
+          match resolveZk curState j with
+          | none => return withNotice curState missingEntryNotice
+          | some t =>
+              return curState.update
+                (.instantiateLockLeaf path (.snark t.a2 t.a1 t.a0 t.sampleY))
       | "instLockKzg" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
@@ -489,9 +557,14 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let rawSec := (j.getObjValAs? String "secret").toOption.getD ""
           let activeCanvas :=
             if !curState.lockInstanceId.isEmpty then curState.lockCanvas else curState.canvas
-          let coins ← sampleDepositCoinsIO activeCanvas.toPolicy.toNNF
-          return ((curState.update (.setSecretNameDraft rawName)).update
-            (.setSecretDraft rawSec)).update (.sealSecret coins)
+          if needsDisprovedClaimCode activeCanvas.toPolicy then
+            return withNotice curState
+              ("This policy waits for a claim code to be proved wrong, which can never happen. " ++
+                "Remove the NOT around the claim code.")
+          else
+            let coins ← sampleDepositCoinsIO activeCanvas.toPolicy.toNNF
+            return ((curState.update (.setSecretNameDraft rawName)).update
+              (.setSecretDraft rawSec)).update (.sealSecret coins)
       | "toggleLedgerPolicy" =>
           let bid := (j.getObjValAs? String "blobId").toOption.getD ""
           return curState.update (.toggleLedgerPolicy bid)

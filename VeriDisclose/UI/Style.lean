@@ -683,6 +683,17 @@ details.tech-drawer > summary {
 .notice-error { border-color: #fca5a5; background: var(--err-soft); color: #991b1b; }
 .notice-info { border-color: #6ee7b7; background: var(--ok-soft); color: #065f46; }
 .studio-shell[aria-busy] { cursor: progress; }
+
+/* Ledger chain rows: the field and buttons of an entry wrap under its title when space is short */
+.chain-row { flex-wrap: wrap; }
+.chain-row > .mono { margin-left: auto; }
+.chain-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
 "#
 
 /-- Client-side event forwarder talking to `/api/ui/action`. Every action redraws the whole page from
@@ -833,6 +844,12 @@ function sendAction(payload, resetIds) {
   return condisQueue;
 }
 
+// Trimmed text of an input (empty when the input is missing).
+function fieldText(id) {
+  const el = document.getElementById(id);
+  return el ? el.value.trim() : '';
+}
+
 function parseNatOr(id, fallback) {
   const v = parseInt((document.getElementById(id)?.value || '').trim(), 10);
   return isNaN(v) ? fallback : Math.max(0, v);
@@ -956,14 +973,10 @@ function onElapsedSnarkPresetChange(suffix) {
 function submitElapsedNewZkConstraint(suffix) {
   const prefixId = 'elapsed-newzk-' + suffix;
   const nm = document.getElementById(prefixId + '-zname')?.value || '';
-  const w = parseNatOr(prefixId + '-zw', 84211);
   sendAction({
     kind: 'registerZkConstraint',
     title: nm,
-    a2: 0,
-    a1: 0,
-    a0: 0,
-    secretW: Math.max(1, w),
+    secretText: fieldText(prefixId + '-zw'),
     mode: 'elapsed'
   }, [prefixId + '-zname', prefixId + '-zw', 'elapsed-newzk-box-' + suffix]);
 }
@@ -986,13 +999,10 @@ function onElapsedPubPresetChange(suffix) {
 function submitElapsedNewPubWitness(suffix) {
   const prefixId = 'elapsed-newpw-' + suffix;
   const nm = document.getElementById(prefixId + '-pname')?.value || '';
-  const pkind = document.getElementById(prefixId + '-pkind')?.value || 'hash';
-  const w = parseNatOr(prefixId + '-pw', 137);
   sendAction({
     kind: 'registerPubWitness',
     title: nm,
-    predKind: pkind,
-    secretW: Math.max(1, w),
+    secretText: fieldText(prefixId + '-pw'),
     mode: 'elapsed'
   }, [prefixId + '-pname', prefixId + '-pw', 'elapsed-newpw-box-' + suffix]);
 }
@@ -1038,15 +1048,11 @@ function onInstSnarkPresetChange(pathStr, idx) {
 function submitNewZkConstraint(pathStr, idx) {
   const prefixId = 'inst-newzk-' + idx;
   const nm = document.getElementById(prefixId + '-zname')?.value || '';
-  const w = parseNatOr(prefixId + '-zw', 84211);
   sendAction({
     kind: 'registerZkConstraint',
     path: pathStr,
     title: nm,
-    a2: 0,
-    a1: 0,
-    a0: 0,
-    secretW: Math.max(1, w),
+    secretText: fieldText(prefixId + '-zw'),
     mode: 'policy'
   }, [prefixId + '-zname', prefixId + '-zw', 'inst-newzk-box-' + idx]);
 }
@@ -1054,14 +1060,10 @@ function submitNewZkConstraint(pathStr, idx) {
 function submitLedgerNewZkConstraint() {
   const prefixId = 'ledger-newzk';
   const nm = document.getElementById(prefixId + '-zname')?.value || '';
-  const w = parseNatOr(prefixId + '-zw', 84211);
   sendAction({
     kind: 'registerZkConstraint',
     title: nm,
-    a2: 0,
-    a1: 0,
-    a0: 0,
-    secretW: Math.max(1, w),
+    secretText: fieldText(prefixId + '-zw'),
     mode: 'ledger'
   }, [prefixId + '-zname', prefixId + '-zw', 'ledger-newzk-box']);
 }
@@ -1084,14 +1086,11 @@ function onInstPubPresetChange(pathStr, idx) {
 function submitNewPubWitness(pathStr, idx) {
   const prefixId = 'inst-newpw-' + idx;
   const nm = document.getElementById(prefixId + '-pname')?.value || '';
-  const pkind = document.getElementById(prefixId + '-pkind')?.value || 'hash';
-  const w = parseNatOr(prefixId + '-pw', 137);
   sendAction({
     kind: 'registerPubWitness',
     path: pathStr,
     title: nm,
-    predKind: pkind,
-    secretW: Math.max(1, w),
+    secretText: fieldText(prefixId + '-pw'),
     mode: 'policy'
   }, [prefixId + '-pname', prefixId + '-pw', 'inst-newpw-box-' + idx]);
 }
@@ -1099,31 +1098,24 @@ function submitNewPubWitness(pathStr, idx) {
 function submitLedgerNewPubWitness() {
   const prefixId = 'ledger-newpw';
   const nm = document.getElementById(prefixId + '-pname')?.value || '';
-  const pkind = document.getElementById(prefixId + '-pkind')?.value || 'hash';
-  const w = parseNatOr(prefixId + '-pw', 137);
   sendAction({
     kind: 'registerPubWitness',
     title: nm,
-    predKind: pkind,
-    secretW: Math.max(1, w),
+    secretText: fieldText(prefixId + '-pw'),
     mode: 'ledger'
   }, [prefixId + '-pname', prefixId + '-pw', 'ledger-newpw-box']);
 }
 
-// Reveal on the Ledger: `pwId` names the chain entry; a typed candidate is checked by the server,
-// an empty field lets the simulated solver search.
-function submitRevealPubWitness(idx, pwId) {
-  const inputId = 'ledger-pw-w-' + idx;
-  const inp = document.getElementById(inputId);
-  const raw = inp ? inp.value.trim() : '';
-  if (raw !== '') {
-    const w = parseInt(raw, 10);
-    if (!Number.isNaN(w) && w >= 1) {
-      sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId, w: w }, [inputId]);
-      return;
-    }
-  }
-  sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId }, [inputId]);
+// Prove on the Ledger with the phrase typed in `inputId`. The server checks that it is the phrase
+// the entry was made from; phrases travel as text, never as numbers.
+function submitProve(zkId, inputId) {
+  sendAction({ kind: 'proveZkConstraint', zkId: zkId, secretText: fieldText(inputId) }, [inputId]);
+}
+
+// Reveal on the Ledger: a claim code, or a puzzle answer, typed in `inputId`. The server decides
+// what an empty field means (a starter's demo code, or the simulated solver for a puzzle).
+function submitReveal(pwId, inputId) {
+  sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId, secretText: fieldText(inputId) }, [inputId]);
 }
 
 function submitInstKzg(pathStr, idx) {
