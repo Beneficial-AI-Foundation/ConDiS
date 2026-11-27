@@ -15,9 +15,9 @@ public import VeriDisclose.UI.RenderSVG
 Serves:
 1. Interactive three-workspace application (`GET /`, `GET /studio`, `POST /api/ui/action`);
 2. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
-3. OS-CSPRNG-driven **Time Arrow** world simulation (`sampleOneWorldTickIO`), discovering roots
-   via `solvePolyWitnessModQ` and generating zero-knowledge proofs, BLS signatures, and signer-free
-   KZG vector-commitment openings over published records.
+3. OS-CSPRNG-driven world simulation (`sampleWorldEventsIO`), generating BLS signatures,
+   signer-free KZG openings, puzzle answers, and zero-knowledge proofs for the starter private
+   codes whose demo codes are public.
 -/
 
 @[expose] public section

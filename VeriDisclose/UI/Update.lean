@@ -726,15 +726,6 @@ def applyWorldEvent (oracles : List ExecOracleKey)
         | some att =>
             (bul ++ [att], revWits,
               logs ++ [s!"{titleOf atom} proven. The secret behind it stays private."])
-  | .snarkNeg a2 a1 a0 y =>
-      let atom : EventAtom := .snark a2 a1 a0 y
-      if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
-      else
-        match execStatelessSnarkBridgeNeg oracles a2 a1 a0 y with
-        | none => (bul, revWits, logs)
-        | some att =>
-            (bul ++ [att], revWits,
-              logs ++ [s!"{titleOf atom} can never be proven: its statement has no solution."])
   | .pubWitnessPos kind target w =>
       let atom : EventAtom := .pubWitness kind target
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)

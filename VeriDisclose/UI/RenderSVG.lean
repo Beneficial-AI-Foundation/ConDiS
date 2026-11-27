@@ -630,14 +630,12 @@ def renderStructureToolbar (s : EditorState) : String :=
           </div>
         </div>"
 
-/-- Live status badge for a `Private Code`, read from the Ledger alone: proven, certified
-impossible, or still waiting. (It used to solve the statement on every render to guess.) -/
+/-- Live status badge for a `Private Code`, read from the Ledger alone: proven, or still waiting.
+Nothing can prove a private code wrong, so there is no third state. -/
 def renderPrivateProofBadge (bulletin : List ExecAttestation) (a2 a1 a0 y : Nat) : String :=
   let atom : EventAtom := .snark a2 a1 a0 y
   if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := true }) then
     "<span class=\"pill pill-true\">✓ Proven</span>"
-  else if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then
-    "<span class=\"pill pill-false\">✗ Cannot be met</span>"
   else
     "<span class=\"pill pill-unknown\">◌ Waiting</span>"
 
@@ -1545,9 +1543,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   let ids := s.zkConstraints.map fun t ↦ s!"entry-zk-{t.id}"
   let rows := chainWithBlobs ids tiles <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
     let posLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true }
-    let negLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := false }
     let isProven := s.bulletin.any (fun a ↦ a.lit == posLit)
-    let isRefuted := s.bulletin.any (fun a ↦ a.lit == negLit)
     let rowCls := if isProven then "chain-row resolved" else "chain-row"
     let zidJs := escapeJsSingle t.id
     let phraseId := s!"ledger-zk-phrase-{idx}"
@@ -1556,8 +1552,6 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     let actionHtml :=
       if isProven then
         "<span class=\"chip chip-ok\">✓ Proven</span>"
-      else if isRefuted then
-        "<span class=\"chip chip-err\">✗ Cannot be met</span>"
       else
         s!"<div class=\"chain-actions\">
           <input aria-label=\"Code for {escapeHtml t.title}\" id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" data-tip=\"The private code this entry was made from. A starter entry uses its demo code when this is left empty.\" style=\"width:150px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitProve('{zidJs}', '{phraseId}'); }\"/>

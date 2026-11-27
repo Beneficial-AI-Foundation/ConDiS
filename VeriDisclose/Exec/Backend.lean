@@ -16,8 +16,8 @@ Provides a self-contained executable cryptographic backend implementing all four
 disclosure regimes over supersingular curve `E(𝔽_p) : y² = x³ + x` (`q = 2²⁵⁵ + 95`):
 1. **PK Signers (`.sig`) & Time Entity (`.time`)**: BLS signatures & Boneh–Franklin IBE.
 2. **Regime C — Stateless zkSNARK Verifier Bridge (`.snark`)**: Real Fiat–Shamir Pedersen R1CS
-   Zero-Knowledge Proofs (`w² + w ≡ y mod q`) verified without seeing `w` or `ServerBlob`, plus
-   Euler QNR unsatisfiability certificates (`4y + 1` non-residue mod `q`) for negated SNARKs.
+   Zero-Knowledge Proofs of a quadratic statement, verified without seeing `w` or `ServerBlob`.
+   There is no certificate that a statement has no witness, so a negated statement is never met.
 3. **Regime A — Signer-Free KZG Linear Witness Encryption (`.kzg`)**: Multi-term linear pairing
    Witness Encryption over public KZG SRS `(G, τG, …, τ⁴G; τG)` and commitment `C₂ = f(τ)G`
    (both 1-element positive quotient openings and 2-element Bézout disequality openings) with
@@ -791,37 +791,6 @@ def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
     let rhs2 := CurvePoint.add π.ann2 (CurvePoint.smulQ e rhsTarget)
     lhs1 == rhs1 && lhs2 == rhs2
 
-/-- Exact algebraic root solver for any polynomial `a₂·w² + a₁·w + a₀ ≡ y (mod q)` over `𝔽_q`
-(`q = 2^255 + 95 ≡ 3 mod 4`), covering constant, linear, and quadratic polynomials with zero
-hardwired witnesses. Returns all roots in `0 .. ss512Q - 1` (`[]` iff unsatisfiable). -/
-def solvePolyWitnessModQ (a2 a1 a0 y : Nat) : List Nat :=
-  let a2q := a2 % ss512Q
-  let a1q := a1 % ss512Q
-  let c0 := modSub (a0 % ss512Q) (y % ss512Q) ss512Q
-  if a2q == 0 then
-    if a1q == 0 then
-      if c0 == 0 then [0] else []
-    else
-      [modMul (modSub 0 c0 ss512Q) (modInvPrime a1q ss512Q) ss512Q]
-  else
-    let disc := modSub (modMul a1q a1q ss512Q)
-      (modMul 4 (modMul a2q c0 ss512Q) ss512Q) ss512Q
-    let inv2a2 := modInvPrime (modMul 2 a2q ss512Q) ss512Q
-    if disc == 0 then
-      [modMul (modSub 0 a1q ss512Q) inv2a2 ss512Q]
-    else
-      let s := powMod disc ((ss512Q + 1) / 4) ss512Q
-      if modMul s s ss512Q == disc then
-        let w1 := modMul (modSub s a1q ss512Q) inv2a2 ss512Q
-        let w2 := modMul (modSub (modSub 0 s ss512Q) a1q ss512Q) inv2a2 ss512Q
-        if w1 == w2 then [w1] else [w1, w2]
-      else
-        []
-
-/-- Decide whether `a₂·w² + a₁·w + a₀ ≡ y (mod q)` has no solution in `𝔽_q`. -/
-def execIsPolyUnsatisfiable (a2 a1 a0 y : Nat) : Bool :=
-  (solvePolyWitnessModQ a2 a1 a0 y).isEmpty
-
 /-- Public value `y = a₂·w² + a₁·w + a₀ (mod q)` of the `Private Proof` statement that witness `w`
 satisfies. -/
 def zkStatementY (a2 a1 a0 w : Nat) : Nat :=
@@ -1099,15 +1068,6 @@ def execStatelessSnarkBridgePos (oracles : List ExecOracleKey)
   guard (execVerifyR1csNizk a2 a1 a0 y π)
   let zkEntity ← oracles.find? (fun o ↦ o.id == zkVerifierId)
   let lit : SignedLit := { atom := .snark a2 a1 a0 y, expected := true }
-  some { lit := lit, witness := [execBlsSign (zkEntity.simSecretKey?.getD 1) lit] }
-
-/-- Stateless Regime C `zk_verifier` Unsatisfiability Bridge: checks that `a₂·w² + a₁·w + a₀ ≡ y`
-has no root in `𝔽_q` and emits a negated BLS attestation `!.snark a2 a1 a0 y`. -/
-def execStatelessSnarkBridgeNeg (oracles : List ExecOracleKey)
-    (a2 a1 a0 y : Nat) : Option ExecAttestation := do
-  guard (execIsPolyUnsatisfiable a2 a1 a0 y)
-  let zkEntity ← oracles.find? (fun o ↦ o.id == zkVerifierId)
-  let lit : SignedLit := { atom := .snark a2 a1 a0 y, expected := false }
   some { lit := lit, witness := [execBlsSign (zkEntity.simSecretKey?.getD 1) lit] }
 
 /-- Stateless Public-Witness Evaluator Bridge (`pub_witness_verifier`): directly evaluates

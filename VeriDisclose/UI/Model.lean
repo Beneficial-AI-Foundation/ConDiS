@@ -743,7 +743,7 @@ def plainAtomWith (named : EventAtom → String → String) (oracles : List Exec
       else s!"the clock is still before {formatBeaconFriendly ep}"
   | .snark a2 a1 a0 y =>
       let title := named (.snark a2 a1 a0 y) (statementTitle zks pws (.snark a2 a1 a0 y))
-      if expected then s!"{title} is proven" else s!"{title} is shown to have no solution"
+      if expected then s!"{title} is proven" else s!"{title} is proved wrong"
   | .pubWitness k t =>
       let title := named (.pubWitness k t) (statementTitle zks pws (.pubWitness k t))
       if !expected then s!"{title} is shown to have no answer"
@@ -817,7 +817,8 @@ inductive NextStep where
   | reveal (kind : PubPredKind) (target : Nat)
   /-- Let this many minutes pass. -/
   | advance (minutes : Nat)
-  /-- Nothing a person can do: it would take a certificate that the statement has no answer. -/
+  /-- Nothing a person can do: the condition needs something proved wrong that nothing can
+  disprove, or a "no answer" certificate that only the solver of an open puzzle can give. -/
   | none
   deriving DecidableEq, Inhabited
 
@@ -884,8 +885,6 @@ inductive WorldEvent where
   | sigEvent (oid : OracleId) (tag : String) (expected : Bool)
   /-- Network prover submits a zero-knowledge proof `zkProof` for `a₂w²+a₁w+a₀=y` (without `w`). -/
   | snarkPos (a2 a1 a0 y : Nat) (zkProof : ExecR1csZkProof)
-  /-- Network auditor certifies `a₂w²+a₁w+a₀=y` has no root in `𝔽_q`. -/
-  | snarkNeg (a2 a1 a0 y : Nat)
   /-- Solver publicly reveals `w : Nat` satisfying computable predicate `(kind, target)`. -/
   | pubWitnessPos (kind : PubPredKind) (target w : Nat)
   /-- Auditor certifies `(kind, target)` has no witness on its domain. -/

@@ -125,12 +125,7 @@ def main : IO Unit := do
     (witNeg.length == 2 && negProof.secret == "BUG-BOUNTY-ALERT-SECRET".toUTF8 &&
       execVerifyDisclosure [] kzgParams kzgEntries negBlob negProof)
 
-  -- 6. High-entropy ZK Credential Proof solver + NIZK verifier
-  let rootsRecov := solvePolyWitnessModQ 1 97 1337 7187223491
-  let rootsPass := solvePolyWitnessModQ 1 1 0 1749539756
-  assertCond "ZK Credential solver recovers high-entropy recovery key (w=84729) & passcode (w=41827)"
-    (rootsRecov.contains 84729 && rootsPass.contains 41827 &&
-      (solvePolyWitnessModQ 1 1 0 1).isEmpty)
+  -- 6. Zero-knowledge proof of a private code statement
   let zkRecov ← execProveR1csIO 1 97 1337 7187223491 84729
   let zkLinear ← execProveR1csIO 0 7 3 38 5
   let zkWrong ← execProveR1csIO 1 97 1337 7187223491 84730
@@ -1114,4 +1109,4 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 52 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 51 End-to-End VeriDisclose Checks Passed! ==="

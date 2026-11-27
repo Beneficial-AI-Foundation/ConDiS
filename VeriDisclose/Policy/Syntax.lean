@@ -337,9 +337,9 @@ def prettyHuman : SignedLit → String
   | { atom := .time ep, expected := true } => s!"Absolute Time · ≥ {formatBeaconUtc ep} (r#{ep})"
   | { atom := .time ep, expected := false } => s!"Unprovable · before {formatBeaconUtc ep}"
   | { atom := .snark a2 a1 a0 y, expected := true } =>
-      s!"Private Proof · {formatQuadPoly "w" a2 a1 a0} = {y}"
+      s!"Private Code · {formatQuadPoly "w" a2 a1 a0} = {y}"
   | { atom := .snark a2 a1 a0 y, expected := false } =>
-      s!"No sol · {formatQuadPoly "w" a2 a1 a0} = {y}"
+      s!"Never met · ¬Private Code · {formatQuadPoly "w" a2 a1 a0} = {y}"
   | { atom := .pubWitness k t, expected := true } => s!"Public Witness · {k.describe t}"
   | { atom := .pubWitness k t, expected := false } => s!"No w · {k.describe t}"
   | { atom := .kzg pid z y, expected := true } => s!"Sealed · {pid}[#{z}] = {y}"
