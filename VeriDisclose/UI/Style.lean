@@ -859,6 +859,14 @@ span.math { flex-basis: 100%; }
   color: var(--purple);
 }
 .math code { font-size: inherit; }
+/* In the math view a statement comes in two parts: what is public, and what the witness is. */
+.math-part { display: block; }
+.math-part:first-of-type { display: inline; }
+.math-part b { font-weight: 700; }
+/* On Lock Secret: the object behind a condition, in a few plain words. */
+.cond-what { font-size: 12px; color: #475569; }
+/* A row whose condition sits under a NOT in the diagram. */
+.pill-not { background: #7e22ce; color: #ffffff; }
 .math-toggle {
   margin-left: auto;
   border: 1px solid var(--border-strong);
@@ -1159,9 +1167,8 @@ function submitElapsedKzg(suffix) {
   const inp = document.getElementById('elapsed-ky-' + suffix);
   if (!inp || inp.value.trim() === '') return;
   const pid = document.getElementById('elapsed-kpid-' + suffix)?.value || 'trial';
-  const y = parseNatOr('elapsed-ky-' + suffix, 0);
   const neg = (document.getElementById('elapsed-krel-' + suffix)?.value || 'eq') === 'neq';
-  sendAction({ kind: 'elapsedTrigKzg', polyId: pid, z: 0, y: y, negated: neg });
+  sendAction({ kind: 'elapsedTrigKzg', polyId: pid, z: 0, yText: inp.value.trim(), negated: neg });
 }
 
 // Statement pickers send the chain entry id (the option value); statement numbers stay on the
@@ -1344,13 +1351,14 @@ function submitInstKzg(pathStr, idx) {
   if (!inp || inp.value.trim() === '') return;
   const pid = document.getElementById('inst-kpid-' + idx)?.value || 'trial';
   const z = parseNatOr('inst-kz-' + idx, 0);
-  const y = parseNatOr('inst-ky-' + idx, 0);
+  // The value goes as typed: the server refuses anything that is not a whole number, with a
+  // notice, instead of this page quietly turning it into 0.
   sendAction({
     kind: 'instActiveKzg',
     path: pathStr,
     polyId: pid,
     z: z,
-    y: y
+    yText: inp.value.trim()
   });
 }
 
@@ -1421,13 +1429,12 @@ function submitAtomicCommMatch(markEdited, idx) {
   const inp = document.getElementById('inst-ky-' + idx);
   if (!inp || inp.value.trim() === '') return;
   const pid = document.getElementById('inst-kpid-' + idx)?.value || 'trial';
-  const y = parseNatOr('inst-ky-' + idx, 0);
   const neg = (document.getElementById('inst-krel-' + idx)?.value || 'eq') === 'neq';
   sendAction({
     kind: 'setCommitmentMatch',
     onSecretTab: !!markEdited,
     polyId: pid,
-    y: y,
+    yText: inp.value.trim(),
     negated: neg
   });
 }

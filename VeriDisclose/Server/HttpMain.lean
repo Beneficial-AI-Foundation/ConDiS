@@ -143,6 +143,28 @@ def resolvePw (st : EditorState) (j : Lean.Json) : Option PublicWitnessTemplate 
   | some pid => st.pubWitnessEntries.find? (·.id == pid)
   | none => none
 
+/-- The commitment value a page sent, as a number. The page sends what was typed as text
+(`yText`); `none` means it is not a whole number, and the caller says so instead of silently
+comparing with 0. A message with no `yText` falls back to its numeric `y`. -/
+def commitmentValueOf (j : Lean.Json) (fallback : Nat) : Option Nat :=
+  match (j.getObjValAs? String "yText").toOption with
+  | some text => text.trimAscii.toString.toNat?
+  | none => some ((j.getObjValAs? Nat "y").toOption.getD fallback)
+
+/-- Notice for a commitment value that is not a whole number. -/
+def notWholeNumberNotice : String :=
+  "The value to compare with must be a whole number, such as 250."
+
+/-- Name of the first commitment in `st.canvas` whose comparison value has not been typed yet (the
+diagram shows it as `= ?`). Locking then would compare with a value nobody chose. -/
+def unsetCommitmentName? (st : EditorState) : Option String :=
+  st.canvas.collectLeafPaths.findSome? fun (p, a) ↦
+    match a with
+    | .kzg pid _ _ =>
+        if st.editedValuePaths.contains p then none
+        else some (((st.kzgEntries.find? (·.id == pid)).map (·.displayName)).getD pid)
+    | _ => none
+
 /-- Trimmed text of the JSON field `secretText` (`""` when the field is absent). Phrases and claim
 codes travel as text, never as numbers. -/
 def secretTextOf (j : Lean.Json) : String :=
@@ -282,9 +304,10 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
       | "elapsedTrigKzg" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
-          let y := (j.getObjValAs? Nat "y").toOption.getD 1
           let neg := (j.getObjValAs? Bool "negated").toOption.getD false
-          return curState.update (.setElapsedTriggerAtom (.kzg pid z y) neg)
+          match commitmentValueOf j 1 with
+          | none => return withNotice curState notWholeNumberNotice
+          | some y => return curState.update (.setElapsedTriggerAtom (.kzg pid z y) neg)
       | "elapsedTrigKzgAuto" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
@@ -324,9 +347,10 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
       | "setCommitmentMatch" =>
           let markEdited := (j.getObjValAs? Bool "onSecretTab").toOption.getD true
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
-          let y := (j.getObjValAs? Nat "y").toOption.getD 0
           let neg := (j.getObjValAs? Bool "negated").toOption.getD false
-          return curState.update (.setCommitmentMatch markEdited pid y neg)
+          match commitmentValueOf j 0 with
+          | none => return withNotice curState notWholeNumberNotice
+          | some y => return curState.update (.setCommitmentMatch markEdited pid y neg)
       | "setCommitmentMatchAuto" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let neg := (j.getObjValAs? Bool "negated").toOption.getD false
@@ -334,8 +358,9 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
       | "instActiveKzg" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
-          let y := (j.getObjValAs? Nat "y").toOption.getD 0
-          return curState.update (.updateInstanceLeaf path (.kzg pid z y))
+          match commitmentValueOf j 0 with
+          | none => return withNotice curState notWholeNumberNotice
+          | some y => return curState.update (.updateInstanceLeaf path (.kzg pid z y))
       | "instActiveKzgAuto" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
@@ -536,14 +561,31 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let rawSec := (j.getObjValAs? String "secret").toOption.getD ""
           let activeCanvas :=
             if !curState.lockInstanceId.isEmpty then curState.lockCanvas else curState.canvas
+          -- Only the policy being edited can have a value nobody typed; a saved instance is
+          -- locked as it was saved.
+          let unsetCommitment? :=
+            if curState.lockInstanceId.isEmpty then unsetCommitmentName? curState else none
           if needsDisprovedClaimCode activeCanvas.toPolicy then
             return withNotice curState
               ("This policy waits for a claim code to be proved wrong, which can never happen. " ++
                 "Remove the NOT around the claim code.")
+          else if rawSec.trimAscii.isEmpty then
+            return withNotice curState "Type the secret value to lock."
           else
-            let coins ← sampleDepositCoinsIO activeCanvas.toPolicy.toNNF
-            return ((curState.update (.setSecretNameDraft rawName)).update
-              (.setSecretDraft rawSec)).update (.sealSecret coins)
+            match unsetCommitment? with
+            | some name =>
+                return withNotice curState
+                  s!"Type the value that {name} is compared with before locking."
+            | none =>
+                let coins ← sampleDepositCoinsIO activeCanvas.toPolicy.toNNF
+                let next :=
+                  ((curState.update (.setSecretNameDraft rawName)).update
+                    (.setSecretDraft rawSec)).update (.sealSecret coins)
+                if next.ledger.length == curState.ledger.length then
+                  return withNotice curState
+                    "This policy could not be locked. Nothing was added to the Ledger."
+                else
+                  return withNotice next s!"Locked “{(next.ledger.headD default).secretName}”." false
       | "toggleLedgerPolicy" =>
           let bid := (j.getObjValAs? String "blobId").toOption.getD ""
           return curState.update (.toggleLedgerPolicy bid)

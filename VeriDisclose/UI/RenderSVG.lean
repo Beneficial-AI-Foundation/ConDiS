@@ -63,17 +63,53 @@ def mathLine (html : String) : String :=
 def mathInline (html : String) : String :=
   s!"<!--math--><span class=\"math\">{html}</span><!--/math-->"
 
-/-- Exact statement of a `Private Proof` for the math view, as HTML. -/
-def zkMathText (a2 a1 a0 y : Nat) : String :=
-  s!"{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {y} (mod q) · w stays hidden · " ++
-    "demo relation: anyone can solve it for a valid w"
+/-- The two parts of a statement in the math view: what is public, and what the witness is. -/
+def mathParts (publicHtml witnessHtml : String) : String :=
+  s!"<span class=\"math-part\"><b>Public:</b> {publicHtml}</span>" ++
+    s!"<span class=\"math-part\"><b>Witness:</b> {witnessHtml}</span>"
 
-/-- Exact statement of a `Public Witness` for the math view, as HTML (a claim-code lock in full). -/
-def pwMathText (k : PubPredKind) (t : Nat) : String :=
+/-- Exact statement of a `Private Proof` for the math view, as HTML: the public value, and the
+witness, which is never published. -/
+def zkMathText (a2 a1 a0 y : Nat) : String :=
+  mathParts s!"y = {y}"
+    (s!"a number w with {escapeHtml (formatQuadPoly "w" a2 a1 a0)} = y (mod q). It is never " ++
+      "published: a zero-knowledge proof shows that its holder knows it. " ++
+      "Demo relation: anyone can solve it for a valid w.")
+
+/-- What is public about a `Public Witness` statement, for the math view (HTML). -/
+def pwPublicMath (k : PubPredKind) (t : Nat) : String :=
   match k with
-  | .hashLock =>
-      s!"SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = 0x{bytesToHex (natToBytesBE t 32)}"
-  | _ => escapeHtml (formatPubWitnessFormula k t)
+  | .hashLock => s!"the lock y = 0x{bytesToHex (natToBytesBE t 32)}"
+  | .factor => s!"the number N = {t}"
+  | .powNonce => s!"the puzzle number s = {t}"
+  | .hashMod => s!"the tag t = {t % 1000}"
+  | .discreteLog => s!"the value y = {t % 65537}"
+
+/-- The witness of a `Public Witness` statement, for the math view (HTML): what has to be
+published, and the check it must pass. -/
+def pwWitnessMath (k : PubPredKind) (t : Nat) : String :=
+  match k with
+  | .hashLock => s!"a code (text) with SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = y"
+  | .factor => "a number w with 1 &lt; w &lt; N that divides N"
+  | .powNonce =>
+      s!"a number w ≤ 4096 with SHA-256(“{t}:” ‖ w) &lt; 2^247 (nine leading zero bits)"
+  | .hashMod => "a number w ≤ 2000 with SHA-256(w) mod 1000 = t"
+  | .discreteLog => "a number w ≤ 2000 with 5^w mod 65537 = y"
+
+/-- Exact statement of a `Public Witness` for the math view, as HTML: the public object, and the
+witness that meets the condition once it is published. -/
+def pwMathText (k : PubPredKind) (t : Nat) : String :=
+  mathParts (pwPublicMath k t) (pwWitnessMath k t ++ ". Publishing it meets the condition.")
+
+/-- The object behind a `Public Witness` condition and what meets it, in a few plain words. Shown
+beside the entry on `Lock Secret`; the exact object is in the math view (`pwMathText`). -/
+def pwPlainObject (k : PubPredKind) (t : Nat) : String :=
+  match k with
+  | .hashLock => "hash lock · met when its code is published"
+  | .factor => s!"factoring puzzle on {t} · met when a factor is published"
+  | .powNonce => s!"work puzzle no. {t} · met when a number that passes its hash test is published"
+  | .hashMod => "hash-tag puzzle · met when a number with that tag is published"
+  | .discreteLog => "exponent puzzle · met when the exponent is published"
 
 /-- Look up the human-friendly display name of a sealed KZG batch (`"audit"` → `"Sealed Audit Report"`). -/
 def recordDisplayName (entries : List ExecKzgEntry) (pid : String) : String :=
@@ -679,9 +715,9 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
     <summary class=\"tip-text\" style=\"cursor:pointer;color:#0369a1;font-weight:600;\" data-tip=\"A hidden value that anyone can check once it is opened\">+ New commitment</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#334155;\">Name:</span>
-      <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\"/>
+      <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
       <span style=\"font-weight:600;color:#334155;\">Value:</span>
-      <input id=\"{prefixId}-cval\" class=\"input-sm mono\" type=\"number\" min=\"0\" placeholder=\"e.g. 250\" style=\"width:110px;\"/>
+      <input id=\"{prefixId}-cval\" class=\"input-sm mono\" type=\"number\" min=\"0\" placeholder=\"e.g. 250\" style=\"width:110px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
       <button type=\"button\" class=\"btn btn-sky\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
@@ -693,9 +729,9 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
     <summary class=\"tip-text\" style=\"cursor:pointer;color:#7e22ce;font-weight:600;\" data-tip=\"A phrase someone can prove they know without showing it\">+ New private proof</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#3b0764;\">Name:</span>
-      <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\"/>
+      <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
       <span style=\"font-weight:600;color:#3b0764;\">Secret phrase:</span>
-      <input id=\"{prefixId}-zw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. quiet-river-91\" style=\"width:170px;\"/>
+      <input id=\"{prefixId}-zw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. quiet-river-91\" style=\"width:170px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
       <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
@@ -707,9 +743,9 @@ def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
     <summary class=\"tip-text\" style=\"cursor:pointer;color:#b45309;font-weight:600;\" data-tip=\"A claim code that opens the lock once it is published\">+ New public witness</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#78350f;\">Name:</span>
-      <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\"/>
+      <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
       <span style=\"font-weight:600;color:#78350f;\">Claim code:</span>
-      <input id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\"/>
+      <input id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
       <button type=\"button\" class=\"btn btn-amber\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
@@ -816,6 +852,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                 let curId := pwEntryId s.pubWitnessEntries k t
                 ("pub_witness",
                   s!"<select id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
+                     <span class=\"cond-what\">{escapeHtml (pwPlainObject k t)}</span>
                      {mathInline (pwMathText k t)}")
             | _ =>
                 ("single_sig",
@@ -891,6 +928,11 @@ def renderInstanceLeafRows (s : EditorState) : String :=
       | some (.gate .notGate _) => true
       | _ => false
     let canSwitchTrigger := underAfter && !underNot
+    -- A row whose leaf sits under a NOT in the diagram says so.
+    let notTag :=
+      if underNot then
+        "<span class=\"pill pill-not\" data-tip=\"This condition is negated: it is met by the opposite outcome\">NOT</span>"
+      else ""
     match atom with
     | .sig oid _ =>
         let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "sig"
@@ -902,7 +944,8 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-              <span class=\"pill\" style=\"background:#ccfbf1;color:#0f766e;\">Single Signature</span>
+              {notTag}
+              <span class=\"pill\" style=\"background:#ccfbf1;color:#0f766e;\" data-tip=\"Signed or declined on the Signatures Chain once the secret is locked\">Single Signature</span>
               {trigSel}
               {authHtml}
             </div>
@@ -914,7 +957,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-              <span class=\"pill pill-info\">Elapsed Time</span>
+              <span class=\"pill pill-info\" data-tip=\"Met when the clock reaches this time, counted from the moment of locking\">Elapsed Time</span>
               <span style=\"font-size:12.5px;font-weight:600;color:#334155;\">Now +</span>
               <input id=\"inst-tamt-{idx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" value=\"{tAmt}\" style=\"width:64px;\" onchange=\"submitInstTimeOffset('{pathStr}', {idx})\"/>
               <select id=\"inst-tunit-{idx}\" class=\"select-sm\" onchange=\"submitInstTimeOffset('{pathStr}', {idx})\">{unitOpts}</select>
@@ -954,7 +997,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           s!"<div class=\"param-row\">
             <div class=\"param-row-top\">
               <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-                <span class=\"pill\" style=\"background:#e0f2fe;color:#0369a1;\">Commitment Match</span>
+                <span class=\"pill\" style=\"background:#e0f2fe;color:#0369a1;\" data-tip=\"{escapeHtml commitmentTip}\">Commitment Match</span>
                 <select id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onAtomicCommFeedChange(false, {idx})\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                 <select id=\"inst-krel-{idx}\" class=\"select-sm mono\" onchange=\"onAtomicCommRelChange({idx})\">
                   <option value=\"eq\" {eqSel}>=</option>
@@ -983,7 +1026,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           s!"<div class=\"param-row\">
             <div class=\"param-row-top\">
               <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-                <span class=\"pill\" style=\"background:#e0f2fe;color:#0369a1;\">Commitment Match</span>
+                <span class=\"pill\" style=\"background:#e0f2fe;color:#0369a1;\" data-tip=\"{escapeHtml commitmentTip}\">Commitment Match</span>
                 {trigSel}
                 <select id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onInstKzgFeedChange('{pathStr}', {idx})\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                 {fieldSelHtml}
@@ -1004,7 +1047,8 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-              <span class=\"pill\" style=\"background:#f3e8ff;color:#7e22ce;\">Private Proof</span>
+              {notTag}
+              <span class=\"pill\" style=\"background:#f3e8ff;color:#7e22ce;\" data-tip=\"{escapeHtml privateProofTip}\">Private Proof</span>
               {trigSel}
               <select id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
               {mathInline (zkMathText a2 a1 a0 y)}
@@ -1023,9 +1067,11 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-              <span class=\"pill\" style=\"background:#fef3c7;color:#b45309;\">Public Witness</span>
+              {notTag}
+              <span class=\"pill\" style=\"background:#fef3c7;color:#b45309;\" data-tip=\"{escapeHtml (publicWitnessTip k)}\">Public Witness</span>
               {trigSel}
               <select id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
+              <span class=\"cond-what\">{escapeHtml (pwPlainObject k t)}</span>
               {mathInline (pwMathText k t)}
             </div>
             {badge}
@@ -1227,32 +1273,21 @@ def renderLockSecretPage (s : EditorState) : String :=
     s!"<div class=\"card-head\">
       <div style=\"display:flex;align-items:center;gap:8px;flex-wrap:wrap;\">
         <span class=\"pill pill-unknown\">Policy</span>
-        <input id=\"pol-title-input\" class=\"input-sm\" type=\"text\" value=\"{escapeHtml s.policyNameDraft}\" style=\"font-weight:700;width:215px;\"/>
+        <input id=\"pol-title-input\" class=\"input-sm\" type=\"text\" value=\"{escapeHtml s.policyNameDraft}\" style=\"font-weight:700;width:215px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitRenamePolicy(); }\"/>
         <button class=\"btn\" onclick=\"submitRenamePolicy()\">Rename</button>
       </div>
       <div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
         <button class=\"{structBtnCls}\" onclick=\"sendAction(\{kind:'toggleStructureMode'})\">{structBtnLbl}</button>
       </div>
     </div>"
-  let topLedgerComms :=
-    if s.activePolicyId == "data_check" then renderPoliciesCommitmentsStrip s true else ""
-  let topLedgerZks :=
-    if s.activePolicyId == "secret_proof" then renderPoliciesZkConstraintsStrip s true else ""
-  let topLedgerPubs :=
-    if s.activePolicyId == "pub_witness" then renderPoliciesPubWitnessStrip s true else ""
-  let bottomLedgerComms :=
-    if s.activePolicyId == "data_check" then "" else renderPoliciesCommitmentsStrip s false
-  let bottomLedgerZks :=
-    if s.activePolicyId == "secret_proof" then "" else renderPoliciesZkConstraintsStrip s false
-  let bottomLedgerPubs :=
-    if s.activePolicyId == "pub_witness" then "" else renderPoliciesPubWitnessStrip s false
+  -- The chain pickers always sit below the rows they feed.
+  let bottomLedgerComms := renderPoliciesCommitmentsStrip s false
+  let bottomLedgerZks := renderPoliciesZkConstraintsStrip s false
+  let bottomLedgerPubs := renderPoliciesPubWitnessStrip s false
   let instPanelHtml :=
     if s.structureMode then ""
     else
       s!"<div class=\"inst-panel\">
-        {topLedgerComms}
-        {topLedgerZks}
-        {topLedgerPubs}
         <div class=\"param-list\" style=\"margin-top:0;\">
           {renderInstanceLeafRows s}
         </div>
@@ -1271,11 +1306,11 @@ def renderLockSecretPage (s : EditorState) : String :=
         <div class=\"lock-inline-form\">
           <div>
             <label class=\"field-lbl\" for=\"secret-name-input\">Secret Name</label>
-            <input id=\"secret-name-input\" class=\"secret-input\" type=\"text\" value=\"{escapeHtml s.secretNameDraft}\" placeholder=\"e.g. Q4 Report Key\"/>
+            <input id=\"secret-name-input\" class=\"secret-input\" type=\"text\" value=\"{escapeHtml s.secretNameDraft}\" placeholder=\"e.g. Q4 Report Key\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitSealSecret(); }\"/>
           </div>
           <div>
             <label class=\"field-lbl\" for=\"secret-input\">Secret Value</label>
-            <input id=\"secret-input\" class=\"secret-input mono\" type=\"text\" value=\"{escapeHtml s.secretDraft}\" placeholder=\"Confidential value to lock...\"/>
+            <input id=\"secret-input\" class=\"secret-input mono\" type=\"text\" value=\"{escapeHtml s.secretDraft}\" placeholder=\"Confidential value to lock...\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitSealSecret(); }\"/>
           </div>
           <button class=\"btn btn-primary\" style=\"padding:10px 18px;font-size:13.5px;font-weight:700;height:40px;white-space:nowrap;\" onclick=\"submitSealSecret()\">
             Lock Secret &rarr;
@@ -1289,7 +1324,7 @@ def renderLockSecretPage (s : EditorState) : String :=
         <h2>Policy Templates</h2>
       </div>
       <div style=\"padding:12px 12px 4px;display:flex;gap:6px;\">
-        <input id=\"new-pol-name\" class=\"input-sm\" type=\"text\" placeholder=\"New policy...\" style=\"flex:1;min-width:0;\"/>
+        <input id=\"new-pol-name\" class=\"input-sm\" type=\"text\" placeholder=\"New policy...\" style=\"flex:1;min-width:0;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitNewPolicy(); }\"/>
         <button class=\"btn btn-primary\" onclick=\"submitNewPolicy()\">+ New</button>
       </div>
       <div class=\"dock-list\">
@@ -1516,7 +1551,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
         "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Cannot be met</span>"
       else
         s!"<div class=\"chain-actions\">
-          <input id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" data-tip=\"The phrase this entry was made from\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
+          <input id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" data-tip=\"The phrase this entry was made from\" style=\"width:150px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitProve('{zidJs}', '{phraseId}'); }\"/>
           <button type=\"button\" class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"submitProve('{zidJs}', '{phraseId}')\">Prove</button>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" data-tip=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"sendAction(\{kind:'simulateZkHolder', zkId:'{zidJs}'})\">Simulate holder</button>
         </div>"
@@ -1580,13 +1615,13 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
             -- public demo code as a hint and uses it when the field is left empty.
             let codeHint := if p.demoSecret.isEmpty then "code" else s!"demo: {p.demoSecret}"
             s!"<div class=\"chain-actions\">
-              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml codeHint}\" data-tip=\"The claim code that opens this lock\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
+              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml codeHint}\" data-tip=\"The claim code that opens this lock\" style=\"width:150px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitReveal('{pidJs}', '{inputId}'); }\"/>
               <button type=\"button\" class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Reveal</button>
             </div>"
           else
             -- An open puzzle: with no answer typed, the simulated solver computes one.
             s!"<div class=\"chain-actions\">
-              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" data-tip=\"Type an answer to check it, or leave empty and let the studio solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\"/>
+              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" data-tip=\"Type an answer to check it, or leave empty and let the studio solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitReveal('{pidJs}', '{inputId}'); }\"/>
               <button type=\"button\" class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Solve</button>
             </div>"
     s!"<div class=\"{rowCls}\">

@@ -524,7 +524,10 @@ def applyTimelockCanvasUpdate (s : EditorState) (newCanvas : CanvasNode)
     s
 
 /-- Apply a template structure update `c'` on `1. Policies` in pure template mode
-(`activeInstanceId = ""`), updating only the template in `savedPolicies` without mutating instances. -/
+(`activeInstanceId = ""`), updating only the template in `savedPolicies` without mutating instances.
+
+`editedValuePaths` is cleared: it marks leaves by their path, and after the structure changes a
+path can point at a different leaf, which would then pass for "value already set". -/
 def applyDesignerCanvas (s : EditorState) (c' : CanvasNode) (selHint : NodePath) : EditorState :=
   let pol' := c'.toPolicy
   let saved' := syncSavedPolicyList s.activePolicyId pol' s.savedPolicies
@@ -532,6 +535,7 @@ def applyDesignerCanvas (s : EditorState) (c' : CanvasNode) (selHint : NodePath)
     activeInstanceId := ""
     draftDirty := false
     canvas := c'
+    editedValuePaths := []
     selectedPath := normalizeSelection c' selHint
     savedPolicies := saved' }
 

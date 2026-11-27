@@ -756,9 +756,12 @@ def main : IO Unit := do
   -- The math view keeps the exact data: full statement, full lock, commitment, round number.
   let htmlBusy := renderStudioInner stBusy5
   assertCond "Math view: the exact statement, lock, commitment and round number are all in the page"
-    ((htmlBusy.splitOn s!"w²+97w+1337 = {recoveryRef} (mod q)").length ≥ 2 &&
-      (htmlBusy.splitOn ("SHA-256(“ConDiS.ClaimCode.v1|” ‖ code) = " ++
-        "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2")).length ≥ 2 &&
+    ((htmlBusy.splitOn s!"<b>Public:</b> y = {recoveryRef}</span>").length ≥ 2 &&
+      (htmlBusy.splitOn "<b>Witness:</b> a number w with w²+97w+1337 = y (mod q).").length ≥ 2 &&
+      (htmlBusy.splitOn ("<b>Public:</b> the lock y = " ++
+        "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2</span>")).length ≥ 2 &&
+      (htmlBusy.splitOn ("<b>Witness:</b> a code (text) with " ++
+        "SHA-256(“ConDiS.ClaimCode.v1|” ‖ code) = y")).length ≥ 2 &&
       (htmlBusy.splitOn "<span class=\"math\">Round #720</span>").length ≥ 2 &&
       (htmlBusy.splitOn "blinded KZG commitment").length ≥ 2 &&
       (htmlBusy.splitOn "id=\"math-toggle\"").length ≥ 2 &&
@@ -946,4 +949,71 @@ def main : IO Unit := do
       (htmlLost1.splitOn ">Cannot open</span>").length ≥ 2 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)
 
-  IO.println "=== All 47 End-to-End VeriDisclose Checks Passed! ==="
+  -- 16. Lock Secret. A public witness condition names the object behind it in plain words; the
+  -- math view says what is public and what the witness is. The chain picker sits below the rows.
+  -- (The Details drawer repeats every entry's math, so these checks look at the page above it.)
+  let aboveDetails := fun (st : EditorState) ↦
+    ((renderStudioInner st).splitOn "<details class=\"tech-drawer\"").headD ""
+  let stPw := initialEditorState.update (.selectSavedPolicy "pub_witness")
+  let htmlPw := aboveDetails stPw
+  let stPwFactor ← applyClientRequestIO stPw
+    "{\"kind\":\"instActivePubWitness\",\"path\":\"root\",\"pwId\":\"pw_factor\"}"
+  let htmlPwFactor := aboveDetails stPwFactor
+  let beforePicker := (htmlPw.splitOn "Public Witnesses Chain (").headD ""
+  assertCond "Lock Secret: a public witness names its object, what is public and what the witness is"
+    ((htmlPw.splitOn
+        "<span class=\"cond-what\">hash lock · met when its code is published</span>").length == 2 &&
+      (htmlPw.splitOn ("<b>Public:</b> the lock y = " ++
+        "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2</span>")).length == 2 &&
+      (htmlPw.splitOn ("<b>Witness:</b> a code (text) with " ++
+        "SHA-256(“ConDiS.ClaimCode.v1|” ‖ code) = y")).length == 2 &&
+      stPwFactor.canvas == .leaf (.pubWitness .factor 2021) &&
+      (htmlPwFactor.splitOn
+        "factoring puzzle on 2021 · met when a factor is published").length == 2 &&
+      (htmlPwFactor.splitOn "<b>Public:</b> the number N = 2021</span>").length == 2 &&
+      (htmlPwFactor.splitOn
+        "<b>Witness:</b> a number w with 1 &lt; w &lt; N that divides N").length == 2 &&
+      (beforePicker.splitOn "class=\"param-list\"").length == 2)
+
+  -- Nothing is filled in silently at lock time: an empty secret, a comparison value nobody typed
+  -- and a value that is not a number are each refused with a notice. A reshaped diagram forgets
+  -- which values were typed.
+  let stDc0 := initialEditorState.update (.selectSavedPolicy "data_check")
+  let sealAs := fun (name secret : String) ↦
+    s!"\{\"kind\":\"sealSecret\",\"secretName\":\"{name}\",\"secret\":\"{secret}\"}"
+  let matchWith := fun (text : String) ↦
+    "{\"kind\":\"setCommitmentMatch\",\"onSecretTab\":true,\"polyId\":\"trial\"," ++
+      s!"\"yText\":\"{text}\",\"negated\":false}"
+  let stDcEmpty ← applyClientRequestIO stDc0 (sealAs "Trial Key" "  ")
+  let stDcUnset ← applyClientRequestIO stDc0 (sealAs "Trial Key" "trial-payload")
+  let stDcBad ← applyClientRequestIO stDc0 (matchWith "abc")
+  let stDcSet ← applyClientRequestIO stDc0 (matchWith " 5 ")
+  let stDcLocked ← applyClientRequestIO stDcSet (sealAs "Trial Key" "trial-payload")
+  assertCond "Lock Secret: a missing or invalid value is refused by name, never filled in silently"
+    (stDcEmpty.noticeIsError && stDcEmpty.ledger.isEmpty &&
+      stDcUnset.noticeIsError && stDcUnset.ledger.isEmpty &&
+      (stDcUnset.notice.splitOn "Clinical Trial").length == 2 &&
+      stDcBad.noticeIsError && stDcBad.canvas == stDc0.canvas &&
+      stDcBad.editedValuePaths.isEmpty &&
+      stDcSet.notice.isEmpty && stDcSet.canvas == .leaf (.kzg "trial" 0 5) &&
+      !stDcSet.editedValuePaths.isEmpty &&
+      (stDcSet.update (.wrapNode [] .andGate)).editedValuePaths.isEmpty &&
+      stDcLocked.ledger.length == 1 && stDcLocked.activeTab == 2 &&
+      !stDcLocked.noticeIsError && stDcLocked.notice == "Locked “Trial Key”.")
+
+  -- Rows say when their condition sits under a NOT, kinds explain themselves in the hover bubble,
+  -- and Enter in a field does what its button does.
+  let htmlEscLock := renderStudioInner
+    (initialEditorState.update (.selectSavedPolicy "escrow_timeout"))
+  assertCond "Lock Secret: rows show NOT, kinds explain themselves on hover, Enter submits"
+    ((htmlEscLock.splitOn "class=\"pill pill-not\"").length == 2 &&
+      (htmlPw.splitOn "class=\"pill pill-not\"").length == 1 &&
+      (htmlEscLock.splitOn
+        "Signed or declined on the Signatures Chain once the secret is locked").length == 4 &&
+      (htmlPw.splitOn
+        s!"data-tip=\"{publicWitnessTip .hashLock}\">Public Witness</span>").length == 2 &&
+      (htmlPw.splitOn ("event.key === 'Enter' &amp;&amp; !event.isComposing) " ++
+        "{ submitSealSecret(); }")).length == 3 &&
+      (htmlPw.splitOn " title=\"").length == 1)
+
+  IO.println "=== All 50 End-to-End VeriDisclose Checks Passed! ==="
