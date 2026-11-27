@@ -543,7 +543,7 @@ structure WitnessPolyTemplate where
   demoSecret : String := ""
   deriving DecidableEq, Inhabited
 
-/-- Starter `Private Proof` entry whose statement is derived from the public demo phrase `demo`,
+/-- Starter `Private Code` entry whose statement is derived from the public demo phrase `demo`,
 exactly as a user-registered phrase would be. -/
 def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) :
     WitnessPolyTemplate :=
@@ -551,11 +551,11 @@ def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) 
     sampleY := zkStatementY a2 a1 a0 (phraseToZkScalar demo),
     shortTitle := shortTitle, demoSecret := demo }
 
-/-- Starter entry `Recovery Credential`: the default `Private Proof` wherever one is needed. -/
+/-- Starter entry `Recovery Credential`: the default `Private Code` wherever one is needed. -/
 def recoveryCredential : WitnessPolyTemplate :=
   mkStarterZk "salted_cred" "Recovery Credential" "Recovery" 1 97 1337 "tulip-harbor-42"
 
-/-- Catalog of public polynomial statements `P(w) ≡ y (mod q)` on the `Private Proofs Chain`. -/
+/-- Catalog of public polynomial statements `P(w) ≡ y (mod q)` on the `Private Codes Chain`. -/
 def witnessPolyTemplates : List WitnessPolyTemplate := [
   recoveryCredential,
   mkStarterZk "rabin_pass" "Beneficiary Passcode" "Beneficiary" 1 1 0 "maple-quartz-7",
@@ -565,9 +565,9 @@ def witnessPolyTemplates : List WitnessPolyTemplate := [
 /-- What a commitment is, in one short phrase. Shown on hover; the same for every commitment. -/
 def commitmentTip : String := "Hidden value. Checkable once opened."
 
-/-- What a private proof is, in one short phrase. Shown on hover; the same for every entry, so no
+/-- What a private code is, in one short phrase. Shown on hover; the same for every entry, so no
 entry carries an explanation of its own. -/
-def privateProofTip : String := "Proves knowledge of a phrase. The phrase stays private."
+def privateCodeTip : String := "A code its holder proves they know. It is never shown."
 
 /-- What a signature entry is, in one short phrase. Shown on hover; the same for every entry. -/
 def signatureTip : String := "An authority's signature for one secret. Public once given."
@@ -575,7 +575,8 @@ def signatureTip : String := "An authority's signature for one secret. Public on
 /-- What a public witness of kind `k` is, in one short phrase. Shown on hover; it depends only on
 whether the entry is a claim code or an open puzzle. -/
 def publicWitnessTip (k : PubPredKind) : String :=
-  if k == .hashLock then "One-time code. Public once used." else "Open puzzle. Anyone can solve it."
+  if k == .hashLock then "Hash lock. Its witness is a code, public once used."
+  else "Open puzzle. Its witness is an answer anyone can work out."
 
 /-- Statement of `recoveryCredential` as a policy atom (new leaves, starter policies, seed demo). -/
 def defaultZkAtom : EventAtom :=
@@ -607,7 +608,7 @@ def revealedText (kind : PubPredKind) (w : Nat) : String :=
       | none => s!"#{shortNat w}"
   | _ => toString w
 
-/-- Public mathematical statement `R(target, w)` registered on the `Public Witnesses Chain`
+/-- Public mathematical statement `R(target, w)` registered on the `Witness Relations Chain`
 (unlocked when `w` is publicly revealed in plaintext on the Ledger). -/
 structure PublicWitnessTemplate where
   /-- Entry slug (`"pw_hash"`, `"pw_dlog"`, etc.). -/
@@ -641,7 +642,7 @@ def swapClaimCode : PublicWitnessTemplate :=
     shortTitle := "Swap code"
     demoSecret := demoSwapCode }
 
-/-- Starter public statements on the `Public Witnesses Chain`: one claim code (only its holder can
+/-- Starter public statements on the `Witness Relations Chain`: one claim code (only its holder can
 reveal it) and two open puzzles (anyone can compute the answer). -/
 def pubWitnessTemplates : List PublicWitnessTemplate := [
   swapClaimCode,
@@ -663,7 +664,7 @@ def pubWitnessTemplates : List PublicWitnessTemplate := [
 def defaultPwAtom : EventAtom :=
   .pubWitness swapClaimCode.kind swapClaimCode.target
 
-/-- Chain entry carrying the `Private Proof` statement `(a2, a1, a0, y)`, when it is listed. -/
+/-- Chain entry carrying the `Private Code` statement `(a2, a1, a0, y)`, when it is listed. -/
 def findZkEntry? (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : Option WitnessPolyTemplate :=
   zks.find? (fun t ↦ t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y)
 
@@ -680,7 +681,7 @@ def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTem
   | .snark a2 a1 a0 y =>
       match findZkEntry? zks a2 a1 a0 y with
       | some t => t.title
-      | none => "Private Proof"
+      | none => "Private Code"
   | .pubWitness k t =>
       match findPwEntry? pws k t with
       | some p => p.title
@@ -889,7 +890,7 @@ def defaultOracles : List ExecOracleKey := [
   mkDemoOracle "pk2" "Security Auditor (pk₂)",
   mkDemoOracle "pk3" "Price Oracle (pk₃)",
   mkDemoOracle timeBeaconId "Time",
-  mkDemoOracle zkVerifierId "Private Proof Verifier",
+  mkDemoOracle zkVerifierId "Private Code Verifier",
   mkDemoOracle pubWitnessId "Public Witness Verifier",
   mkDemoOracle relTimeId "Relative Time Verifier",
   mkDemoOracle logAuthorityId "Timestamp Log"
@@ -932,7 +933,7 @@ def starterPolicies : List SavedPolicy := [
     title := "Commitment Match"
     policy := .atom (.kzg "trial" 0 1) },
   { id := "secret_proof"
-    title := "Private Proof"
+    title := "Private Code"
     policy := .atom defaultZkAtom },
   { id := "pub_witness"
     title := "Public Witness"
@@ -1029,15 +1030,15 @@ structure EditorState where
   secretNameDraft : String := ""
   /-- Confidential secret plaintext input on `1. Lock Secret`. -/
   secretDraft : String := ""
-  /-- Registered signer keys + `Time` + `Private Proof` + `Public Witness` verifiers. -/
+  /-- Registered signer keys + `Time` + `Private Code` + `Public Witness` verifiers. -/
   oracles : List ExecOracleKey := defaultOracles
   /-- Public KZG SRS parameters (signer-free Commitment Match WE). -/
   kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1
   /-- Published KZG-committed blobs on the `Commitments Chain`. -/
   kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2
-  /-- Public polynomial statements `P(w) ≡ y (mod q)` on the `Private Proofs Chain`. -/
+  /-- Public polynomial statements `P(w) ≡ y (mod q)` on the `Private Codes Chain`. -/
   zkConstraints : List WitnessPolyTemplate := witnessPolyTemplates
-  /-- Public mathematical statements `R(target, w)` on the `Public Witnesses Chain`. -/
+  /-- Public mathematical statements `R(target, w)` on the `Witness Relations Chain`. -/
   pubWitnessEntries : List PublicWitnessTemplate := pubWitnessTemplates
   /-- Current world clock `t` driven by the Time Arrow on `Ledger`. -/
   currentTime : Nat := 0

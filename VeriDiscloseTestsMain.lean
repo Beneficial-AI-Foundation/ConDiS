@@ -202,13 +202,13 @@ def main : IO Unit := do
   let zkVaultEntry := (stZkProven.ledger.find? (·.secretName == "FounderZK Vault")).getD default
   assertCond "Private proofs: registering keeps P(w)=y public without storing w, and Prove unlocks the secret"
     (stZkPol.zkConstraints.any (fun t ↦ t.title == "Founder Passcode" && t.sampleY == customTargetY) &&
-      (htmlZkLock.splitOn ">Private Proofs Chain (").length ≥ 2 &&
+      (htmlZkLock.splitOn ">Private Codes Chain (").length ≥ 2 &&
       (htmlZkLock.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkLock.splitOn "Founder Passcode").length ≥ 2 &&
       stZkSealed.activeTab == 2 &&
       zkVaultEntry.unlockedProof?.isSome &&
       zkVaultEntry.verified &&
-      (htmlZkProven.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
+      (htmlZkProven.splitOn "Private Codes Chain</span></h2>").length ≥ 2 &&
       (htmlZkProven.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkProven.splitOn "✓ Proven").length ≥ 2)
 
@@ -249,8 +249,8 @@ def main : IO Unit := do
       (htmlPage2.splitOn "Slot").length == 1 &&
       (htmlLedger.splitOn "Secrets Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Commitments Chain</span></h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Public Witnesses Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Private Codes Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Witness Relations Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Signatures Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Chain</span></h2>").length == 6 &&
       (htmlLedger.splitOn "ZK Constraints Chain").length == 1 &&
@@ -333,7 +333,7 @@ def main : IO Unit := do
   let htmlPureDms := renderFullStudioPage stPureDms
   assertCond "Lock Secret leaves target inputs blank until edited, derives Public Witnesses & Private Proofs cleanly, and leaks zero values"
     ((htmlLiveSwap.splitOn "Swap code").length ≥ 2 &&
-      (htmlLiveSwap.splitOn ">Public Witnesses Chain (").length ≥ 2 &&
+      (htmlLiveSwap.splitOn ">Witness Relations Chain (").length ≥ 2 &&
       (htmlLiveSwap.splitOn "inst-pwtgt-").length == 1 &&
       (htmlStructSwap.splitOn ">a code or answer</text>").length ≥ 2 &&
       (htmlStructSwap.splitOn ">after a delay</text>").length ≥ 2 &&
@@ -343,7 +343,7 @@ def main : IO Unit := do
       (htmlTypedExam.splitOn "Contest = 42").length ≥ 2 &&
       (htmlTypedExam.splitOn "value=\"42\"").length ≥ 2 &&
       (htmlPureZk.splitOn "inst-y-0").length == 1 &&
-      (htmlPurePw.splitOn ">Public Witnesses Chain (").length ≥ 2 &&
+      (htmlPurePw.splitOn ">Witness Relations Chain (").length ≥ 2 &&
       (htmlPurePw.splitOn "Alice DLog").length ≥ 2 &&
       evalPubWitnessPred .discreteLog newPwTpl.target 137 &&
       !(newZkTpl.a2 == 1 && newZkTpl.a1 == 97 && newZkTpl.a0 == 1337) &&
@@ -757,7 +757,7 @@ def main : IO Unit := do
   let htmlBusy := renderStudioInner stBusy5
   assertCond "Math view: the exact statement, lock, commitment and round number are all in the page"
     ((htmlBusy.splitOn s!"<b>Public:</b> y = {recoveryRef}</span>").length ≥ 2 &&
-      (htmlBusy.splitOn "<b>Witness:</b> a number w with w²+97w+1337 = y (mod q).").length ≥ 2 &&
+      (htmlBusy.splitOn "<b>Witness:</b> the number w made from the private code, with w²+97w+1337 = y (mod q).").length ≥ 2 &&
       (htmlBusy.splitOn ("<b>Public:</b> the lock y = " ++
         "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2</span>")).length ≥ 2 &&
       (htmlBusy.splitOn ("<b>Witness:</b> a code (text) with " ++
@@ -801,14 +801,15 @@ def main : IO Unit := do
       (fullSeedLedger.splitOn "submitSecretStep").length == 1 &&
       -- Explanations are one phrase per kind, on hover only: no entry carries its own.
       (htmlSeedLedger.splitOn s!"data-tip=\"{commitmentTip}\"").length == 6 &&
-      (htmlSeedLedger.splitOn s!"data-tip=\"{privateProofTip}\"").length == 4 &&
+      (htmlSeedLedger.splitOn s!"data-tip=\"{privateCodeTip}\"").length == 4 &&
       (htmlSeedLedger.splitOn s!"data-tip=\"{publicWitnessTip .hashLock}\"").length == 2 &&
       (htmlSeedLedger.splitOn s!"data-tip=\"{publicWitnessTip .factor}\"").length == 3 &&
       -- Every hover explanation goes through the one tooltip: no native `title` tooltips are left.
       (htmlSeedLedger.splitOn " title=\"").length == 1 &&
       (htmlSeedLedger.splitOn "<title>").length == 1 &&
       (fullSeedLedger.splitOn "condis-tip").length ≥ 3 &&
-      (htmlSeedLedger.splitOn "proves they know").length == 1 &&
+      (htmlSeedLedger.splitOn "proves they know the").length == 1 &&
+      (htmlSeedLedger.splitOn "stays private").length == 1 &&
       (htmlSeedLedger.splitOn "posted sealed for all to see").length == 1 &&
       -- Beside each chain runs a smaller one: a data tile per entry (4 + 5 + 3 + 3), whose
       -- picture is drawn from the entry's public data. No seeded secret asks for a signature.
@@ -959,7 +960,7 @@ def main : IO Unit := do
   let stPwFactor ← applyClientRequestIO stPw
     "{\"kind\":\"instActivePubWitness\",\"path\":\"root\",\"pwId\":\"pw_factor\"}"
   let htmlPwFactor := aboveDetails stPwFactor
-  let beforePicker := (htmlPw.splitOn "Public Witnesses Chain (").headD ""
+  let beforePicker := (htmlPw.splitOn "Witness Relations Chain (").headD ""
   assertCond "Lock Secret: a public witness names its object, what is public and what the witness is"
     ((htmlPw.splitOn
         "<span class=\"cond-what\">hash lock · met when its code is published</span>").length == 2 &&
@@ -973,7 +974,16 @@ def main : IO Unit := do
       (htmlPwFactor.splitOn "<b>Public:</b> the number N = 2021</span>").length == 2 &&
       (htmlPwFactor.splitOn
         "<b>Witness:</b> a number w with 1 &lt; w &lt; N that divides N").length == 2 &&
-      (beforePicker.splitOn "class=\"param-list\"").length == 2)
+      (beforePicker.splitOn "class=\"param-list\"").length == 2 &&
+      -- What is created is a relation, and the drawer says which: a hash lock whose witness is
+      -- the code. The other kind of entry is a private code.
+      (htmlPw.splitOn "+ New witness relation</summary>").length == 2 &&
+      (htmlPw.splitOn ">Hash lock</span>").length == 2 &&
+      (htmlPw.splitOn "Code (the witness):").length == 2 &&
+      (htmlPw.splitOn "New public witness").length == 1 &&
+      (htmlPw.splitOn "btn-amber").length == 1 &&
+      (starterPolicies.find? (·.id == "secret_proof")).map (·.title) == some "Private Code" &&
+      (starterPolicies.find? (·.id == "pub_witness")).map (·.title) == some "Public Witness")
 
   -- Nothing is filled in silently at lock time: an empty secret, a comparison value nobody typed
   -- and a value that is not a number are each refused with a notice. A reshaped diagram forgets

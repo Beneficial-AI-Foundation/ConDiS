@@ -98,8 +98,8 @@ def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
           evs := evs ++ [.kzgEvent pid z y]
   return evs
 
-/-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Proofs Chain`,
-`Public Witnesses Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
+/-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Codes Chain`,
+`Witness Relations Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
 def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let pOffer : Policy := .atom (.kzg "offer" 0 250)
   let pRecov : Policy := .atom defaultZkAtom
@@ -128,7 +128,7 @@ def withNotice (st : EditorState) (msg : String) (isError : Bool := true) : Edit
 def missingEntryNotice : String :=
   "That entry is not on the Ledger any more. Pick another one."
 
-/-- `Private Proof` chain entry named by the JSON field `zkId` (`"__first__"` is the first entry).
+/-- `Private Code` chain entry named by the JSON field `zkId` (`"__first__"` is the first entry).
 Statements are named by entry id so their numbers never pass through the browser. -/
 def resolveZk (st : EditorState) (j : Lean.Json) : Option WitnessPolyTemplate :=
   match (j.getObjValAs? String "zkId").toOption with
@@ -200,19 +200,19 @@ def revealPubWitness (st : EditorState) (title demoCode : String) (pk : PubPredK
         else
           withNotice st s!"{w} does not solve {title}. Nothing was revealed."
 
-/-- Prove the `Private Proof` statement `(a2, a1, a0, y)` with the phrase the user typed: it must
+/-- Prove the `Private Code` statement `(a2, a1, a0, y)` with the phrase the user typed: it must
 be the phrase the statement was made from. `title` names the statement in notices. -/
 def proveWithPhraseIO (st : EditorState) (title : String) (a2 a1 a0 y : Nat) (phrase : String) :
     IO EditorState := do
   if phrase.isEmpty then
-    return withNotice st s!"Type the phrase for {title}, or use Simulate holder."
+    return withNotice st s!"Type the code for {title}, or use Simulate holder."
   else
     let w := phraseToZkScalar phrase
     if zkStatementY a2 a1 a0 w == y then
       let zkProof ← execProveR1csIO a2 a1 a0 y w
       return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
     else
-      return withNotice st s!"That phrase does not match {title}. Nothing was proved."
+      return withNotice st s!"That code does not match {title}. Nothing was proved."
 
 /-- The studio plays the holder of `(a2, a1, a0, y)` without the phrase. This works only because
 the demo relation is a quadratic, which anyone can solve for a valid witness. -/
@@ -461,13 +461,13 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let zOpt := (j.getObjValAs? Nat "z").toOption
           return curState.update (.openCommitment pid zOpt)
       | "registerZkConstraint" =>
-          -- A new private proof is made from a phrase: the phrase becomes the witness, only the
+          -- A new private code: the code becomes the witness, only the
           -- statement computed from it is kept.
           let title := (j.getObjValAs? String "title").toOption.getD ""
           let phrase := secretTextOf j
           let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
           if phrase.isEmpty then
-            return withNotice curState "Type the secret phrase this entry will stand for."
+            return withNotice curState "Type the private code this entry will stand for."
           else
             let st1 :=
               curState.update (.registerZkConstraint title 0 0 0 (phraseToZkScalar phrase))
@@ -480,14 +480,14 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
                   else if mode == "elapsed" then st1.update (.setElapsedTriggerAtom atom false)
                   else st1.update (.updateInstanceLeaf path atom)
                 return withNotice st2
-                  s!"{t.title} is on the Ledger. The phrase itself was not stored." false
+                  s!"{t.title} is on the Ledger. The code itself was not stored." false
       | "registerPubWitness" =>
-          -- A new public witness is a claim code: only its SHA-256 lock is kept.
+          -- A new witness relation is a hash lock: only the SHA-256 lock of its code is kept.
           let title := (j.getObjValAs? String "title").toOption.getD ""
           let code := secretTextOf j
           let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
           if code.isEmpty then
-            return withNotice curState "Type the claim code that will open this entry."
+            return withNotice curState "Type the code that will be the witness of this hash lock."
           else
             let st1 :=
               curState.update (.registerPubWitness title .hashLock (claimCodeToNat code))

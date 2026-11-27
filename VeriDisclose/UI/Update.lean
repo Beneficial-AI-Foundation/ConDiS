@@ -67,7 +67,7 @@ inductive UIAction where
   | addChildLeaf (path : NodePath)
   /-- Append a new `Time` leaf to the gate at `path`. -/
   | addTimeChild (path : NodePath)
-  /-- Append a new `Private Proof` leaf to the gate at `path`. -/
+  /-- Append a new `Private Code` leaf to the gate at `path`. -/
   | addSnarkChild (path : NodePath)
   /-- Append a new `Public Witness` leaf to the gate at `path`. -/
   | addPubWitnessChild (path : NodePath)
@@ -126,9 +126,9 @@ inductive UIAction where
   /-- Open commitment `pid` on the Ledger (all variables if `varIdx? = none`, or just `varIdx?`). -/
   | openCommitment (pid : String) (varIdx? : Option Nat)
   /-- Register a new public polynomial statement `a₂·w² + a₁·w + a₀ ≡ y (mod q)` on the
-  `Private Proofs Chain` from secret witness `secretW` (`secretW` is discarded). -/
+  `Private Codes Chain` from secret witness `secretW` (`secretW` is discarded). -/
   | registerZkConstraint (title : String) (a2 a1 a0 secretW : Nat)
-  /-- Register a new public mathematical statement `R(target, w)` on the `Public Witnesses Chain`
+  /-- Register a new public mathematical statement `R(target, w)` on the `Witness Relations Chain`
   computed automatically from `secretW` (`secretW` is discarded). -/
   | registerPubWitness (title : String) (kind : PubPredKind) (secretW : Nat)
   /-- Immediately verify and publish world events (e.g. ZK proof, signature, or public witness)
@@ -151,7 +151,7 @@ def defaultLeaf : CanvasNode :=
 def defaultTimeLeaf : CanvasNode :=
   .leaf (.time 1440)
 
-/-- Default `Private Proof` leaf (`ZK Recovery Key`). -/
+/-- Default `Private Code` leaf (`ZK Recovery Key`). -/
 def defaultSnarkLeaf : CanvasNode :=
   .leaf defaultZkAtom
 
@@ -1367,7 +1367,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
   | .registerZkConstraint rawTitle a2 a1 a0 secretW =>
       let nextIdx := s.zkConstraints.length + 1
       let cleanTitle :=
-        if rawTitle.trimAscii.isEmpty then s!"Private Proof #{nextIdx}"
+        if rawTitle.trimAscii.isEmpty then s!"Private Code #{nextIdx}"
         else rawTitle.trimAscii.toString
       let (a2c, a1c, a0c) :=
         if a2 == 0 && a1 == 0 && a0 == 0 then
@@ -1392,7 +1392,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
   | .registerPubWitness rawTitle kind secretW =>
       let nextIdx := s.pubWitnessEntries.length + 1
       let cleanTitle :=
-        if rawTitle.trimAscii.isEmpty then s!"Public Witness #{nextIdx}"
+        if rawTitle.trimAscii.isEmpty then s!"Witness Relation #{nextIdx}"
         else rawTitle.trimAscii.toString
       let target :=
         match kind with

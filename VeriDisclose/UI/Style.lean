@@ -37,7 +37,7 @@ def studioCss : String := r#"
   --indigo: #4338ca;
   --indigo-soft: #eef2ff;
   --purple: #7e22ce;
-  --amber: #b45309;
+  --cyan: #0e7490;
   --sky: #0369a1;
   --ok: #059669;
   --ok-soft: #d1fae5;
@@ -228,8 +228,8 @@ code, .mono {
 .btn-indigo:hover { background: #3730a3; }
 .btn-purple { background: var(--purple); color: #fff; border-color: var(--purple); }
 .btn-purple:hover { background: #6b21a8; }
-.btn-amber { background: var(--amber); color: #fff; border-color: var(--amber); }
-.btn-amber:hover { background: #92400e; }
+.btn-cyan { background: var(--cyan); color: #fff; border-color: var(--cyan); }
+.btn-cyan:hover { background: #155e75; }
 .btn-sky { background: var(--sky); color: #fff; border-color: var(--sky); }
 .btn-sky:hover { background: #075985; }
 .btn-danger { color: var(--err); border-color: #fecaca; background: #fff5f5; }
@@ -296,7 +296,7 @@ code, .mono {
 .class-tab.active-sig { background: var(--accent); color: #fff; }
 .class-tab.active-time { background: var(--indigo); color: #fff; }
 .class-tab.active-zk { background: var(--purple); color: #fff; }
-.class-tab.active-pubw { background: var(--amber); color: #fff; }
+.class-tab.active-pubw { background: var(--cyan); color: #fff; }
 .class-tab.active-kzg { background: var(--sky); color: #fff; }
 
 .param-box {
@@ -626,7 +626,7 @@ code, .mono {
 .blob-pic { width: 100%; height: 100%; fill: currentColor; shape-rendering: crispEdges; }
 .blob-commitment { color: #0284c7; }
 .blob-zk { color: #9333ea; }
-.blob-pw { color: #d97706; }
+.blob-pw { color: #0891b2; }
 .blob-secret { color: #334155; }
 .blob-sig { color: #0f766e; }
 .blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
