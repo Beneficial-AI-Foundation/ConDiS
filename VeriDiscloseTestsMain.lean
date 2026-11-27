@@ -787,8 +787,14 @@ def main : IO Unit := do
       (htmlSeedLedger.splitOn "<b>Opens when</b> Swap Claim Code is revealed.").length ≥ 2 &&
       (htmlSeedLedger.splitOn
         "<b>Opens when</b> Security Audit is opened and differs from 0, then 6h pass.").length ≥ 2 &&
-      -- Each list is a chain: one joint between consecutive entries (3 + 4 + 2 + 2).
-      (htmlSeedLedger.splitOn "class=\"chain-joint\"").length == 12)
+      -- Beside each chain runs a smaller one: a data tile per entry (4 + 5 + 3 + 3), whose
+      -- picture is drawn from the entry's public data.
+      (htmlSeedLedger.splitOn "class=\"blob-tile ").length == 16 &&
+      (htmlSeedLedger.splitOn " rail-first").length == 5 &&
+      (htmlSeedLedger.splitOn " rail-last").length == 5 &&
+      (htmlSeedLedger.splitOn "chain-joint").length == 1 &&
+      blobPictureSvg "one blob".toUTF8 == blobPictureSvg "one blob".toUTF8 &&
+      blobPictureSvg "one blob".toUTF8 != blobPictureSvg "another blob".toUTF8)
 
   let seedBlobOf := fun (name : String) ↦
     ((stSeed.ledger.find? (·.secretName == name)).getD default).blob.blobId

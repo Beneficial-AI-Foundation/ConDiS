@@ -1318,14 +1318,63 @@ def renderLockSecretPage (s : EditorState) : String :=
 def chainGlyph : String :=
   "<svg class=\"chain-glyph\" viewBox=\"0 0 22 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1.5\" width=\"12\" height=\"7\" rx=\"3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/><rect x=\"9\" y=\"1.5\" width=\"12\" height=\"7\" rx=\"3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/></svg>"
 
-/-- Separator between two entries of a Ledger chain; the stylesheet draws it as a link that joins
-them. -/
-def chainJoint : String := "\n<div class=\"chain-joint\" aria-hidden=\"true\"></div>\n"
+/-- A small picture of a piece of public data: a 5×5 grid, mirrored left to right, whose cells are
+filled according to bits of the data's SHA-256 digest. The same data always gives the same
+picture, and different data a different one (up to the 15 bits it shows). -/
+def blobPictureSvg (data : ByteArray) : String :=
+  let digest := Sha256.sha256 data
+  let bit := fun (i : Nat) ↦ (digest[i / 8]!.toNat >>> (i % 8)) % 2 == 1
+  let cell := fun (col row : Nat) ↦
+    s!"<rect x=\"{col}\" y=\"{row}\" width=\"1\" height=\"1\"/>"
+  let cells := (List.range 15).filterMap fun i ↦
+    if bit i then
+      let col := i / 5
+      let row := i % 5
+      some (if col == 2 then cell 2 row else cell col row ++ cell (4 - col) row)
+    else none
+  s!"<svg class=\"blob-pic\" viewBox=\"0 0 5 5\" aria-hidden=\"true\">{String.join cells}</svg>"
+
+/-- The data an entry puts on its chain, as a small tile beside the entry's description. `kindCls`
+colours it by chain, `state` is `""`, `"done"` (opened, proven, revealed, unlocked) or `"dead"`,
+and `what` says in plain words what the data is. -/
+def blobTile (kindCls state what : String) (data : ByteArray) : String :=
+  let stateCls := if state.isEmpty then "" else s!" blob-{state}"
+  s!"<span class=\"blob-tile {kindCls}{stateCls}\" title=\"{escapeHtml what}\">{blobPictureSvg data}</span>"
+
+/-- Lay out the entries of a chain: every description row with its data tile beside it, and the
+tiles joined into a small chain of their own. `rows` and `tiles` go together by position. -/
+def chainWithBlobs (tiles rows : List String) : String :=
+  if rows.isEmpty then ""
+  else
+    let n := rows.length
+    let items := (List.zipIdx (rows.zip tiles)).map fun ((row, tile), i) ↦
+      let ends :=
+        (if i == 0 then " rail-first" else "") ++ (if i + 1 == n then " rail-last" else "")
+      s!"<div class=\"chain-item\">{row}<div class=\"blob-rail{ends}\">{tile}</div></div>"
+    "<div class=\"blob-caption\">public data</div>\n" ++ String.intercalate "\n" items
+
+/-- Whether every value of commitment `e` has been opened on the Ledger. -/
+def commitmentFullyOpened (s : EditorState) (e : ExecKzgEntry) : Bool :=
+  (List.range e.tableEntries.length).all fun z ↦
+    s.bulletin.any fun a ↦
+      match a.lit.atom with
+      | .kzg p fIdx _ => p == e.id && fIdx == z
+      | _ => false
+
+/-- `"done"` when `atom` is attested as met, `"dead"` when its opposite is, `""` otherwise. -/
+def blobStateOf (s : EditorState) (atom : EventAtom) : String :=
+  if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := true }) then "done"
+  else if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then "dead"
+  else ""
 
 /-- Render the `Commitments Chain` card on `Ledger` (single-blob KZG commitments with 1-click
 `Open`). -/
 def renderLedgerCommitmentsChain (s : EditorState) : String :=
-  let rows := String.intercalate chainJoint <| (List.zipIdx s.kzgEntries).map fun (e, idx) ↦
+  let tiles := s.kzgEntries.map fun e ↦
+    blobTile "blob-commitment" (if commitmentFullyOpened s e then "done" else "")
+      "On this chain: the sealed commitment to the value. The pattern is drawn from its bytes."
+      e.commitment.toBytes
+  let rows := chainWithBlobs tiles <| (List.zipIdx s.kzgEntries).map fun (e, idx) ↦
     let pidJs := escapeJsSingle e.id
     let indices := List.range e.tableEntries.length
     let allOpened := indices.all fun z ↦
@@ -1405,7 +1454,11 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
 /-- Render the `Private Proofs Chain` card on `Ledger` (public polynomial relations `P(w) = y`; `Prove`
 takes the phrase and publishes a zero-knowledge proof while keeping `w` hidden). -/
 def renderLedgerZkConstraintsChain (s : EditorState) : String :=
-  let rows := String.intercalate chainJoint <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
+  let tiles := s.zkConstraints.map fun t ↦
+    blobTile "blob-zk" (blobStateOf s (.snark t.a2 t.a1 t.a0 t.sampleY))
+      "On this chain: the lock made from the phrase, never the phrase. The pattern is drawn from the lock."
+      (s!"zk|{t.a2}|{t.a1}|{t.a0}|{t.sampleY}").toUTF8
+  let rows := chainWithBlobs tiles <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
     let posLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true }
     let negLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := false }
     let isProven := s.bulletin.any (fun a ↦ a.lit == posLit)
@@ -1459,7 +1512,13 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
 /-- Render the `Public Witnesses Chain` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
 `Solve` publishes `w` in plaintext so anyone can check `R(x, w)`). -/
 def renderLedgerPubWitnessChain (s : EditorState) : String :=
-  let rows := String.intercalate chainJoint <| (List.zipIdx s.pubWitnessEntries).map fun (p, idx) ↦
+  let tiles := s.pubWitnessEntries.map fun p ↦
+    blobTile "blob-pw" (blobStateOf s (.pubWitness p.kind p.target))
+      (if p.kind == PubPredKind.hashLock then
+        "On this chain: the lock made from the code, not the code. The pattern is drawn from the lock."
+       else "On this chain: the puzzle. The pattern is drawn from it.")
+      (s!"pw|{p.kind.slug}|{p.target}").toUTF8
+  let rows := chainWithBlobs tiles <| (List.zipIdx s.pubWitnessEntries).map fun (p, idx) ↦
     let atom : EventAtom := .pubWitness p.kind p.target
     let posLit : SignedLit := { atom := atom, expected := true }
     let negLit : SignedLit := { atom := atom, expected := false }
@@ -1582,7 +1641,7 @@ def renderSecretNextSteps (s : EditorState) (validLits : List SignedLit) (entry 
 /-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
 the secrets (each locked one says what it waits for and carries the controls that make it happen),
 then the three reference chains: commitments, private proofs, public witnesses. Each list is drawn
-as a chain: a link joins every entry to the next. -/
+beside its descriptions as a small chain of data tiles, one per entry. -/
 def renderLedgerPage (s : EditorState) : String :=
   let validLits := s.bulletin.map ExecAttestation.lit
   -- The three latest activity lines; the full list is in the Details drawer.
@@ -1627,7 +1686,7 @@ def renderLedgerPage (s : EditorState) : String :=
         </div>
       </div>"
     else
-      let rowsHtml := String.intercalate chainJoint <| (List.zipIdx s.ledger).map fun (entry, idx) ↦
+      let rowsAndTiles := (List.zipIdx s.ledger).map fun (entry, idx) ↦
         let polEval := entry.blob.policy.eval3 (envOf validLits)
         let isUnlocked := entry.unlockedProof?.isSome
         -- Lost for good: the policy is refuted, or a condition it needs was settled the wrong way
@@ -1710,7 +1769,12 @@ def renderLedgerPage (s : EditorState) : String :=
               </div>
               {renderEvaluatedPolicyTreeSvg s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.bulletin s.revealedWitnesses entry.blob.policy}
             </div>"
-        s!"<div class=\"{cardCls}\">
+        let tile :=
+          blobTile "blob-secret" (if isUnlocked then "done" else if cannotOpen then "dead" else "")
+            "On this chain: the locked box, which is the encrypted secret and its policy. The pattern is drawn from the box's commitment to the secret."
+            entry.blob.commitment
+        let rowHtml :=
+          s!"<div class=\"{cardCls}\">
           <div class=\"chain-secret-head\">
             <div style=\"display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;\">
               <div class=\"{symCls}\" title=\"{symTitle}\">{symChar}</div>
@@ -1723,6 +1787,8 @@ def renderLedgerPage (s : EditorState) : String :=
           {bodyHtml}
           {treeDrawer}
         </div>"
+        (rowHtml, tile)
+      let rowsHtml := chainWithBlobs (rowsAndTiles.map Prod.snd) (rowsAndTiles.map Prod.fst)
       s!"<div class=\"chain-list\">{rowsHtml}</div>"
   let secretsChainCard :=
     s!"<div class=\"card\">

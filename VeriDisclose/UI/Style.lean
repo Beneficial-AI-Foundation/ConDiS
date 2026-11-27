@@ -580,25 +580,56 @@ code, .mono {
   flex-direction: column;
   gap: 8px;
 }
-/* Each Ledger list is a chain: a link joins every entry to the next. The joint takes no room of
-   its own (its margins cancel the extra gap), and the link straddles the two entries. */
-.chain-joint {
-  height: 0;
-  margin: -4px 0;
-  position: relative;
-  z-index: 1;
+/* Each entry of a Ledger chain has its public data beside it as a small tile. The tiles sit on
+   a rail of their own, joined by a line: a second, smaller chain next to the descriptions. */
+.chain-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  column-gap: 8px;
+  align-items: stretch;
 }
-.chain-joint::before {
+.blob-caption {
+  text-align: right;
+  font-size: 11px;
+  color: #64748b;
+  margin-bottom: -3px;
+}
+.blob-rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.blob-rail::before {
   content: '';
   position: absolute;
-  left: 22px;
-  top: -11px;
-  box-sizing: border-box;
-  width: 10px;
-  height: 22px;
-  border: 2px solid #94a3b8;
-  border-radius: 999px;
+  left: 50%;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #cbd5e1;
 }
+.blob-rail.rail-first::before { top: 50%; }
+.blob-rail.rail-last::before { bottom: 50%; }
+.blob-tile {
+  position: relative;
+  display: flex;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 7px;
+}
+.blob-pic { width: 100%; height: 100%; fill: currentColor; shape-rendering: crispEdges; }
+.blob-commitment { color: #0284c7; }
+.blob-zk { color: #9333ea; }
+.blob-pw { color: #d97706; }
+.blob-secret { color: #334155; }
+.blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
+.blob-tile.blob-dead { border-color: #fca5a5; background: #fffafa; }
 .chain-heading { display: flex; align-items: center; gap: 7px; }
 .chain-glyph { width: 20px; height: 9px; flex: none; color: #64748b; }
 .chain-row {
