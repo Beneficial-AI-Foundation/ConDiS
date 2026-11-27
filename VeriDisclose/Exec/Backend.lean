@@ -796,6 +796,12 @@ satisfies. -/
 def zkStatementY (a2 a1 a0 w : Nat) : Nat :=
   evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
 
+/-- Public statement of a private code, as the one number stored in the policy atom
+`EventAtom.snark a2 a1 a0 y`, for the holder's number `w`. Everything that creates or checks a
+statement goes through this function, so the form of the statement is decided in one place. -/
+def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
+  zkStatementY a2 a1 a0 w
+
 /-- Witness scalar of a secret phrase: SHA-256 over a domain prefix, mapped into `1 .. q - 1`.
 The phrase itself is never stored; only the statement computed from this scalar is published.
 A short or guessable phrase can still be found by trying candidates against that statement. -/

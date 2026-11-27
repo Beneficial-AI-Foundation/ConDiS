@@ -558,7 +558,7 @@ exactly as a user-registered phrase would be. -/
 def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) :
     WitnessPolyTemplate :=
   { id := id, title := title, formula := formatQuadPoly "w" a2 a1 a0, a2 := a2, a1 := a1, a0 := a0,
-    sampleY := zkStatementY a2 a1 a0 (phraseToZkScalar demo),
+    sampleY := zkStatementNat a2 a1 a0 (phraseToZkScalar demo),
     shortTitle := shortTitle, demoSecret := demo }
 
 /-- Starter entry `Recovery Credential`: the default `Private Code` wherever one is needed. -/

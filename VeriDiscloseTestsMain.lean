@@ -126,13 +126,15 @@ def main : IO Unit := do
       execVerifyDisclosure [] kzgParams kzgEntries negBlob negProof)
 
   -- 6. Zero-knowledge proof of a private code statement
-  let zkRecov ← execProveR1csIO 1 97 1337 7187223491 84729
-  let zkLinear ← execProveR1csIO 0 7 3 38 5
-  let zkWrong ← execProveR1csIO 1 97 1337 7187223491 84730
+  let yRecov := zkStatementNat 1 97 1337 84729
+  let yLinear := zkStatementNat 0 7 3 5
+  let zkRecov ← execProveR1csIO 1 97 1337 yRecov 84729
+  let zkLinear ← execProveR1csIO 0 7 3 yLinear 5
+  let zkWrong ← execProveR1csIO 1 97 1337 yRecov 84730
   assertCond "Zero-knowledge credential verifier accepts valid keys and rejects invalid w"
-    (execVerifyR1csNizk 1 97 1337 7187223491 zkRecov &&
-      execVerifyR1csNizk 0 7 3 38 zkLinear &&
-      !execVerifyR1csNizk 1 97 1337 7187223491 zkWrong)
+    (execVerifyR1csNizk 1 97 1337 yRecov zkRecov &&
+      execVerifyR1csNizk 0 7 3 yLinear zkLinear &&
+      !execVerifyR1csNizk 1 97 1337 yRecov zkWrong)
 
   -- 7. Full Studio Flow: Single-Blob `Commitment Match` & private proofs (ledger-defined instances, 1-click Open & Prove ZK)!
   let stOneBlobPol :=
@@ -180,7 +182,7 @@ def main : IO Unit := do
 
   -- Symmetrical private proofs: register polynomial constraint on Ledger, lock secret on the fly, & 1-click Prove ZK!
   let customSecretW := 91234
-  let customTargetY := evalPolyModQ [1337, 97, 1] customSecretW
+  let customTargetY := zkStatementNat 1 97 1337 customSecretW
   let stZkPol := ([
     UIAction.selectSavedPolicy "secret_proof",
     UIAction.registerZkConstraint "Founder Passcode" 1 97 1337 customSecretW,
@@ -211,7 +213,7 @@ def main : IO Unit := do
     UIAction.createNewPolicy "Oracle + Proof Gate",
     UIAction.setGateKind [] .andGate,
     UIAction.updateLeaf [0] (.kzg "rec6" 3 44),
-    UIAction.updateLeaf [1] (.snark 0 7 3 38),
+    UIAction.updateLeaf [1] (.snark 0 7 3 yLinear),
     UIAction.toggleStructureMode,
     UIAction.setSecretNameDraft "Merger Vault Key",
     UIAction.setSecretDraft "MERGER-SECRET-9000"
@@ -226,7 +228,7 @@ def main : IO Unit := do
   -- Expand the Policy Tree on Ledger & step Time Arrow with arising witnesses
   let stExpanded := (stSealed.update (.toggleLedgerPolicy sealedBid)).update (.stepWorld [
     .kzgEvent "rec6" 3 44,
-    .snarkPos 0 7 3 38 zkLinear
+    .snarkPos 0 7 3 yLinear zkLinear
   ])
   let topEntry := stExpanded.ledger.headD default
   assertCond "Named secret auto-unlocks inline on Ledger with expanded Policy Tree"
@@ -342,8 +344,7 @@ def main : IO Unit := do
       (htmlPurePw.splitOn "Alice DLog").length ≥ 2 &&
       evalPubWitnessPred .discreteLog newPwTpl.target 137 &&
       !(newZkTpl.a2 == 1 && newZkTpl.a1 == 97 && newZkTpl.a0 == 1337) &&
-      evalPolyModQ [newZkTpl.a0 % ss512Q, newZkTpl.a1 % ss512Q, newZkTpl.a2 % ss512Q]
-        (54321 % ss512Q) == newZkTpl.sampleY &&
+      zkStatementNat newZkTpl.a2 newZkTpl.a1 newZkTpl.a0 54321 == newZkTpl.sampleY &&
       (htmlPureComm.splitOn "Saved Instances:").length == 1 &&
       (htmlPureComm.splitOn "Elapsed Time").length ≥ 2 &&
       (htmlPureComm.splitOn "Relative Time").length ≥ 2 &&
@@ -653,7 +654,7 @@ def main : IO Unit := do
   assertCond "Private proof from a phrase: the phrase is not kept, a wrong or missing one is refused, the right one proves"
     (phrTpl.title == "Vault Phrase" &&
       phrTpl.sampleY ==
-        zkStatementY phrTpl.a2 phrTpl.a1 phrTpl.a0 (phraseToZkScalar "zebra-orchid-secret") &&
+        zkStatementNat phrTpl.a2 phrTpl.a1 phrTpl.a0 (phraseToZkScalar "zebra-orchid-secret") &&
       stPhr1.canvas == .leaf (.snark phrTpl.a2 phrTpl.a1 phrTpl.a0 phrTpl.sampleY) &&
       (htmlPhr1.splitOn "zebra-orchid-secret").length == 1 &&
       stPhr3.noticeIsError && stPhr3.bulletin.length == stPhr2.bulletin.length &&

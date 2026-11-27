@@ -212,7 +212,7 @@ def proveWithPhraseIO (st : EditorState) (title demoCode : String) (a2 a1 a0 y :
     return withNotice st s!"Type the code for {title}. Only its holder can prove."
   else
     let w := phraseToZkScalar code
-    if zkStatementY a2 a1 a0 w == y then
+    if zkStatementNat a2 a1 a0 w == y then
       let zkProof ← execProveR1csIO a2 a1 a0 y w
       return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
     else

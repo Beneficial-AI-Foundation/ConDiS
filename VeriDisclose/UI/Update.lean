@@ -1360,16 +1360,19 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       let cleanTitle :=
         if rawTitle.trimAscii.isEmpty then s!"Private Code #{nextIdx}"
         else rawTitle.trimAscii.toString
+      let a2q := a2 % ss512Q
+      let a1q := a1 % ss512Q
+      let a0q := a0 % ss512Q
       let (a2c, a1c, a0c) :=
-        if a2 == 0 && a1 == 0 && a0 == 0 then
+        if a2q == 0 && a1q == 0 && a0q == 0 then
           let h := Sha256.sha256 s!"VeriDisclose.ZKConstraint|{nextIdx}:{cleanTitle}".toUTF8
           let g2 := (h[0]!.toNat % 7) + 1
           let g1 := (h[1]!.toNat % 97) + 3
           let g0 := ((h[2]!.toNat * 256 + h[3]!.toNat) % 9000) + 101
           (g2, g1, g0)
         else
-          (if a2 == 0 && a1 == 0 then 1 else a2, a1, a0)
-      let y := zkStatementY a2c a1c a0c secretW
+          (if a2q == 0 && a1q == 0 then 1 else a2q, a1q, a0q)
+      let y := zkStatementNat a2c a1c a0c secretW
       let newTpl : WitnessPolyTemplate := {
         id := s!"zk_{nextIdx}"
         title := cleanTitle
