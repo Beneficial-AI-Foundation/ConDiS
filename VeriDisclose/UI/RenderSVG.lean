@@ -678,7 +678,7 @@ def renderTriggerKindSelector (underAfter : Bool) (pathStr : String) (idx : Nat)
 commitment to `Commitments Chain`). -/
 def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#0369a1;font-weight:600;\">+ New commitment (a hidden value that anyone can check once it is opened)</summary>
+    <summary style=\"cursor:pointer;color:#0369a1;font-weight:600;\" title=\"A hidden value that anyone can check once it is opened\">+ New commitment</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#334155;\">Name:</span>
       <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\"/>
@@ -692,7 +692,7 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
 into the witness, publishes only the statement computed from it, and stores neither. -/
 def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#7e22ce;font-weight:600;\">+ New private proof (a phrase someone can prove they know without showing it)</summary>
+    <summary style=\"cursor:pointer;color:#7e22ce;font-weight:600;\" title=\"A phrase someone can prove they know without showing it\">+ New private proof</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#3b0764;\">Name:</span>
       <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\"/>
@@ -706,7 +706,7 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
 SHA-256 lock of the code; whoever knows the code can later reveal it. -/
 def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#b45309;font-weight:600;\">+ New public witness (a claim code that opens the lock once it is published)</summary>
+    <summary style=\"cursor:pointer;color:#b45309;font-weight:600;\" title=\"A claim code that opens the lock once it is published\">+ New public witness</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#78350f;\">Name:</span>
       <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\"/>
@@ -1383,9 +1383,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
         | .kzg p fIdx _ => p == e.id && fIdx == z
         | _ => false)
     let rowCls := if allOpened then "chain-row resolved" else "chain-row"
-    let comLines :=
-      "<div style=\"font-size:11.5px;color:#475569;\">Hidden value, checkable once opened</div>" ++
-        mathLine s!"Com {escapeHtml e.commitment.shortLabel} · blinded KZG commitment"
+    let comLines := mathLine s!"Com {escapeHtml e.commitment.shortLabel} · blinded KZG commitment"
     if e.tableEntries.length ≤ 1 then
       let actionHtml :=
         if allOpened then
@@ -1397,7 +1395,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
         <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
           <span class=\"chain-idx mono\">#{idx + 1}</span>
           <div>
-            <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml e.displayName}</div>
+            <div class=\"entry-name\" title=\"{escapeHtml commitmentTip}\">{escapeHtml e.displayName}</div>
             {comLines}
           </div>
         </div>
@@ -1424,7 +1422,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
           <div style=\"display:flex;align-items:center;gap:9px;\">
             <span class=\"chain-idx mono\">#{idx + 1}</span>
             <div>
-              <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml e.displayName}</div>
+              <div class=\"entry-name\" title=\"{escapeHtml commitmentTip}\">{escapeHtml e.displayName}</div>
               {comLines}
             </div>
           </div>
@@ -1437,8 +1435,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\">{chainGlyph}Commitments Chain</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Hidden values, posted sealed for all to see · <b>Open</b> shows the value and unlocks matching secrets</div>
+        <h2 class=\"chain-heading\" title=\"Hidden values, posted sealed. Open shows a value to everyone.\">{chainGlyph}Commitments Chain</h2>
         {mathLine "Blinded KZG commitments <code>C = F(τ)·G</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.kzgEntries.length}</span>
@@ -1483,8 +1480,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
         <div>
-          <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</div>
-          <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml t.hint}</div>
+          <div class=\"entry-name\" title=\"{escapeHtml privateProofTip}\">{escapeHtml t.title}</div>
           {mathLine (zkMathText t.a2 t.a1 t.a0 t.sampleY)}
         </div>
       </div>
@@ -1495,8 +1491,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\">{chainGlyph}Private Proofs Chain</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Public locks made from private phrases · <b>Prove</b> needs the phrase and never shows it</div>
+        <h2 class=\"chain-heading\" title=\"Locks made from private phrases. Prove needs the phrase and never shows it.\">{chainGlyph}Private Proofs Chain</h2>
         {mathLine "Public polynomial relations <code>P(w) = y</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
       <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
@@ -1553,8 +1548,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
         <div>
-          <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</div>
-          <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml p.hint}</div>
+          <div class=\"entry-name\" title=\"{escapeHtml (publicWitnessTip p.kind)}\">{escapeHtml p.title}</div>
           {mathLine (pwMathText p.kind p.target)}
         </div>
       </div>
@@ -1565,8 +1559,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\">{chainGlyph}Public Witnesses Chain</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Public locks and puzzles · <b>Reveal</b> shows the code or answer to everyone</div>
+        <h2 class=\"chain-heading\" title=\"Locks and puzzles. Reveal or Solve publishes the code or the answer.\">{chainGlyph}Public Witnesses Chain</h2>
         {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.pubWitnessEntries.length}</span>
@@ -1648,7 +1641,7 @@ def renderLedgerPage (s : EditorState) : String :=
   let activityHtml :=
     match s.worldLog.take 3 with
     | [] =>
-        "<div class=\"world-ticker\">Nothing has happened yet. Use a button on a secret, or move the clock.</div>"
+        "<div class=\"world-ticker\">Nothing has happened yet.</div>"
     | latest :: older =>
         s!"<div class=\"world-ticker\">{escapeHtml latest}</div>" ++
           String.join (older.map fun ln ↦ s!"<div class=\"world-ticker older\">{escapeHtml ln}</div>")
@@ -1679,7 +1672,6 @@ def renderLedgerPage (s : EditorState) : String :=
     if s.ledger.isEmpty then
       s!"<div style=\"text-align:center;padding:20px 16px;\">
         <div style=\"font-size:14px;font-weight:700;color:#334155;\">No secrets yet</div>
-        <div style=\"font-size:12px;color:#64748b;margin-top:3px;\">Lock a secret under any policy, or seed four sample secrets to try the Ledger.</div>
         <div style=\"margin-top:12px;display:inline-flex;gap:9px;flex-wrap:wrap;\">
           <button class=\"btn btn-primary\" onclick=\"sendAction(\{kind:'setTab', tab:1})\">+ Lock Secret</button>
           <button class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'seedDemo'})\">Seed 4 Sample Secrets</button>
@@ -1794,8 +1786,7 @@ def renderLedgerPage (s : EditorState) : String :=
     s!"<div class=\"card\">
       <div class=\"card-head\">
         <div>
-          <h2 class=\"chain-heading\">{chainGlyph}Secrets Chain</h2>
-          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Secrets, posted as locked boxes for all to see · each says what it waits for and opens by itself once that happens</div>
+          <h2 class=\"chain-heading\" title=\"Secrets posted as locked boxes. Each opens by itself once its conditions are met.\">{chainGlyph}Secrets Chain</h2>
           {mathLine "Threshold and witness encryption over each secret's policy tree"}
         </div>
         <div style=\"display:flex;gap:8px;align-items:center;\">

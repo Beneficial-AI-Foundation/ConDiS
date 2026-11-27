@@ -787,6 +787,13 @@ def main : IO Unit := do
       (htmlSeedLedger.splitOn "<b>Opens when</b> Swap Claim Code is revealed.").length ≥ 2 &&
       (htmlSeedLedger.splitOn
         "<b>Opens when</b> Security Audit is opened and differs from 0, then 6h pass.").length ≥ 2 &&
+      -- Explanations are one phrase per kind, on hover only: no entry carries its own.
+      (htmlSeedLedger.splitOn s!"title=\"{commitmentTip}\"").length == 6 &&
+      (htmlSeedLedger.splitOn s!"title=\"{privateProofTip}\"").length == 4 &&
+      (htmlSeedLedger.splitOn s!"title=\"{publicWitnessTip .hashLock}\"").length == 2 &&
+      (htmlSeedLedger.splitOn s!"title=\"{publicWitnessTip .factor}\"").length == 3 &&
+      (htmlSeedLedger.splitOn "proves they know").length == 1 &&
+      (htmlSeedLedger.splitOn "posted sealed for all to see").length == 1 &&
       -- Beside each chain runs a smaller one: a data tile per entry (4 + 5 + 3 + 3), whose
       -- picture is drawn from the entry's public data.
       (htmlSeedLedger.splitOn "class=\"blob-tile ").length == 16 &&

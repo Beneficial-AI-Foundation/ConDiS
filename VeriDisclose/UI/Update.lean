@@ -1383,7 +1383,6 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         a1 := a1c
         a0 := a0c
         sampleY := y
-        hint := "The holder proves they know the phrase; the phrase stays private"
       }
       { s with zkConstraints := s.zkConstraints ++ [newTpl] }
   | .registerPubWitness rawTitle kind secretW =>
@@ -1415,9 +1414,6 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         kind := kind
         target := target
         formula := formatPubWitnessFormula kind target
-        hint :=
-          if kind == .hashLock then "One-time code, public once used"
-          else "Open puzzle, anyone can solve it"
       }
       { s with pubWitnessEntries := s.pubWitnessEntries ++ [newPw] }
   | .emitWorldEventsNow events =>

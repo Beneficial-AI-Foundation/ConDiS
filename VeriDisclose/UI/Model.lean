@@ -536,8 +536,6 @@ structure WitnessPolyTemplate where
   a0 : Nat
   /-- Public value `y` of the statement `a₂·w² + a₁·w + a₀ ≡ y (mod q)`. -/
   sampleY : Nat
-  /-- One plain-language line saying what this entry stands for. -/
-  hint : String
   /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
   shortTitle : String := ""
   /-- Public demo phrase of a starter entry. Empty for entries registered by a user: their phrase
@@ -547,25 +545,34 @@ structure WitnessPolyTemplate where
 
 /-- Starter `Private Proof` entry whose statement is derived from the public demo phrase `demo`,
 exactly as a user-registered phrase would be. -/
-def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo hint : String) :
+def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) :
     WitnessPolyTemplate :=
   { id := id, title := title, formula := formatQuadPoly "w" a2 a1 a0, a2 := a2, a1 := a1, a0 := a0,
-    sampleY := zkStatementY a2 a1 a0 (phraseToZkScalar demo), hint := hint,
+    sampleY := zkStatementY a2 a1 a0 (phraseToZkScalar demo),
     shortTitle := shortTitle, demoSecret := demo }
 
 /-- Starter entry `Recovery Credential`: the default `Private Proof` wherever one is needed. -/
 def recoveryCredential : WitnessPolyTemplate :=
   mkStarterZk "salted_cred" "Recovery Credential" "Recovery" 1 97 1337 "tulip-harbor-42"
-    "The holder proves they know the recovery phrase; the phrase stays private"
 
 /-- Catalog of public polynomial statements `P(w) ≡ y (mod q)` on the `Private Proofs Chain`. -/
 def witnessPolyTemplates : List WitnessPolyTemplate := [
   recoveryCredential,
-  mkStarterZk "rabin_pass" "Beneficiary Passcode" "Beneficiary" 1 1 0 "maple-quartz-7"
-    "The beneficiary proves they know the passcode; it stays private",
+  mkStarterZk "rabin_pass" "Beneficiary Passcode" "Beneficiary" 1 1 0 "maple-quartz-7",
   mkStarterZk "keyed_token" "Auditor Credential" "Auditor" 2 19 257 "audit-token-2026"
-    "The auditor proves they know the access token; it stays private"
 ]
+
+/-- What a commitment is, in one short phrase. Shown on hover; the same for every commitment. -/
+def commitmentTip : String := "Hidden value. Checkable once opened."
+
+/-- What a private proof is, in one short phrase. Shown on hover; the same for every entry, so no
+entry carries an explanation of its own. -/
+def privateProofTip : String := "Proves knowledge of a phrase. The phrase stays private."
+
+/-- What a public witness of kind `k` is, in one short phrase. Shown on hover; it depends only on
+whether the entry is a claim code or an open puzzle. -/
+def publicWitnessTip (k : PubPredKind) : String :=
+  if k == .hashLock then "One-time code. Public once used." else "Open puzzle. Anyone can solve it."
 
 /-- Statement of `recoveryCredential` as a policy atom (new leaves, starter policies, seed demo). -/
 def defaultZkAtom : EventAtom :=
@@ -610,8 +617,6 @@ structure PublicWitnessTemplate where
   target : Nat
   /-- Mathematical relation label displayed in monospace. -/
   formula : String
-  /-- One plain-language line saying what this entry stands for. -/
-  hint : String
   /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
   shortTitle : String := ""
   /-- Public demo code of a starter claim-code entry. Empty for entries registered by a user:
@@ -630,7 +635,6 @@ def swapClaimCode : PublicWitnessTemplate :=
     kind := .hashLock
     target := hashLockTarget demoSwapCode
     formula := formatPubWitnessFormula .hashLock (hashLockTarget demoSwapCode)
-    hint := "One-time code, public once used"
     shortTitle := "Swap code"
     demoSecret := demoSwapCode }
 
@@ -643,14 +647,12 @@ def pubWitnessTemplates : List PublicWitnessTemplate := [
     kind := .factor
     target := 2021
     formula := formatPubWitnessFormula .factor 2021
-    hint := "Open puzzle, anyone can solve it"
     shortTitle := "Factoring" },
   { id := "pw_pow"
     title := "Work Puzzle"
     kind := .powNonce
     target := 7
     formula := formatPubWitnessFormula .powNonce 7
-    hint := "Open puzzle, anyone can solve it"
     shortTitle := "Work puzzle" }
 ]
 

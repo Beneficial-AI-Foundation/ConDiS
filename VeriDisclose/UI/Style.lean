@@ -630,7 +630,9 @@ code, .mono {
 .blob-secret { color: #334155; }
 .blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
 .blob-tile.blob-dead { border-color: #fca5a5; background: #fffafa; }
-.chain-heading { display: flex; align-items: center; gap: 7px; }
+.chain-heading { display: flex; align-items: center; gap: 7px; cursor: help; }
+/* An entry's name; hovering it says in one phrase what kind of entry it is. */
+.entry-name { font-size: 13px; font-weight: 700; color: #0f172a; cursor: help; }
 .chain-glyph { width: 20px; height: 9px; flex: none; color: #64748b; }
 .chain-row {
   padding: 10px 13px;
