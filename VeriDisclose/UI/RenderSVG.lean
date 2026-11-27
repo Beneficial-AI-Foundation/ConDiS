@@ -167,123 +167,11 @@ def renderPwOptions (pws : List PublicWitnessTemplate) (curId unlistedLabel : St
     s!"<option value=\"{escapeHtml p.id}\" {sel}>{escapeHtml p.title}</option>"
   unlisted ++ opts ++ "<option value=\"__new__\">+ New public witness...</option>"
 
-mutual
-
-/-- Abstract schematic pattern of a `Policy` (showing condition classes without concrete numbers). -/
-def templatePattern : Policy → String
-  | .atom (.sig _ _) => "Signature"
-  | .atom (.time _) => "Now+Δ"
-  | .atom (.after a d) => s!"After(+{formatDuration d},{templatePattern (.atom a)})"
-  | .atom (.kzg _ _ _) => "CommitmentMatch"
-  | .atom (.snark _ _ _ _) => "PrivateProof(w)"
-  | .atom (.pubWitness _ _) => "PublicWitness(w)"
-  | .not p => "¬" ++ templatePattern p
-  | .after _ p => "After(" ++ templatePattern p ++ ")"
-  | .and ps => "(" ++ String.intercalate " ∧ " (templatePatternList ps) ++ ")"
-  | .or ps => "(" ++ String.intercalate " ∨ " (templatePatternList ps) ++ ")"
-  | .threshold k ps =>
-      s!"{k}-of-{ps.length}(" ++ String.intercalate ", " (templatePatternList ps) ++ ")"
-
-/-- Helper for `templatePattern` over child policy lists. -/
-def templatePatternList : List Policy → List String
-  | [] => []
-  | p :: ps => templatePattern p :: templatePatternList ps
-
-end
-
-mutual
-
-/-- Concise human-readable summary of a concrete `Policy` instance. -/
-def instanceSummary (oracles : List ExecOracleKey) (entries : List ExecKzgEntry) :
-    Policy → String
-  | .atom (.sig oid _) =>
-      (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
-  | .atom (.time delta) => s!"Now + {formatDuration delta}"
-  | .atom (.after a d) =>
-      s!"+{formatDuration d} after ({instanceSummary oracles entries (.atom a)})"
-  | .atom (.kzg pid z y) =>
-      s!"{formatCommLhs entries pid z} = {y}"
-  | .atom (.snark a2 a1 a0 y) =>
-      s!"{formatQuadPoly "w" a2 a1 a0} = {y} [w hidden]"
-  | .atom (.pubWitness k t) =>
-      s!"{k.describe t} [reveals w]"
-  | .not p => "¬(" ++ instanceSummary oracles entries p ++ ")"
-  | .after d p => s!"+{formatDuration d} after ({instanceSummary oracles entries p})"
-  | .and ps =>
-      "(" ++ String.intercalate " ∧ " (instanceSummaryList oracles entries ps) ++ ")"
-  | .or ps =>
-      "(" ++ String.intercalate " ∨ " (instanceSummaryList oracles entries ps) ++ ")"
-  | .threshold k ps =>
-      s!"{k}-of-{ps.length}(" ++
-        String.intercalate ", " (instanceSummaryList oracles entries ps) ++ ")"
-
-/-- Helper for `instanceSummary` over child policy lists. -/
-def instanceSummaryList (oracles : List ExecOracleKey) (entries : List ExecKzgEntry) :
-    List Policy → List String
-  | [] => []
-  | p :: ps => instanceSummary oracles entries p :: instanceSummaryList oracles entries ps
-
-end
-
-/-- Plain-language semantics explanation for a Policy Template. -/
-def templateSemanticsText (tplId : String) (pol : Policy) : String :=
-  match tplId with
-  | "single_sig" =>
-      "Unlocks when the chosen public key signs the target message."
-  | "timelock" =>
-      "Unlocks after prescribed elapsed time Now + Δ."
-  | "relative_time" =>
-      "Unlocks +Δ after a chosen trigger event is included on the Ledger."
-  | "data_check" =>
-      "Unlocks with 0 signers when a committed value matches the target."
-  | "secret_proof" =>
-      "Unlocks via a zero-knowledge proof of a hidden w solving a quadratic equation."
-  | "pub_witness" =>
-      "Unlocks when anyone publicly reveals w satisfying a computable check."
-  | "htlc_swap" =>
-      "Unlocks if the recipient signs AND reveals a valid witness w, OR after timeout Now + Δ."
-  | "escrow_timeout" =>
-      "Unlocks if both keys sign, OR after timeout Now + Δ provided no veto signature was issued."
-  | "dead_man_switch" =>
-      "Unlocks +Δ after initiating recovery provided no custodian veto signature was issued."
-  | "multi_factor" =>
-      "Unlocks after Now + Δ once either a commitment opening OR a private proof holds."
-  | _ =>
-      s!"Unlocks when {templatePattern pol} evaluates to true."
-
-/-- Format a `SignedLit` for condition pills on `Ledger` (including live inclusion-log cooldowns). -/
-def prettyLitPill (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
-    (incLog : List ExecInclusionReceipt) (revealed : List (EventAtom × Nat)) :
-    SignedLit → String
-  | { atom := .sig oid _, expected := true } =>
-      let pk := (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
-      s!"Sign · {pk}"
-  | { atom := .sig oid _, expected := false } =>
-      let pk := (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
-      s!"¬Sign · {pk}"
-  | { atom := .time ep, expected := true } => s!"Absolute Time · ≥ {formatBeaconUtc ep} (r#{ep})"
-  | { atom := .time ep, expected := false } => s!"Unprovable · before {formatBeaconUtc ep}"
-  | { atom := .snark a2 a1 a0 y, expected := true } =>
-      s!"Private Proof · {formatQuadPoly "w" a2 a1 a0} = {y} [w hidden]"
-  | { atom := .snark a2 a1 a0 y, expected := false } =>
-      s!"No sol · {formatQuadPoly "w" a2 a1 a0} = {y}"
-  | l@{ atom := .pubWitness k t, expected := true } =>
-      match revealed.find? (fun (a, _) ↦ a == l.atom) with
-      | some (_, w) => s!"Public Witness · {k.describe t} [revealed w={w}]"
-      | none => s!"Public Witness · {k.describe t}"
-  | { atom := .pubWitness k t, expected := false } =>
-      s!"No w · {k.describe t}"
-  | { atom := .kzg pid z y, expected := true } =>
-      s!"Commit · {formatCommLhs entries pid z} = {y}"
-  | { atom := .kzg pid z y, expected := false } =>
-      s!"Commit · {formatCommLhs entries pid z} ≠ {y} (Bézout)"
-  | { atom := .after anchor d, expected := exp } =>
-      let anchorLit : SignedLit := { atom := anchor, expected := exp }
-      let inner := prettyLitPill oracles entries incLog revealed anchorLit
-      match incLog.find? (fun r ↦ r.lit == anchorLit) with
-      | none => s!"After +{formatDuration d} · ({inner}) [awaiting trigger]"
-      | some recp =>
-          s!"After +{formatDuration d} · ({inner}) [logged r#{recp.round} → r#{recp.round + d}]"
+/-- What a policy waits for, as one plain phrase ("Governance Board (pk₁) signs and …"), built over
+its normal form with the names of the authorities and chain entries known to `s`. -/
+def policySentence (s : EditorState) (pol : Policy) : String :=
+  plainMonotone (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries) false
+    pol.toNNF
 
 /-! ## 1. Schematic SVG Renderer (`Policies` & `Secret`) -/
 
@@ -796,7 +684,7 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
       <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\"/>
       <span style=\"font-weight:600;color:#334155;\">Value:</span>
       <input id=\"{prefixId}-cval\" class=\"input-sm mono\" type=\"number\" min=\"0\" placeholder=\"e.g. 250\" style=\"width:110px;\"/>
-      <button type=\"button\" class=\"btn btn-sky\" onclick=\"{submitJs}\">Post to Chain</button>
+      <button type=\"button\" class=\"btn btn-sky\" onclick=\"{submitJs}\">Post to Ledger</button>
     </div>
   </details>"
 
@@ -810,7 +698,7 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
       <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\"/>
       <span style=\"font-weight:600;color:#3b0764;\">Secret phrase:</span>
       <input id=\"{prefixId}-zw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. quiet-river-91\" style=\"width:170px;\"/>
-      <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post to Chain</button>
+      <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post to Ledger</button>
     </div>
   </details>"
 
@@ -824,7 +712,7 @@ def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
       <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\"/>
       <span style=\"font-weight:600;color:#78350f;\">Claim code:</span>
       <input id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\"/>
-      <button type=\"button\" class=\"btn btn-amber\" onclick=\"{submitJs}\">Post to Chain</button>
+      <button type=\"button\" class=\"btn btn-amber\" onclick=\"{submitJs}\">Post to Ledger</button>
     </div>
   </details>"
 
@@ -1216,7 +1104,7 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#0369a1;\">Commitments Chain ({s.kzgEntries.length})</span>
+          <span class=\"row-label\" style=\"color:#0369a1;\">Commitments ({s.kzgEntries.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Open on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1264,7 +1152,7 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#7e22ce;\">Private Proofs Chain ({s.zkConstraints.length})</span>
+          <span class=\"row-label\" style=\"color:#7e22ce;\">Private proofs ({s.zkConstraints.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Prove on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1313,7 +1201,7 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#b45309;\">Public Witnesses Chain ({s.pubWitnessEntries.length})</span>
+          <span class=\"row-label\" style=\"color:#b45309;\">Public witnesses ({s.pubWitnessEntries.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Reveal on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1426,7 +1314,7 @@ def renderLockSecretPage (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Commitments Chain` card on `Ledger` (single-blob KZG commitments with 1-click `Open`). -/
+/-- Render the `Commitments` card on `Ledger` (single-blob KZG commitments with 1-click `Open`). -/
 def renderLedgerCommitmentsChain (s : EditorState) : String :=
   let rows := String.intercalate "\n" <| (List.zipIdx s.kzgEntries).map fun (e, idx) ↦
     let pidJs := escapeJsSingle e.id
@@ -1491,11 +1379,11 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2>Commitments Chain</h2>
+        <h2>Commitments</h2>
         <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Hidden values that anyone can check once opened · <b>Open</b> shows the value and unlocks matching secrets</div>
         {mathLine "Blinded KZG commitments <code>C = F(τ)·G</code>"}
       </div>
-      <span class=\"pill pill-unknown mono\">#{s.kzgEntries.length}</span>
+      <span class=\"pill pill-unknown\">{s.kzgEntries.length}</span>
     </div>
     <div class=\"card-body\" style=\"padding:14px 16px;\">
       <div class=\"chain-list\">
@@ -1505,8 +1393,8 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Private Proofs Chain` card on `Ledger` (public polynomial relations `P(w) = y` with
-1-click `Prove` publishing a zero-knowledge proof while keeping `w` hidden). -/
+/-- Render the `Private proofs` card on `Ledger` (public polynomial relations `P(w) = y`; `Prove`
+takes the phrase and publishes a zero-knowledge proof while keeping `w` hidden). -/
 def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   let rows := String.intercalate "\n" <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
     let posLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true }
@@ -1545,11 +1433,11 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2>Private Proofs Chain</h2>
+        <h2>Private proofs</h2>
         <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Someone proves they know a secret without showing it · <b>Prove</b> needs the phrase</div>
         {mathLine "Public polynomial relations <code>P(w) = y</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
-      <span class=\"pill pill-unknown mono\">#{s.zkConstraints.length}</span>
+      <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
     </div>
     <div class=\"card-body\" style=\"padding:14px 16px;\">
       <div class=\"chain-list\">
@@ -1559,8 +1447,8 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Public Witnesses Chain` card on `Ledger` (public mathematical statements `R(x, w)`
-where `Reveal w` publishes `w` in plaintext on-chain so anyone can verify `R(x, w)`). -/
+/-- Render the `Public witnesses` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
+`Solve` publishes `w` in plaintext so anyone can check `R(x, w)`). -/
 def renderLedgerPubWitnessChain (s : EditorState) : String :=
   let rows := String.intercalate "\n" <| (List.zipIdx s.pubWitnessEntries).map fun (p, idx) ↦
     let atom : EventAtom := .pubWitness p.kind p.target
@@ -1609,11 +1497,11 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2>Public Witnesses Chain</h2>
+        <h2>Public witnesses</h2>
         <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Unlocks when a code or a puzzle answer is published · <b>Reveal</b> shows it to everyone</div>
         {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
       </div>
-      <span class=\"pill pill-unknown mono\">#{s.pubWitnessEntries.length}</span>
+      <span class=\"pill pill-unknown\">{s.pubWitnessEntries.length}</span>
     </div>
     <div class=\"card-body\" style=\"padding:14px 16px;\">
       <div class=\"chain-list\">
@@ -1623,77 +1511,106 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Extract pending interactive world actions (`Sign` / `Reveal w`) inside an expanded secret policy. -/
-def renderExpandedPolicyActions (s : EditorState) (validLits : List SignedLit) (blobId : String)
-    (pol : Policy) : String :=
-  -- Each button names its secret (`blobId`) and the literal's index in `distinctSignedLits` order,
-  -- so the server acts on this secret's own statement and no number passes through the browser.
-  let bidJs := escapeJsSingle blobId
-  let btns := (List.zipIdx (distinctSignedLits pol.toNNF.leafLiterals)).filterMap fun (l, i) ↦
-    let atom :=
-      match l.atom with
-      | .after inner _ => inner
-      | other => other
-    let alreadyResolved :=
-      validLits.contains { atom := atom, expected := true } ||
-      validLits.contains { atom := atom, expected := false }
-    if alreadyResolved then none
-    else
-      match atom with
-      | .sig oid _ =>
-          let pkName := (s.oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
-          some s!"<button class=\"btn btn-primary\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">Sign as {escapeHtml pkName}</button>"
-      | .pubWitness k _ =>
-          -- A starter claim code is revealed with its public demo code, a puzzle by the simulated
-          -- solver. A code registered by a user has to be typed on its own row in the chain card.
-          let title := statementTitle s.zkConstraints s.pubWitnessEntries atom
-          let verb := if k == .hashLock then "Reveal" else "Solve"
-          some s!"<button class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:11.5px;\" onclick=\"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})\">{verb} {escapeHtml title}</button>"
-      | _ => none
-  let revChips := distinctSignedLits pol.toNNF.leafLiterals |>.filterMap fun l ↦
-    match s.revealedWitnesses.find? (fun (a, _) ↦ a == l.atom) with
-    | some (.pubWitness k t, w) =>
+/-- Controls for what can be done next about a locked secret: one per pending condition, in the
+order the conditions appear in its policy. Each control names its secret and the condition's index
+(`blobId`, `lit`). The server works the step out again from `nextStepAtom`, so a control can act
+on nothing but its own condition and no statement number passes through the browser. -/
+def renderSecretNextSteps (s : EditorState) (validLits : List SignedLit) (entry : LedgerEntry) :
+    String :=
+  let bid := entry.blob.blobId
+  let bidJs := escapeJsSingle bid
+  let lits := distinctSignedLits entry.blob.policy.toNNF.leafLiterals
+  let steps := (List.zipIdx lits).map fun (l, i) ↦
+    (nextStepAtom validLits s.inclusionLog s.currentTime l.expected l.atom, i)
+  -- Two conditions can share a next step (a signature, and a delay that starts from it): once.
+  let distinctSteps := steps.foldl (fun acc (step, i) ↦
+    if acc.any (fun (other, _) ↦ other == step) then acc else acc ++ [(step, i)]) []
+  let btnStyle := "padding:5px 11px;font-size:12px;"
+  let fieldStyle := "width:170px;padding:4px 7px;font-size:12px;"
+  let controls := distinctSteps.filterMap fun (step, i) ↦
+    let act := s!"sendAction(\{kind:'actOnSecretLit', blobId:'{bidJs}', lit:{i}})"
+    let inputId := s!"step-{bid}-{i}"
+    let inputJs := escapeJsSingle inputId
+    match step with
+    | .sign oid _ expected =>
+        let who := plainAuthorityOf s.oracles oid
+        if expected then
+          some s!"<button type=\"button\" class=\"btn btn-primary\" style=\"{btnStyle}\" onclick=\"{act}\">Sign as {escapeHtml who}</button>"
+        else
+          some s!"<button type=\"button\" class=\"btn\" style=\"{btnStyle}\" onclick=\"{act}\">Decline as {escapeHtml who}</button>"
+    | .openCommitment pid z =>
+        let name := (s.kzgEntries.find? (·.id == pid)).map ExecKzgEntry.displayName |>.getD pid
+        let slot := if z == 0 then name else s!"{name} (value {z + 1})"
+        some s!"<button type=\"button\" class=\"btn btn-sky\" style=\"{btnStyle}\" onclick=\"{act}\">Open {escapeHtml slot}</button>"
+    | .prove a2 a1 a0 y =>
+        let title := statementTitle s.zkConstraints s.pubWitnessEntries (.snark a2 a1 a0 y)
+        let demo := ((findZkEntry? s.zkConstraints a2 a1 a0 y).map (·.demoSecret)).getD ""
+        let hint := if demo.isEmpty then s!"phrase for {title}" else s!"demo: {demo}"
+        some s!"<span class=\"step-group\">
+          <input id=\"{escapeHtml inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml hint}\" title=\"The phrase {escapeHtml title} was made from\" style=\"{fieldStyle}\"/>
+          <button type=\"button\" class=\"btn btn-purple\" style=\"{btnStyle}\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', false)\">Prove {escapeHtml title}</button>
+          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" title=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', true)\">Simulate holder</button>
+        </span>"
+    | .reveal k t =>
         let title := statementTitle s.zkConstraints s.pubWitnessEntries (.pubWitness k t)
-        some s!"<span class=\"pill pill-true\" style=\"font-size:11px;\">{escapeHtml title} · {revealedLabel k w}</span>"
-    | _ => none
-  if btns.isEmpty && revChips.isEmpty then ""
+        if k == .hashLock then
+          let demo := ((findPwEntry? s.pubWitnessEntries k t).map (·.demoSecret)).getD ""
+          let hint := if demo.isEmpty then s!"code for {title}" else s!"demo: {demo}"
+          some s!"<span class=\"step-group\">
+            <input id=\"{escapeHtml inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml hint}\" title=\"The claim code that opens {escapeHtml title}\" style=\"{fieldStyle}\"/>
+            <button type=\"button\" class=\"btn btn-amber\" style=\"{btnStyle}\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', false)\">Reveal {escapeHtml title}</button>
+          </span>"
+        else
+          some s!"<button type=\"button\" class=\"btn btn-amber\" style=\"{btnStyle}\" onclick=\"{act}\">Solve {escapeHtml title}</button>"
+    | .advance minutes =>
+        some s!"<button type=\"button\" class=\"btn btn-indigo\" style=\"{btnStyle}\" onclick=\"{act}\" title=\"Move the clock forward by exactly the time this secret still has to wait\">Advance {formatDurationLong minutes}</button>"
+    | .done | .dead | .none => none
+  if controls.isEmpty then ""
   else
-    let items := String.intercalate "\n" (revChips ++ btns)
-    s!"<div style=\"margin-top:8px;padding-top:8px;border-top:1px dashed #e2e8f0;display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-      {items}
-    </div>"
+    let items := String.intercalate "\n" controls
+    s!"<div class=\"secret-steps\">{items}</div>"
 
-/-- Render Panel 2: `Ledger` — Shared World view with `Secrets Chain`, `Commitments Chain`, and
-`ZK Constraints Chain` living in the same synchronized world. -/
+/-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
+the secrets (each locked one says what it waits for and carries the controls that make it happen),
+then the three reference lists: commitments, private proofs, public witnesses. -/
 def renderLedgerPage (s : EditorState) : String :=
   let validLits := s.bulletin.map ExecAttestation.lit
-  let latestMsg :=
-    s.worldLog.headD "Shared world state: open a Commitment, prove a Private Proof, reveal a Public Witness, or advance the UTC clock."
+  -- The three latest activity lines; the full list is in the Details drawer.
+  let activityHtml :=
+    match s.worldLog.take 3 with
+    | [] =>
+        "<div class=\"world-ticker\">Nothing has happened yet. Use a button on a secret, or move the clock.</div>"
+    | latest :: older =>
+        s!"<div class=\"world-ticker\">{escapeHtml latest}</div>" ++
+          String.join (older.map fun ln ↦ s!"<div class=\"world-ticker older\">{escapeHtml ln}</div>")
+  let stepBtn := fun (label : String) (steps : Nat) ↦
+    s!"<button type=\"button\" class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" title=\"Move the clock forward. Nothing else happens by itself.\" onclick=\"sendAction(\{kind:'stepWorld', steps:{steps}})\">{label}</button>"
   let timeBar :=
     s!"<div class=\"time-arrow-bar\">
       <div>
         <div style=\"display:flex;align-items:center;gap:8px;flex-wrap:wrap;\">
           <span class=\"pill pill-info\">Shared World</span>
-          <span class=\"clock-readout mono\">{formatBeaconUtc s.currentTime}</span>
+          <span class=\"clock-readout mono\">{formatBeaconFriendly s.currentTime}</span>
           {mathInline s!"Round #{s.currentTime}"}
         </div>
-        <div class=\"world-ticker\">{escapeHtml latestMsg}</div>
+        {activityHtml}
       </div>
       <div style=\"display:flex;gap:7px;flex-wrap:wrap;align-items:center;\">
-        <button class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" onclick=\"sendAction(\{kind:'stepWorld', steps:1})\">+1m &rarr;</button>
-        <button class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" onclick=\"sendAction(\{kind:'stepWorld', steps:60})\">+1h &raquo;</button>
-        <button class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" onclick=\"sendAction(\{kind:'stepWorld', steps:1440})\">+24h &raquo;</button>
-        <button class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" onclick=\"sendAction(\{kind:'stepWorld', steps:10080})\">+1w &raquo;</button>
-        <button class=\"btn\" onclick=\"sendAction(\{kind:'replayWorld'})\">Replay</button>
-        <button class=\"btn\" onclick=\"sendAction(\{kind:'resetWorld'})\">New World</button>
+        {stepBtn "+1 min" 1}
+        {stepBtn "+1 hour" 60}
+        {stepBtn "+1 day" 1440}
+        {stepBtn "+1 week" 10080}
+        <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" title=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
+        <button type=\"button\" class=\"btn\" title=\"Put the clock back to the start and lock every secret again. Entries and secrets stay.\" onclick=\"sendAction(\{kind:'replayWorld'})\">Rewind</button>
+        <button type=\"button\" class=\"btn\" title=\"Start over: fresh commitments, starter entries only, no secrets.\" onclick=\"sendAction(\{kind:'resetWorld'})\">New world</button>
       </div>
     </div>"
   let unlockedCount := (s.ledger.filter (fun e ↦ e.unlockedProof?.isSome)).length
   let secretsBody :=
     if s.ledger.isEmpty then
       s!"<div style=\"text-align:center;padding:20px 16px;\">
-        <div style=\"font-size:14px;font-weight:700;color:#334155;\">No secrets on the Secrets Chain yet</div>
-        <div style=\"font-size:12px;color:#64748b;margin-top:3px;\">Lock a secret under any policy template, or seed 4 sample secrets across the world chains.</div>
+        <div style=\"font-size:14px;font-weight:700;color:#334155;\">No secrets yet</div>
+        <div style=\"font-size:12px;color:#64748b;margin-top:3px;\">Lock a secret under any policy, or seed four sample secrets to try the Ledger.</div>
         <div style=\"margin-top:12px;display:inline-flex;gap:9px;flex-wrap:wrap;\">
           <button class=\"btn btn-primary\" onclick=\"sendAction(\{kind:'setTab', tab:1})\">+ Lock Secret</button>
           <button class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'seedDemo'})\">Seed 4 Sample Secrets</button>
@@ -1703,13 +1620,34 @@ def renderLedgerPage (s : EditorState) : String :=
       let rowsHtml := String.intercalate "\n" <| (List.zipIdx s.ledger).map fun (entry, idx) ↦
         let polEval := entry.blob.policy.eval3 (envOf validLits)
         let isUnlocked := entry.unlockedProof?.isSome
+        -- Lost for good: the policy is refuted, or a condition it needs was settled the wrong way
+        -- (a waiting period whose trigger can no longer happen is never attested as failed).
+        let cannotOpen :=
+          !isUnlocked &&
+            (polEval == TriVal.false ||
+              !policyCanStillOpen validLits s.inclusionLog s.currentTime entry.blob.policy)
         let isExpanded := s.expandedBlobIds.contains entry.blob.blobId
         let bidJs := escapeJsSingle entry.blob.blobId
+        -- Numbers follow the order of locking and never shift (the list shows the newest first).
+        let num := s.ledger.length - idx
+        -- What the secret waits for, in words, with the controls that make it happen.
+        let sentence := escapeHtml (policySentence s entry.blob.policy)
+        let bodyHtml :=
+          if isUnlocked then ""
+          else if cannotOpen then
+            s!"<div class=\"chain-secret-body\">
+              <div class=\"secret-sentence\">It needed: {sentence}. That can no longer happen.</div>
+            </div>"
+          else
+            s!"<div class=\"chain-secret-body\">
+              <div class=\"secret-sentence\"><b>Opens when</b> {sentence}.</div>
+              {renderSecretNextSteps s validLits entry}
+            </div>"
         -- Icon and text follow the same fact (`unlockedProof?`), so they cannot disagree.
         let (cardCls, symCls, symChar, symTitle) :=
           if isUnlocked then
             ("chain-secret-item unlocked", "status-symbol-sm sym-true", "✓", "Unlocked")
-          else if polEval == TriVal.false then
+          else if cannotOpen then
             ("chain-secret-item refuted", "status-symbol-sm sym-false", "✗", "Cannot open")
           else
             ("chain-secret-item", "status-symbol-sm sym-unknown", "◌", "Locked")
@@ -1742,7 +1680,7 @@ def renderLedgerPage (s : EditorState) : String :=
               </div>
               {comMath}"
           | none =>
-              if polEval == TriVal.false then
+              if cannotOpen then
                 s!"<span style=\"font-size:12.5px;color:#b91c1c;font-weight:700;\">Cannot open</span>
                 {comMath}"
               else
@@ -1751,7 +1689,7 @@ def renderLedgerPage (s : EditorState) : String :=
         let polBtnCls := if isExpanded then "policy-toggle-btn open" else "policy-toggle-btn"
         let caret := if isExpanded then "▾" else "▸"
         let polBtn :=
-          s!"<button class=\"{polBtnCls}\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\" title=\"Inspect Policy Tree\">{caret} Policy: {escapeHtml entry.policyName}</button>"
+          s!"<button class=\"{polBtnCls}\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\" title=\"Show or hide the policy diagram\">{caret} Policy: {escapeHtml entry.policyName}</button>"
         let treeDrawer :=
           if !isExpanded then ""
           else
@@ -1761,18 +1699,18 @@ def renderLedgerPage (s : EditorState) : String :=
                 <button class=\"link-btn\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\">Close</button>
               </div>
               {renderEvaluatedPolicyTreeSvg s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.bulletin s.revealedWitnesses entry.blob.policy}
-              {renderExpandedPolicyActions s validLits entry.blob.blobId entry.blob.policy}
             </div>"
         s!"<div class=\"{cardCls}\">
           <div class=\"chain-secret-head\">
             <div style=\"display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;\">
               <div class=\"{symCls}\" title=\"{symTitle}\">{symChar}</div>
-              <span class=\"chain-idx mono\">#{idx + 1}</span>
+              <span class=\"chain-idx mono\">#{num}</span>
               <span style=\"font-size:14px;font-weight:800;color:#0f172a;\">{escapeHtml entry.secretName}</span>
               {polBtn}
             </div>
             {secretZone}
           </div>
+          {bodyHtml}
           {treeDrawer}
         </div>"
       s!"<div class=\"chain-list\">{rowsHtml}</div>"
@@ -1780,12 +1718,12 @@ def renderLedgerPage (s : EditorState) : String :=
     s!"<div class=\"card\">
       <div class=\"card-head\">
         <div>
-          <h2>Secrets Chain</h2>
-          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Locked secrets open by themselves once their conditions are met · click <b>Policy</b> on a secret to see how</div>
+          <h2>Secrets</h2>
+          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Each locked secret says what it waits for and opens by itself once that happens · the buttons on its row make it happen</div>
           {mathLine "Threshold and witness encryption over each secret's policy tree"}
         </div>
         <div style=\"display:flex;gap:8px;align-items:center;\">
-          <span class=\"pill pill-unknown mono\">{unlockedCount}/{s.ledger.length} unlocked</span>
+          <span class=\"pill pill-unknown\">{unlockedCount} of {s.ledger.length} unlocked</span>
           <button class=\"btn btn-primary\" style=\"padding:5px 11px;font-size:12px;\" onclick=\"sendAction(\{kind:'setTab', tab:1})\">+ Lock Secret</button>
         </div>
       </div>
@@ -1833,9 +1771,9 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Single Signature</b> — Boneh–Franklin BLS IBE share under registered authority <code>pkᵢ</code>, cryptographically bound to the secret's unique <code>blobId</code>.</div>
           <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon round <code>T = Now + Δ</code>.</div>
           <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, r₀)</code> + beacon <code>σ(r₁)</code> with <code>r₁ ≥ r₀ + Δ</code>).</div>
-          <div><b>Commitment Match · Commitments Chain</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
-          <div><b>Private Proof · Private Proofs Chain</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. A phrase becomes <code>w</code> through SHA-256. The demo relation is a quadratic, so anyone can solve it for a valid <code>w</code>: that is what <b>Simulate holder</b> does.</div>
-          <div><b>Public Witness · Public Witnesses Chain</b> — Publicly revealing <code>w</code> satisfies <code>R(x, w)</code>. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code or phrase can be found by trying candidates against the public statement.</div>
+          <div><b>Commitment Match</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
+          <div><b>Private Proof</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. A phrase becomes <code>w</code> through SHA-256. The demo relation is a quadratic, so anyone can solve it for a valid <code>w</code>: that is what <b>Simulate holder</b> does.</div>
+          <div><b>Public Witness</b> — Publicly revealing <code>w</code> satisfies <code>R(x, w)</code>. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code or phrase can be found by trying candidates against the public statement.</div>
         </div>
       </div>
       <div>

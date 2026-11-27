@@ -470,6 +470,11 @@ code, .mono {
   color: #334155;
   margin-top: 2px;
 }
+.world-ticker.older {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-top: 1px;
+}
 .ledger-list {
   display: flex;
   flex-direction: column;
@@ -562,6 +567,14 @@ code, .mono {
   margin-top: 16px;
   align-items: start;
 }
+/* In a narrow chain card the count stays beside the heading instead of wrapping under it. */
+.chains-grid .card-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.chains-grid .card-head > .pill {
+  flex-shrink: 0;
+}
 .chain-list {
   display: flex;
   flex-direction: column;
@@ -610,6 +623,39 @@ code, .mono {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+/* What a locked secret waits for, and the controls that make it happen. */
+.chain-secret-body {
+  padding: 0 14px 12px 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.secret-sentence {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #334155;
+}
+.secret-sentence b {
+  color: #0f172a;
+}
+.chain-secret-item.refuted .secret-sentence {
+  color: #991b1b;
+}
+.secret-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.step-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 640px) {
+  .chain-secret-body { padding-left: 14px; }
 }
 .status-symbol-sm {
   width: 28px;
@@ -1185,6 +1231,16 @@ function submitProve(zkId, inputId) {
 // what an empty field means (a starter's demo code, or the simulated solver for a puzzle).
 function submitReveal(pwId, inputId) {
   sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId, secretText: fieldText(inputId) }, [inputId]);
+}
+
+// A next step on a secret's own row that takes typed text: the phrase for a private proof, or a
+// claim code. The step is named by the secret and the index of the condition in its policy; the
+// server works out what that condition needs. `simulate` asks the studio to play the holder.
+function submitSecretStep(blobId, lit, inputId, simulate) {
+  const payload = { kind: 'actOnSecretLit', blobId: blobId, lit: lit };
+  if (simulate) payload.simulate = true;
+  else payload.secretText = fieldText(inputId);
+  sendAction(payload, [inputId]);
 }
 
 function submitInstKzg(pathStr, idx) {

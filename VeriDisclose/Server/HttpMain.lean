@@ -194,6 +194,29 @@ def revealStatement (st : EditorState) (pk : PubPredKind) (tgt : Nat) (text : St
   | some p => revealPubWitness st p.title p.demoSecret pk tgt text
   | none => revealPubWitness st (pk.describe tgt) "" pk tgt text
 
+/-- Prove the `Private Proof` statement `(a2, a1, a0, y)` with the phrase the user typed: it must
+be the phrase the statement was made from. `title` names the statement in notices. -/
+def proveWithPhraseIO (st : EditorState) (title : String) (a2 a1 a0 y : Nat) (phrase : String) :
+    IO EditorState := do
+  if phrase.isEmpty then
+    return withNotice st s!"Type the phrase for {title}, or use Simulate holder."
+  else
+    let w := phraseToZkScalar phrase
+    if zkStatementY a2 a1 a0 w == y then
+      let zkProof ← execProveR1csIO a2 a1 a0 y w
+      return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
+    else
+      return withNotice st s!"That phrase does not match {title}. Nothing was proved."
+
+/-- The studio plays the holder of `(a2, a1, a0, y)` without the phrase. This works only because
+the demo relation is a quadratic, which anyone can solve for a valid witness. -/
+def simulateHolderIO (st : EditorState) (a2 a1 a0 y : Nat) : IO EditorState := do
+  match solvePolyWitnessModQ a2 a1 a0 y with
+  | [] => return st.update (.emitWorldEventsNow [.snarkNeg a2 a1 a0 y])
+  | w :: _ =>
+      let zkProof ← execProveR1csIO a2 a1 a0 y w
+      return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
+
 /-- Whether `pol` waits for a claim code to be proved wrong. Nothing can disprove a hash lock, so
 such a policy could never open through that branch. -/
 def needsDisprovedClaimCode (pol : Policy) : Bool :=
@@ -470,37 +493,14 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
                 return withNotice st2
                   s!"{p.title} is on the Ledger. The code itself was not stored." false
       | "proveZkConstraint" =>
-          -- Prove with the phrase: it must be the one the statement was made from.
           match resolveZk curState j with
           | none => return withNotice curState missingEntryNotice
           | some t =>
-              let phrase := secretTextOf j
-              if phrase.isEmpty then
-                return withNotice curState
-                  s!"Type the phrase for {t.title}, or use Simulate holder."
-              else
-                let w := phraseToZkScalar phrase
-                if zkStatementY t.a2 t.a1 t.a0 w == t.sampleY then
-                  let zkProof ← execProveR1csIO t.a2 t.a1 t.a0 t.sampleY w
-                  return curState.update
-                    (.emitWorldEventsNow [.snarkPos t.a2 t.a1 t.a0 t.sampleY zkProof])
-                else
-                  return withNotice curState
-                    s!"That phrase does not match {t.title}. Nothing was proved."
+              proveWithPhraseIO curState t.title t.a2 t.a1 t.a0 t.sampleY (secretTextOf j)
       | "simulateZkHolder" =>
-          -- The studio plays the holder without the phrase. This works only because the demo
-          -- relation is a quadratic, which anyone can solve for a valid witness.
           match resolveZk curState j with
           | none => return withNotice curState missingEntryNotice
-          | some t =>
-              match solvePolyWitnessModQ t.a2 t.a1 t.a0 t.sampleY with
-              | [] =>
-                  return curState.update
-                    (.emitWorldEventsNow [.snarkNeg t.a2 t.a1 t.a0 t.sampleY])
-              | w :: _ =>
-                  let zkProof ← execProveR1csIO t.a2 t.a1 t.a0 t.sampleY w
-                  return curState.update
-                    (.emitWorldEventsNow [.snarkPos t.a2 t.a1 t.a0 t.sampleY zkProof])
+          | some t => simulateHolderIO curState t.a2 t.a1 t.a0 t.sampleY
       | "triggerSigNow" =>
           let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
           let tag := (j.getObjValAs? String "tag").toOption.getD blobScopeTag
@@ -515,15 +515,29 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           match resolveLedgerLit curState j with
           | none => return withNotice curState missingEntryNotice
           | some lit =>
-              let base := match lit.atom with
-                | .after inner _ => inner
-                | other => other
-              match base with
-              | .sig oid tag =>
-                  return curState.update (.emitWorldEventsNow [.sigEvent oid tag true])
-              | .pubWitness pk tgt =>
+              -- The page drew this button from `nextStepAtom`; the same description says what
+              -- to do, so a button can never act on anything but its own secret's condition.
+              let valid := curState.bulletin.map ExecAttestation.lit
+              let simulate := (j.getObjValAs? Bool "simulate").toOption.getD false
+              match nextStepAtom valid curState.inclusionLog curState.currentTime lit.expected
+                  lit.atom with
+              | .sign oid tag expected =>
+                  return curState.update (.emitWorldEventsNow [.sigEvent oid tag expected])
+              | .openCommitment pid z =>
+                  return curState.update (.openCommitment pid (some z))
+              | .prove a2 a1 a0 y =>
+                  if simulate then simulateHolderIO curState a2 a1 a0 y
+                  else
+                    let title :=
+                      statementTitle curState.zkConstraints curState.pubWitnessEntries
+                        (.snark a2 a1 a0 y)
+                    proveWithPhraseIO curState title a2 a1 a0 y (secretTextOf j)
+              | .reveal pk tgt =>
                   return revealStatement curState pk tgt (secretTextOf j)
-              | _ => return curState
+              | .advance minutes =>
+                  return curState.update (.stepWorldBy minutes [])
+              | .done | .dead | .none =>
+                  return withNotice curState "Nothing can be done about that condition right now."
       | "publishCustomRecord" =>
           let nm := (j.getObjValAs? String "name").toOption.getD ""
           let v0 := (j.getObjValAs? Nat "v0").toOption.getD 1
@@ -572,10 +586,19 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let act ← buildSeedDemoActionIO curState
           return curState.update act
       | "stepWorld" =>
+          -- The clock only moves time. What the simulated world does is a separate action, so a
+          -- clock step never signs, declines or reveals behind the user's back.
           let rawSteps := (j.getObjValAs? Nat "steps").toOption.getD 1
           let deltaMins := min (max rawSteps 1) 525600
+          return curState.update (.stepWorldBy deltaMins [])
+      | "worldActs" =>
+          -- Let the simulated world act once, at the current time: each pending authority may
+          -- sign or decline, a solver may answer a puzzle, a starter's demo secret may be used.
           let evs ← sampleWorldEventsIO curState
-          return curState.update (.stepWorldBy deltaMins evs)
+          if evs.isEmpty then
+            return withNotice curState "Nobody in the simulated world acted this time." false
+          else
+            return curState.update (.emitWorldEventsNow evs)
       | "replayWorld" =>
           return curState.update .replayWorld
       | "resetWorld" =>

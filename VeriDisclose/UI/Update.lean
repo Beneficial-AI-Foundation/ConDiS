@@ -670,6 +670,16 @@ def reconcileLedger (oracles : List ExecOracleKey)
               { e with unlockedProof? := some proof, verified := true, unlockedAt? := some t }
             else e
 
+/-- How many activity lines the shared world keeps (newest first). -/
+def worldLogCap : Nat := 40
+
+/-- One activity line for each secret that is unlocked in `after` and was not in `before`. -/
+def unlockLogLines (before after : List LedgerEntry) : List String :=
+  after.filterMap fun e ↦
+    let wasUnlocked :=
+      before.any (fun b ↦ b.blob.blobId == e.blob.blobId && b.unlockedProof?.isSome)
+    if e.unlockedProof?.isSome && !wasUnlocked then some s!"{e.secretName} unlocked." else none
+
 /-- Name of the secret stored under blob id `blobId` (`""` when there is none). A signature is
 bound to one secret through this id. -/
 def secretNameByBlob (ledger : List LedgerEntry) (blobId : String) : String :=
@@ -702,7 +712,7 @@ def applyWorldEvent (oracles : List ExecOracleKey)
             let verb := if expected then "signed" else "declined"
             let secretName := secretNameOf tag
             let what := if secretName.isEmpty then s!"“{tag}”" else s!"for {secretName}"
-            (bul', revWits, logs ++ [s!"{o.displayName} {verb} {what}."])
+            (bul', revWits, logs ++ [s!"{plainAuthorityName o.displayName} {verb} {what}."])
   | .snarkPos a2 a1 a0 y zkProof =>
       let atom : EventAtom := .snark a2 a1 a0 y
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
@@ -773,13 +783,13 @@ def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List World
     emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bulAfterBeacon incAfterEvs
       (allLedgerSignedLits s.ledger) t'
       (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
-  let beaconHeadline := s!"Clock advanced {formatDuration dt}, to {formatBeaconUtc t'}."
+  let beaconHeadline := s!"Clock advanced {formatDuration dt}, to {formatBeaconFriendly t'}."
   let allEvLogs := afterLogs ++ evLogs
   let tickLogs :=
     if allEvLogs.isEmpty then [beaconHeadline]
     else beaconHeadline :: allEvLogs
   let entries' := reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' t' s.ledger
-  let log' := (tickLogs ++ s.worldLog).take 8
+  let log' := (unlockLogLines s.ledger entries' ++ tickLogs ++ s.worldLog).take worldLogCap
   { s with
     currentTime := t'
     bulletin := bul'
@@ -1273,7 +1283,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         bulletin := []
         inclusionLog := []
         revealedWitnesses := []
-        worldLog := [s!"Clock rewound to the start, {formatBeaconUtc 0}."]
+        worldLog := [s!"Clock rewound to the start, {formatBeaconFriendly 0}."]
         ledger := relocked }
   | .resetWorld kp ke =>
       { s with
@@ -1425,10 +1435,10 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
           (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
       let entries' :=
         reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' s.currentTime s.ledger
-      let allNewLogs := afterLogs ++ evLogs
+      let allNewLogs := unlockLogLines s.ledger entries' ++ afterLogs ++ evLogs
       let log' :=
         if allNewLogs.isEmpty then s.worldLog
-        else (allNewLogs ++ s.worldLog).take 8
+        else (allNewLogs ++ s.worldLog).take worldLogCap
       { s with
         bulletin := bul'
         inclusionLog := inc'
@@ -1470,10 +1480,10 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
               (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
           let entries' :=
             reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' s.currentTime s.ledger
-          let allNewLogs := afterLogs ++ openLogs
+          let allNewLogs := unlockLogLines s.ledger entries' ++ afterLogs ++ openLogs
           let log' :=
             if allNewLogs.isEmpty then s.worldLog
-            else (allNewLogs ++ s.worldLog).take 8
+            else (allNewLogs ++ s.worldLog).take worldLogCap
           { s with
             bulletin := bul'
             inclusionLog := inc'

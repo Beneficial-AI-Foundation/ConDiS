@@ -682,19 +682,46 @@ def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTem
       | none => k.describe t
   | other => other.prettyHuman
 
+/-- Wall-clock label for the page and the activity lines (`"24 Nov 2026, 09:01 UTC"`). -/
+def formatBeaconFriendly (r : Nat) : String :=
+  let (yr, mo, dy, hr, mn) := beaconRoundToCivil r
+  s!"{dy} {shortMonthName mo} {yr}, {pad2Nat hr}:{pad2Nat mn} UTC"
+
+/-- A span of minutes in days, hours and minutes (`"1d"`, `"6h"`, `"23h 59m"`). -/
+def formatDurationLong (mins : Nat) : String :=
+  let d := mins / 1440
+  let h := (mins % 1440) / 60
+  let m := mins % 60
+  let parts :=
+    (if d > 0 then [s!"{d}d"] else []) ++ (if h > 0 then [s!"{h}h"] else []) ++
+      (if m > 0 || mins == 0 then [s!"{m}m"] else [])
+  String.intercalate " " parts
+
+/-- An authority's name as it reads in a sentence or on a button: the registered name without its
+key label, so "Governance Board (pk₁)" reads "Governance Board". The key label stays in the
+diagrams and pickers, where it tells the keys apart. -/
+def plainAuthorityName (displayName : String) : String :=
+  match displayName.splitOn " (" with
+  | first :: _ :: _ => if first.isEmpty then displayName else first
+  | _ => displayName
+
+/-- `plainAuthorityName` of the authority registered as `oid` (`oid` itself when it is unknown). -/
+def plainAuthorityOf (oracles : List ExecOracleKey) (oid : OracleId) : String :=
+  (oracles.find? (·.id == oid)).map (fun o ↦ plainAuthorityName o.displayName) |>.getD oid
+
 /-- A condition in plain words, as it reads in a sentence about what a secret waits for:
-"Governance Board (pk₁) signs", "Clinical Trial is opened and equals 5", "Swap Claim Code is
+"Governance Board signs", "Clinical Trial is opened and equals 5", "Swap Claim Code is
 revealed". `expected = false` is the opposite outcome ("declines", "differs from"). Names come from
 the authorities and the chain entries; no formula is printed. -/
 def plainAtom (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) (expected : Bool) :
     EventAtom → String
   | .sig oid _ =>
-      let who := (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
+      let who := plainAuthorityOf oracles oid
       if expected then s!"{who} signs" else s!"{who} declines"
   | .time ep =>
-      if expected then s!"the clock reaches {formatBeaconUtc ep}"
-      else s!"the clock is still before {formatBeaconUtc ep}"
+      if expected then s!"the clock reaches {formatBeaconFriendly ep}"
+      else s!"the clock is still before {formatBeaconFriendly ep}"
   | .snark a2 a1 a0 y =>
       let title := statementTitle zks pws (.snark a2 a1 a0 y)
       if expected then s!"{title} is proven" else s!"{title} is shown to have no solution"
@@ -709,12 +736,121 @@ def plainAtom (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
       if expected then s!"{slot} is opened and equals {y}"
       else s!"{slot} is opened and differs from {y}"
   | .after anchor d =>
-      s!"{formatDuration d} after {plainAtom oracles kzg zks pws expected anchor}"
+      s!"{plainAtom oracles kzg zks pws expected anchor}, then {formatDuration d} pass"
 
 /-- `plainAtom` for a signed literal. -/
 def plainLit (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) (l : SignedLit) : String :=
   plainAtom oracles kzg zks pws l.expected l.atom
+
+/-- Join the parts of an "and" / "or" group; a group inside another group is parenthesised. -/
+def plainGroup (nested : Bool) (sep : String) (parts : List String) : String :=
+  match parts with
+  | [one] => one
+  | _ =>
+      let body := String.intercalate sep parts
+      if nested then s!"({body})" else body
+
+mutual
+
+/-- A policy in normal form as one plain phrase: conditions joined with "and" / "or", "at least k
+of" for a threshold. `describe` words a single condition (see `plainLit`). -/
+def plainMonotone (describe : SignedLit → String) (nested : Bool) : MonotonePolicy → String
+  | .lit l =>
+      match l.atom with
+      | .after _ _ => if nested then s!"({describe l})" else describe l
+      | _ => describe l
+  | .all ps => plainGroup nested " and " (plainMonotoneList describe ps)
+  | .any ps => plainGroup nested " or " (plainMonotoneList describe ps)
+  | .thresh k ps =>
+      let body :=
+        s!"at least {k} of: " ++ String.intercalate "; " (plainMonotoneList describe ps)
+      if nested then s!"({body})" else body
+
+/-- `plainMonotone` over the children of a group. -/
+def plainMonotoneList (describe : SignedLit → String) : List MonotonePolicy → List String
+  | [] => []
+  | p :: ps => plainMonotone describe true p :: plainMonotoneList describe ps
+
+end
+
+/-- What can be done next about one condition of a locked secret. The Ledger page draws a control
+for it and the server performs it, both from this one description, so they cannot disagree. -/
+inductive NextStep where
+  /-- The condition is already met on the Ledger. -/
+  | done
+  /-- The opposite outcome is on the Ledger: this condition can no longer be met. -/
+  | dead
+  /-- Authority `oid` signs (`expected = true`) or declines (`expected = false`) for `tag`. -/
+  | sign (oid : OracleId) (tag : String) (expected : Bool)
+  /-- Open value `z` of commitment `pid`. -/
+  | openCommitment (pid : String) (z : Nat)
+  /-- Prove the private-proof statement. -/
+  | prove (a2 a1 a0 y : Nat)
+  /-- Reveal a claim code, or solve a puzzle. -/
+  | reveal (kind : PubPredKind) (target : Nat)
+  /-- Let this many minutes pass. -/
+  | advance (minutes : Nat)
+  /-- Nothing a person can do: it would take a certificate that the statement has no answer. -/
+  | none
+  deriving DecidableEq, Inhabited
+
+/-- `otherwise`, unless the Ledger already settles `lit` one way or the other. -/
+def nextStepUnlessSettled (valid : List SignedLit) (lit : SignedLit) (otherwise : NextStep) :
+    NextStep :=
+  if valid.contains lit then .done
+  else if valid.contains lit.negate then .dead
+  else otherwise
+
+/-- Next step for the condition `(atom, expected)`, given what is attested on the Ledger (`valid`),
+the timestamped inclusions (`incLog`) and the clock (`now`). A relative-time condition first needs
+its trigger; once that is on the Ledger, the step is to wait out the delay. -/
+def nextStepAtom (valid : List SignedLit) (incLog : List ExecInclusionReceipt) (now : Nat)
+    (expected : Bool) : EventAtom → NextStep
+  | .sig oid tag =>
+      nextStepUnlessSettled valid { atom := .sig oid tag, expected := expected }
+        (.sign oid tag expected)
+  | .time ep =>
+      nextStepUnlessSettled valid { atom := .time ep, expected := expected }
+        (if expected then .advance (max 1 (ep - now)) else .none)
+  | .kzg pid z y =>
+      nextStepUnlessSettled valid { atom := .kzg pid z y, expected := expected }
+        (.openCommitment pid z)
+  | .snark a2 a1 a0 y =>
+      nextStepUnlessSettled valid { atom := .snark a2 a1 a0 y, expected := expected }
+        (if expected then .prove a2 a1 a0 y else .none)
+  | .pubWitness k t =>
+      nextStepUnlessSettled valid { atom := .pubWitness k t, expected := expected }
+        (if expected then .reveal k t else .none)
+  | .after anchor d =>
+      nextStepUnlessSettled valid { atom := .after anchor d, expected := expected }
+        (match incLog.find? (fun r ↦ r.lit == { atom := anchor, expected := expected }) with
+         | some r => .advance (max 1 (r.round + d - now))
+         | none => nextStepAtom valid incLog now expected anchor)
+
+mutual
+
+/-- Whether a policy in normal form can still be met when the conditions marked `lost` never will
+be: an "and" needs all of its parts, an "or" one of them, a threshold at least `k`. -/
+def canStillHold (lost : SignedLit → Bool) : MonotonePolicy → Bool
+  | .lit l => !lost l
+  | .all ps => canStillHoldCount lost ps == ps.length
+  | .any ps => canStillHoldCount lost ps > 0
+  | .thresh k ps => canStillHoldCount lost ps ≥ k
+
+/-- How many of `ps` can still be met (see `canStillHold`). -/
+def canStillHoldCount (lost : SignedLit → Bool) : List MonotonePolicy → Nat
+  | [] => 0
+  | p :: ps => (if canStillHold lost p then 1 else 0) + canStillHoldCount lost ps
+
+end
+
+/-- Whether a secret locked under `pol` can still open: no condition it depends on has been
+settled the wrong way. A relative-time condition is lost as soon as its trigger is, even though
+nothing is ever attested about the waiting period itself. -/
+def policyCanStillOpen (valid : List SignedLit) (incLog : List ExecInclusionReceipt) (now : Nat)
+    (pol : Policy) : Bool :=
+  canStillHold (fun l ↦ nextStepAtom valid incLog now l.expected l.atom == .dead) pol.toNNF
 
 /-- Real-world witness event arising during a randomized **Time Arrow** tick (`stepWorld`). -/
 inductive WorldEvent where
