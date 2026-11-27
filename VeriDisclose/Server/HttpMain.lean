@@ -63,15 +63,17 @@ def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
           let exp := rb[1]!.toNat % 100 < pTrue
           evs := evs ++ [.sigEvent oid tag exp]
     | .snark a2 a1 a0 y =>
-        let rb ← IO.getRandomBytes 2
+        let rb ← IO.getRandomBytes 1
         if rb[0]!.toNat % 100 < 48 then
-          match solvePolyWitnessModQ a2 a1 a0 y with
-          | [] =>
-              evs := evs ++ [.snarkNeg a2 a1 a0 y]
-          | w1 :: rest =>
-              let w := if rb[1]!.toNat % 2 == 0 then w1 else rest.headD w1
-              let zkProof ← execProveR1csIO a2 a1 a0 y w
-              evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
+          -- Only the holder of a private code can prove it. The simulated world holds just the
+          -- public demo codes of the starter entries; a code registered by a user is proven by
+          -- that user alone.
+          match findZkEntry? st.zkConstraints a2 a1 a0 y with
+          | some t =>
+              if !t.demoSecret.isEmpty then
+                let zkProof ← execProveR1csIO a2 a1 a0 y (phraseToZkScalar t.demoSecret)
+                evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
+          | none => pure ()
     | .pubWitness kind target =>
         let rb ← IO.getRandomBytes 2
         if rb[0]!.toNat % 100 < 52 then
@@ -200,28 +202,21 @@ def revealPubWitness (st : EditorState) (title demoCode : String) (pk : PubPredK
         else
           withNotice st s!"{w} does not solve {title}. Nothing was revealed."
 
-/-- Prove the `Private Code` statement `(a2, a1, a0, y)` with the phrase the user typed: it must
-be the phrase the statement was made from. `title` names the statement in notices. -/
-def proveWithPhraseIO (st : EditorState) (title : String) (a2 a1 a0 y : Nat) (phrase : String) :
-    IO EditorState := do
-  if phrase.isEmpty then
-    return withNotice st s!"Type the code for {title}, or use Simulate holder."
+/-- Prove the `Private Code` statement `(a2, a1, a0, y)` with the code the user typed: it must be
+the code the statement was made from. `title` names the statement in notices; `demoCode` is the
+public demo code of a starter entry (`""` otherwise), used when nothing was typed. -/
+def proveWithPhraseIO (st : EditorState) (title demoCode : String) (a2 a1 a0 y : Nat)
+    (phrase : String) : IO EditorState := do
+  let code := if phrase.isEmpty then demoCode else phrase
+  if code.isEmpty then
+    return withNotice st s!"Type the code for {title}. Only its holder can prove."
   else
-    let w := phraseToZkScalar phrase
+    let w := phraseToZkScalar code
     if zkStatementY a2 a1 a0 w == y then
       let zkProof ← execProveR1csIO a2 a1 a0 y w
       return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
     else
       return withNotice st s!"That code does not match {title}. Nothing was proved."
-
-/-- The studio plays the holder of `(a2, a1, a0, y)` without the phrase. This works only because
-the demo relation is a quadratic, which anyone can solve for a valid witness. -/
-def simulateHolderIO (st : EditorState) (a2 a1 a0 y : Nat) : IO EditorState := do
-  match solvePolyWitnessModQ a2 a1 a0 y with
-  | [] => return st.update (.emitWorldEventsNow [.snarkNeg a2 a1 a0 y])
-  | w :: _ =>
-      let zkProof ← execProveR1csIO a2 a1 a0 y w
-      return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
 
 /-- Whether `pol` waits for a claim code to be proved wrong. Nothing can disprove a hash lock, so
 such a policy could never open through that branch. -/
@@ -505,11 +500,8 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           match resolveZk curState j with
           | none => return withNotice curState missingEntryNotice
           | some t =>
-              proveWithPhraseIO curState t.title t.a2 t.a1 t.a0 t.sampleY (secretTextOf j)
-      | "simulateZkHolder" =>
-          match resolveZk curState j with
-          | none => return withNotice curState missingEntryNotice
-          | some t => simulateHolderIO curState t.a2 t.a1 t.a0 t.sampleY
+              proveWithPhraseIO curState t.title t.demoSecret t.a2 t.a1 t.a0 t.sampleY
+                (secretTextOf j)
       | "triggerSigNow" =>
           -- Sign (`expected = true`) or decline on the Signatures Chain. A signature is given only
           -- where a secret asks for one, and only once.

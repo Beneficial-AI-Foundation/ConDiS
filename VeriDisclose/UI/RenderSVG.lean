@@ -1562,9 +1562,8 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
         "<span class=\"chip chip-err\">✗ Cannot be met</span>"
       else
         s!"<div class=\"chain-actions\">
-          <input aria-label=\"Code for {escapeHtml t.title}\" id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" data-tip=\"The private code this entry was made from\" style=\"width:150px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitProve('{zidJs}', '{phraseId}'); }\"/>
+          <input aria-label=\"Code for {escapeHtml t.title}\" id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" data-tip=\"The private code this entry was made from. A starter entry uses its demo code when this is left empty.\" style=\"width:150px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitProve('{zidJs}', '{phraseId}'); }\"/>
           <button type=\"button\" class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"submitProve('{zidJs}', '{phraseId}')\">Prove</button>
-          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" data-tip=\"The studio plays the holder without the code. That is possible only because this demo relation can be solved by anyone.\" onclick=\"sendAction(\{kind:'simulateZkHolder', zkId:'{zidJs}'})\">Simulate holder</button>
         </div>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
@@ -1925,7 +1924,7 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon round <code>T = Now + Δ</code>.</div>
           <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, r₀)</code> + beacon <code>σ(r₁)</code> with <code>r₁ ≥ r₀ + Δ</code>).</div>
           <div><b>Commitment Match</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
-          <div><b>Private Code</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. The code becomes <code>w</code> through SHA-256. The demo relation is a quadratic, so anyone can solve it for a valid <code>w</code>: that is what <b>Simulate holder</b> does.</div>
+          <div><b>Private Code</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. The code becomes <code>w</code> through SHA-256. The demo relation is a quadratic that anyone could solve for a valid <code>w</code>; the studio itself no longer does.</div>
           <div><b>Public Witness</b> — The Witness Relations Chain holds relations <code>R(x, w)</code> by their public part <code>x</code>; publishing a witness <code>w</code> that satisfies one meets the condition. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code can be found by trying candidates against the public statement.</div>
           <div><b>The four chains</b> — the Ledger's public lists: secrets (as locked boxes), commitments, private-proof locks and public-witness locks. Each is an ordered list that only grows while a world lasts. This demo does not hash-link the entries.</div>
         </div>

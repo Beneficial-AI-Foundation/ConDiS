@@ -570,8 +570,7 @@ def main : IO Unit := do
   let htmlLedgerIds := renderFullStudioPage (initialEditorState.update (.setTab 2))
   let htmlZkIds := renderFullStudioPage stHttp1
   assertCond "Pages name statements by entry id; statement numbers stay out of the handlers"
-    ((htmlLedgerIds.splitOn "zkId:'rabin_pass'").length ≥ 2 &&
-      (htmlLedgerIds.splitOn "submitProve('rabin_pass'").length ≥ 2 &&
+    ((htmlLedgerIds.splitOn "submitProve('rabin_pass'").length ≥ 2 &&
       (htmlLedgerIds.splitOn "submitReveal('pw_factor'").length ≥ 2 &&
       (htmlLedgerIds.splitOn s!"y:{rabinTpl.sampleY}").length == 1 &&
       (htmlLedgerIds.splitOn "target:2021").length == 1 &&
@@ -677,10 +676,10 @@ def main : IO Unit := do
   let stDemo1 ← applyClientRequestIO stDemo0
     "{\"kind\":\"proveZkConstraint\",\"zkId\":\"salted_cred\",\"secretText\":\"tulip-harbor-42\"}"
   let stDemo2 ← applyClientRequestIO stDemo1
-    "{\"kind\":\"simulateZkHolder\",\"zkId\":\"rabin_pass\"}"
+    "{\"kind\":\"proveZkConstraint\",\"zkId\":\"rabin_pass\"}"
   let stDemo3 ← applyClientRequestIO stDemo2
     "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_code\"}"
-  assertCond "Starters: the demo phrase proves (reference value), Simulate holder needs no phrase, the demo code reveals"
+  assertCond "Starters: the demo code proves (reference value), an empty field uses it, the demo claim code reveals"
     (recoveryCredential.sampleY == recoveryRef &&
       defaultZkAtom == .snark 1 97 1337 recoveryRef &&
       stDemo1.bulletin.any (fun a ↦ a.lit == provenLit recoveryCredential) &&
@@ -714,6 +713,27 @@ def main : IO Unit := do
     (swapSeed.policyName == "Swap Claim Code" &&
       swapSeed.unlockedProof?.isSome && swapSeed.verified)
 
+  -- Only the holder of a private code proves it. The simulated world holds just the public demo
+  -- codes of the starters: it can prove a starter entry, and never an entry made from a code it
+  -- was not given. The studio no longer plays the holder ("Simulate holder" is gone).
+  let isProofEvent := fun (ev : WorldEvent) ↦
+    match ev with
+    | .snarkPos _ _ _ _ _ => true
+    | _ => false
+  let mut worldProvedUserEntry := false
+  let mut worldProvedStarter := false
+  for _ in [0:30] do
+    if (← sampleWorldEventsIO stPhr2).any isProofEvent then worldProvedUserEntry := true
+    if !worldProvedStarter then
+      if (← sampleWorldEventsIO stSeed).any isProofEvent then worldProvedStarter := true
+  let stNoSim ← applyClientRequestIO stDemo0
+    "{\"kind\":\"simulateZkHolder\",\"zkId\":\"rabin_pass\"}"
+  let fullDemoPage := renderFullStudioPage stDemo0
+  assertCond "Only a code's holder proves: the world proves starters alone, and Simulate holder is gone"
+    (!worldProvedUserEntry && worldProvedStarter && stNoSim.bulletin.isEmpty &&
+      (fullDemoPage.splitOn "Simulate holder").length == 1 &&
+      (fullDemoPage.splitOn "simulateZkHolder").length == 1)
+
   -- 14. Plain view. Outside the math view (between the `<!--math-->` markers) and the Details
   -- drawer, no page shows a formula, a hex tag or a round number.
   let plainBody := fun (st : EditorState) ↦
@@ -732,7 +752,7 @@ def main : IO Unit := do
   let seedBusy ← buildSeedDemoActionIO initialEditorState
   let stBusy0 := initialEditorState.update seedBusy
   let stBusy1 ← applyClientRequestIO stBusy0
-    "{\"kind\":\"simulateZkHolder\",\"zkId\":\"salted_cred\"}"
+    "{\"kind\":\"proveZkConstraint\",\"zkId\":\"salted_cred\"}"
   let stBusy2 ← applyClientRequestIO stBusy1
     "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_code\"}"
   let stBusy3 := (stBusy2.update (.openCommitment "audit" none)).update
@@ -1074,4 +1094,4 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 51 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 52 End-to-End VeriDisclose Checks Passed! ==="
