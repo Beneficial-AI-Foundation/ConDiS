@@ -1026,4 +1026,52 @@ def main : IO Unit := do
         "{ submitSealSecret(); }")).length == 3 &&
       (htmlPw.splitOn " title=\"").length == 1)
 
-  IO.println "=== All 50 End-to-End VeriDisclose Checks Passed! ==="
+  -- 17. Consistency and accessibility, checked on every page the suite builds: Lock Secret for
+  -- each starter policy (plain and in structure mode) and three Ledger states.
+  let pages5 : List String :=
+    (lockPages ++ structPages ++ [stBusy5, stEsc1, stSeedLedger]).map renderStudioInner
+  -- Attributes of every `<tag …>` in a page (the text up to the first `>`).
+  let tagsOf := fun (html tag : String) ↦
+    ((html.splitOn s!"<{tag} ").drop 1).map fun part ↦ (part.splitOn ">").headD ""
+  let lacks := fun (text piece : String) ↦ (text.splitOn piece).length == 1
+  let untypedButtons := pages5.flatMap fun html ↦
+    (tagsOf html "button").filter fun attrs ↦ lacks attrs "type=\"button\""
+  let unnamedFields := pages5.flatMap fun html ↦
+    (tagsOf html "input" ++ tagsOf html "select").filter fun attrs ↦
+      lacks attrs "aria-label=\"" && lacks attrs "type=\"hidden\"" &&
+        lacks attrs "id=\"secret-name-input\"" && lacks attrs "id=\"secret-input\""
+  -- A size such as `11.5px` in tenths (115); 0 when the text does not start with a number.
+  let tenthsOf := fun (s : String) ↦
+    let cs := s.toList.takeWhile fun ch ↦ ch.isDigit || ch == '.'
+    let whole := (cs.takeWhile Char.isDigit).foldl (fun acc ch ↦ acc * 10 + (ch.toNat - 48)) 0
+    let frac :=
+      match cs.dropWhile Char.isDigit with
+      | '.' :: d :: _ => d.toNat - 48
+      | _ => 0
+    whole * 10 + frac
+  let sizesAfter := fun (text marker : String) ↦
+    ((text.splitOn marker).drop 1).filterMap fun part ↦
+      let part := (part.dropWhile (· == ' ')).toString
+      if (part.toList.headD 'x').isDigit then some (tenthsOf part) else none
+  let smallHtmlText := pages5.flatMap fun html ↦ (sizesAfter html "font-size:").filter (· < 110)
+  let smallDiagramText := pages5.flatMap fun html ↦
+    (sizesAfter html "font-size=\"").filter (· < 95)
+  let smallCssText := (sizesAfter studioCss "font-size:").filter (· < 110)
+  -- One green family, one red family, and the calmer violet of Private Code: none of the shades
+  -- they replaced is left in the pages or the stylesheet.
+  let offFamily := ["#10b981", "#6ee7b7", "#047857", "#166534", "#d1fae5", "#b91c1c", "#f87171",
+    "#fecaca", "#fff5f5", "#7e22ce", "#9333ea", "#f3e8ff"]
+  let strayColours := offFamily.filter fun h ↦
+    !(lacks studioCss h) || pages5.any (fun html ↦ !(lacks html h))
+  assertCond s!"Consistency: buttons typed, fields named, text sizes above the floor, one green and one red {untypedButtons.length} {unnamedFields} {smallHtmlText} {smallDiagramText} {smallCssText} {strayColours}"
+    (untypedButtons.isEmpty && unnamedFields.isEmpty &&
+      smallHtmlText.isEmpty && smallDiagramText.isEmpty && smallCssText.isEmpty &&
+      strayColours.isEmpty &&
+      pages5.all (fun html ↦ (html.splitOn "aria-current=\"page\"").length == 2) &&
+      (studioCss.splitOn ":focus-visible").length ≥ 2 && lacks studioCss "outline: none" &&
+      lacks studioCss ".ledger-card" && lacks studioCss ".picker-pill" &&
+      !(lacks studioCss ".chip-ok") && !(lacks studioCss "--ok-line") &&
+      pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
+      pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
+
+  IO.println "=== All 51 End-to-End VeriDisclose Checks Passed! ==="

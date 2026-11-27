@@ -36,13 +36,25 @@ def studioCss : String := r#"
   --accent-hover: #0d9488;
   --indigo: #4338ca;
   --indigo-soft: #eef2ff;
-  --purple: #7e22ce;
+  --purple: #6542ad;
+  --purple-soft: #ede9fa;
   --cyan: #0e7490;
+  --cyan-soft: #cffafe;
   --sky: #0369a1;
+  --sky-soft: #e0f2fe;
+  --teal-soft: #ccfbf1;
+  /* One green and one red, each with fixed roles: strong, text on soft, soft fill, faint fill,
+     outline. */
   --ok: #059669;
-  --ok-soft: #d1fae5;
+  --ok-ink: #065f46;
+  --ok-soft: #dcfce7;
+  --ok-faint: #f0fdf4;
+  --ok-line: #34d399;
   --err: #dc2626;
+  --err-ink: #991b1b;
   --err-soft: #fee2e2;
+  --err-faint: #fffafa;
+  --err-line: #fca5a5;
   --radius: 14px;
   --radius-sm: 9px;
 }
@@ -120,12 +132,6 @@ code, .mono {
   gap: 18px;
   align-items: start;
 }
-.lock-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 0.8fr);
-  gap: 18px;
-  align-items: start;
-}
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -157,7 +163,7 @@ code, .mono {
   padding: 10px 12px 14px;
 }
 .dock-section-lbl {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   color: var(--muted);
   text-transform: uppercase;
@@ -205,10 +211,29 @@ code, .mono {
   font-size: 11.5px;
   font-weight: 700;
 }
-.pill-true { background: var(--ok-soft); color: #065f46; }
-.pill-false { background: var(--err-soft); color: #991b1b; }
+.pill-true { background: var(--ok-soft); color: var(--ok-ink); }
+.pill-false { background: var(--err-soft); color: var(--err-ink); }
 .pill-unknown { background: #f1f5f9; color: #475569; }
 .pill-info { background: var(--indigo-soft); color: #3730a3; }
+/* One pill per kind of condition. */
+.pill-sig { background: var(--teal-soft); color: var(--accent); }
+.pill-com { background: var(--sky-soft); color: var(--sky); }
+.pill-code { background: var(--purple-soft); color: var(--purple); }
+.pill-wit { background: var(--cyan-soft); color: var(--cyan); }
+/* Status chips: done, failed, neutral. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+.chip-sm { font-size: 11px; padding: 1px 6px; border-radius: 5px; }
+.chip-ok { background: var(--ok-soft); color: var(--ok-ink); }
+.chip-err { background: var(--err-soft); color: var(--err-ink); }
+.chip-wait { background: #f1f5f9; color: var(--text-2); }
 
 .btn {
   border: 1px solid var(--border-strong);
@@ -227,21 +252,13 @@ code, .mono {
 .btn-indigo { background: var(--indigo); color: #fff; border-color: var(--indigo); }
 .btn-indigo:hover { background: #3730a3; }
 .btn-purple { background: var(--purple); color: #fff; border-color: var(--purple); }
-.btn-purple:hover { background: #6b21a8; }
+.btn-purple:hover { background: #523690; }
 .btn-cyan { background: var(--cyan); color: #fff; border-color: var(--cyan); }
 .btn-cyan:hover { background: #155e75; }
 .btn-sky { background: var(--sky); color: #fff; border-color: var(--sky); }
 .btn-sky:hover { background: #075985; }
-.btn-danger { color: var(--err); border-color: #fecaca; background: #fff5f5; }
-.btn-danger:hover { background: #fee2e2; }
-.btn-cta {
-  width: 100%;
-  padding: 11px 16px;
-  font-size: 13.5px;
-  font-weight: 700;
-  border-radius: 9px;
-  margin-top: 12px;
-}
+.btn-danger { color: var(--err); border-color: var(--err-line); background: var(--err-faint); }
+.btn-danger:hover { background: var(--err-soft); }
 .link-btn {
   background: none; border: none; color: var(--accent);
   font-weight: 600; font-size: 12.5px; cursor: pointer;
@@ -298,14 +315,6 @@ code, .mono {
 .class-tab.active-zk { background: var(--purple); color: #fff; }
 .class-tab.active-pubw { background: var(--cyan); color: #fff; }
 .class-tab.active-kzg { background: var(--sky); color: #fff; }
-
-.param-box {
-  margin-top: 10px;
-  padding: 11px 13px;
-  background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
 .row-label {
   font-size: 11px;
   font-weight: 700;
@@ -314,41 +323,10 @@ code, .mono {
   letter-spacing: 0.3px;
   margin-right: 4px;
 }
-.sem-bar {
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--border);
-  background: #f8fafc;
-  font-size: 12.5px;
-  color: var(--text-2);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
 .inst-panel {
   padding: 15px 18px 18px;
   border-top: 1px solid var(--border);
   background: #ffffff;
-}
-.inst-group-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.inst-group-row {
-  display: grid;
-  grid-template-columns: 165px minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-alt);
-}
-.inst-group-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
 }
 
 .input-sm, .select-sm {
@@ -378,7 +356,9 @@ code, .mono {
 .secret-input.mono {
   font-family: 'JetBrains Mono', monospace;
 }
-.secret-input:focus { outline: none; border-color: var(--accent); }
+.secret-input:focus { border-color: var(--accent); }
+/* Keyboard focus is always visible, on every control. */
+:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
 
 /* SVG Canvas & Editor Toolbar */
 .svg-viewport {
@@ -425,27 +405,6 @@ code, .mono {
   gap: 10px;
   flex-wrap: wrap;
 }
-.policy-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-.picker-pill {
-  border: 1px solid var(--border-strong);
-  background: #fff;
-  color: var(--text-2);
-  padding: 5px 11px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.picker-pill.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
 
 /* Ledger & Time Arrow */
 .time-arrow-bar {
@@ -475,33 +434,6 @@ code, .mono {
   color: #64748b;
   margin-top: 1px;
 }
-.ledger-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.ledger-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
-  overflow: hidden;
-}
-.ledger-card.unlocked {
-  border-color: #6ee7b7;
-  background: #f0fdf4;
-}
-.ledger-card.refuted {
-  border-color: #fecaca;
-  background: #fffafa;
-}
-.ledger-row {
-  padding: 15px 18px;
-  display: grid;
-  grid-template-columns: 44px minmax(260px, 1fr) minmax(260px, 1.2fr);
-  gap: 16px;
-  align-items: center;
-}
 .ledger-tree-panel {
   border-top: 1px solid var(--border);
   background: #fcfdff;
@@ -513,45 +445,9 @@ code, .mono {
   display: flex; align-items: center; justify-content: center;
   font-size: 18px; font-weight: 800;
 }
-.sym-true { background: #d1fae5; color: #047857; border: 1.5px solid #34d399; }
-.sym-false { background: #fee2e2; color: #b91c1c; border: 1.5px solid #f87171; }
+.sym-true { background: var(--ok-soft); color: var(--ok-ink); border: 1.5px solid var(--ok-line); }
+.sym-false { background: var(--err-soft); color: var(--err-ink); border: 1.5px solid var(--err-line); }
 .sym-unknown { background: #f1f5f9; color: #64748b; border: 1.5px solid #cbd5e1; }
-.unlocked-secret-box {
-  margin-top: 7px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: #ffffff;
-  border: 1.5px solid #34d399;
-  color: #065f46;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-weight: 700;
-  font-size: 13.5px;
-}
-.sealed-secret-box {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.dep-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.dep-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  border: 1px solid transparent;
-}
-.dep-true { background: #dcfce7; color: #166534; border-color: #86efac; }
-.dep-false { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
-.dep-unknown { background: #f8fafc; color: #475569; border-color: #cbd5e1; }
 
 /* Unified Lock Secret Inline Form & Multi-Chain World Ledger */
 .lock-inline-form {
@@ -625,12 +521,12 @@ code, .mono {
 }
 .blob-pic { width: 100%; height: 100%; fill: currentColor; shape-rendering: crispEdges; }
 .blob-commitment { color: #0284c7; }
-.blob-zk { color: #9333ea; }
+.blob-zk { color: var(--purple); }
 .blob-pw { color: #0891b2; }
 .blob-secret { color: #334155; }
 .blob-sig { color: #0f766e; }
-.blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
-.blob-tile.blob-dead { border-color: #fca5a5; background: #fffafa; }
+.blob-tile.blob-done { border-color: var(--ok-line); background: var(--ok-faint); }
+.blob-tile.blob-dead { border-color: var(--err-line); background: var(--err-faint); }
 .chain-heading { display: flex; align-items: center; gap: 7px; }
 /* An entry's name; hovering it says in one phrase what kind of entry it is. */
 .entry-name { font-size: 13px; font-weight: 700; color: #0f172a; width: fit-content; }
@@ -685,8 +581,8 @@ code, .mono {
   gap: 10px;
 }
 .chain-row.resolved {
-  border-color: #6ee7b7;
-  background: #f0fdf4;
+  border-color: var(--ok-line);
+  background: var(--ok-faint);
 }
 .chain-idx {
   font-size: 11px;
@@ -703,12 +599,12 @@ code, .mono {
   overflow: hidden;
 }
 .chain-secret-item.unlocked {
-  border-color: #6ee7b7;
-  background: #f0fdf4;
+  border-color: var(--ok-line);
+  background: var(--ok-faint);
 }
 .chain-secret-item.refuted {
-  border-color: #fecaca;
-  background: #fffafa;
+  border-color: var(--err-line);
+  background: var(--err-faint);
 }
 .chain-secret-head {
   padding: 11px 14px;
@@ -729,7 +625,7 @@ code, .mono {
   color: #0f172a;
 }
 .chain-secret-item.refuted .secret-sentence {
-  color: #991b1b;
+  color: var(--err-ink);
 }
 /* A name in a secret's sentence that links to its entry on a chain. */
 .blob-link {
@@ -769,8 +665,8 @@ code, .mono {
   align-items: center;
   gap: 8px;
   background: #ffffff;
-  border: 1.5px solid #34d399;
-  color: #065f46;
+  border: 1.5px solid var(--ok-line);
+  color: var(--ok-ink);
   padding: 4px 10px;
   border-radius: 8px;
   font-weight: 700;
@@ -806,7 +702,7 @@ details.tech-drawer > summary {
   font-size: 12px;
 }
 @media (max-width: 920px) {
-  .policies-grid, .lock-grid, .lock-inline-form, .chains-grid, .ledger-row, .drawer-body {
+  .policies-grid, .lock-inline-form, .chains-grid, .drawer-body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -822,8 +718,8 @@ details.tech-drawer > summary {
   font-size: 13px;
   font-weight: 600;
 }
-.notice-error { border-color: #fca5a5; background: var(--err-soft); color: #991b1b; }
-.notice-info { border-color: #6ee7b7; background: var(--ok-soft); color: #065f46; }
+.notice-error { border-color: var(--err-line); background: var(--err-soft); color: var(--err-ink); }
+.notice-info { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok-ink); }
 .studio-shell[aria-busy] { cursor: progress; }
 
 /* Ledger chain rows: the field and buttons of an entry wrap under its title when space is short */
@@ -866,7 +762,7 @@ span.math { flex-basis: 100%; }
 /* On Lock Secret: the object behind a condition, in a few plain words. */
 .cond-what { font-size: 12px; color: #475569; }
 /* A row whose condition sits under a NOT in the diagram. */
-.pill-not { background: #7e22ce; color: #ffffff; }
+.pill-not { background: var(--purple); color: #ffffff; }
 .math-toggle {
   margin-left: auto;
   border: 1px solid var(--border-strong);

@@ -12,11 +12,11 @@ public import VeriDisclose.UI.Model
 # Verified MVU State Transitions (`EditorState.update`)
 
 Defines typed user and world-simulation actions (`UIAction`) across:
-1. **`1. Policies`**: `createNewPolicy`, `selectSavedPolicy`, `renameActivePolicy`, visual gate &
+1. **`Lock Secret`**: `createNewPolicy`, `selectSavedPolicy`, `renameActivePolicy`, visual gate &
    leaf edits (automatically synced into `savedPolicies`), and `usePolicyToLock`.
 2. **`2. Lock Secret`**: `selectLockPolicy`, `instantiateLockLeaf` (per-leaf value instantiation),
    `setSecretDraft`, and `sealSecret`.
-3. **`3. Ledger`**: `stepWorld` (the **Time Arrow** advancing `t` and processing real cryptographic
+3. **`Ledger`**: `stepWorld` (the **Time Arrow** advancing `t` and processing real cryptographic
    witnesses from `WorldEvent`, automatically unlocking satisfied secrets on the Ledger via
    `execDisclose` + `execVerifyDisclosure`), `replayWorld`, `resetWorld`, and `seedDemoSecrets`.
 -/
@@ -31,21 +31,21 @@ open VeriDisclose.Exec
 inductive UIAction where
   /-- Switch top-level workspace tab (`1` = Policies, `2` = Secret, `3` = Ledger). -/
   | setTab (tab : Nat)
-  /-- Select a policy template from `savedPolicies` on `1. Policies`. -/
+  /-- Select a policy template from `savedPolicies` on `Lock Secret`. -/
   | selectSavedPolicy (policyId : String)
-  /-- Create a brand-new custom policy template (plus its first named instance) in `1. Policies`. -/
+  /-- Create a brand-new custom policy template (plus its first named instance) in `Lock Secret`. -/
   | createNewPolicy (title : String)
-  /-- Rename the currently active policy template in `1. Policies`. -/
+  /-- Rename the currently active policy template in `Lock Secret`. -/
   | renameActivePolicy (newTitle : String)
-  /-- Toggle template gate/class structure editing mode on `1. Policies`. -/
+  /-- Toggle template gate/class structure editing mode on `Lock Secret`. -/
   | toggleStructureMode
-  /-- Select a named `PolicyInstance` on `1. Policies` to inspect/edit its concrete leaf values. -/
+  /-- Select a named `PolicyInstance` on `Lock Secret` to inspect/edit its concrete leaf values. -/
   | selectPolicyInstance (instanceId : String)
-  /-- Create a new named `PolicyInstance` for the active template on `1. Policies`. -/
+  /-- Create a new named `PolicyInstance` for the active template on `Lock Secret`. -/
   | createPolicyInstance (name : String)
-  /-- Rename the currently selected `PolicyInstance` on `1. Policies`. -/
+  /-- Rename the currently selected `PolicyInstance` on `Lock Secret`. -/
   | renamePolicyInstance (newName : String)
-  /-- Update a concrete leaf constraint of the active `PolicyInstance` on `1. Policies`. -/
+  /-- Update a concrete leaf constraint of the active `PolicyInstance` on `Lock Secret`. -/
   | updateInstanceLeaf (path : NodePath) (atom : EventAtom)
   /-- Update the `+delta` cooldown of an `AFTER` gate on the active `PolicyInstance`. -/
   | updateInstanceAfter (path : NodePath) (deltaHours : Nat)
@@ -57,11 +57,11 @@ inductive UIAction where
   | setElapsedTriggerInstance (instanceId : String)
   /-- Configure an inline atomic trigger event (optionally negated) inside `Elapsed Time`. -/
   | setElapsedTriggerAtom (atom : EventAtom) (negated : Bool)
-  /-- Send the active `PolicyInstance` from `1. Policies` to `2. Secret` for locking. -/
+  /-- Send the active `PolicyInstance` from `Lock Secret` to `Lock Secret` for locking. -/
   | usePolicyToLock
-  /-- Focus a node on the `1. Policies` SVG circuit canvas. -/
+  /-- Focus a node on the `Lock Secret` SVG circuit canvas. -/
   | selectNode (path : NodePath)
-  /-- Collapse the inline structure bar on `1. Policies`. -/
+  /-- Collapse the inline structure bar on `Lock Secret`. -/
   | closeEditor
   /-- Append a new `Signature` leaf to the gate at `path`. -/
   | addChildLeaf (path : NodePath)
@@ -85,24 +85,24 @@ inductive UIAction where
   | deleteNode (path : NodePath)
   /-- Replace the leaf class/default at `path` in template structure mode. -/
   | updateLeaf (path : NodePath) (atom : EventAtom)
-  /-- Pick a named `PolicyInstance` on `2. Secret` to visualise and lock a secret under it. -/
+  /-- Pick a named `PolicyInstance` on `Lock Secret` to visualise and lock a secret under it. -/
   | selectSecretInstance (instanceId : String)
-  /-- Select a template's default policy on `2. Secret`. -/
+  /-- Select a template's default policy on `Lock Secret`. -/
   | selectLockPolicy (policyId : String)
   /-- Update concrete leaf parameters at `path` on `lockCanvas`. -/
   | instantiateLockLeaf (path : NodePath) (atom : EventAtom)
   /-- Update concrete `AFTER` gate `+deltaHours` at `path` on `lockCanvas`. -/
   | instantiateLockAfter (path : NodePath) (deltaHours : Nat)
-  /-- Update the public label/name of the secret being locked on `2. Secret`. -/
+  /-- Update the public label/name of the secret being locked on `Lock Secret`. -/
   | setSecretNameDraft (name : String)
-  /-- Update the draft secret plaintext on `2. Secret`. -/
+  /-- Update the draft secret plaintext on `Lock Secret`. -/
   | setSecretDraft (secret : String)
   /-- Seal `secretDraft` under `lockCanvas.toPolicy` with fresh OS CSPRNG `coins` onto `Ledger`. -/
   | sealSecret (coins : DepositCoins)
   /-- Seed multiple sample sealed secrets onto `Ledger`
   (`(secretName, instanceTitle, policy, secret, coins)`). -/
   | seedDemoSecrets (items : List (String × String × Policy × String × DepositCoins))
-  /-- Toggle the inline Policy Tree visualization for `blobId` on `3. Ledger`. -/
+  /-- Toggle the inline Policy Tree visualization for `blobId` on `Ledger`. -/
   | toggleLedgerPolicy (blobId : String)
   /-- Advance the **Time Arrow** (`t → t + 1` min), validate & record newly arisen `WorldEvent`
   witnesses, and automatically unlock any newly satisfied secrets on the `Ledger`. -/
@@ -523,7 +523,7 @@ def applyTimelockCanvasUpdate (s : EditorState) (newCanvas : CanvasNode)
   else
     s
 
-/-- Apply a template structure update `c'` on `1. Policies` in pure template mode
+/-- Apply a template structure update `c'` on `Lock Secret` in pure template mode
 (`activeInstanceId = ""`), updating only the template in `savedPolicies` without mutating instances.
 
 `editedValuePaths` is cleared: it marks leaves by their path, and after the structure changes a

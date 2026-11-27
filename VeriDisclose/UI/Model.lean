@@ -921,7 +921,7 @@ def signerOracles (oracles : List ExecOracleKey) : List ExecOracleKey :=
 def defaultNewPolicy : Policy :=
   .and [.atom (.sig "pk1" blobScopeTag), .atom (.time 1440)]
 
-/-- Reusable starter **Policies** (templates) in `1. Policies`. -/
+/-- Reusable starter **Policies** (templates) in `Lock Secret`. -/
 def starterPolicies : List SavedPolicy := [
   { id := "single_sig"
     title := "Single Signature"
