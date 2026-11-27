@@ -218,14 +218,16 @@ def proveWithPhraseIO (st : EditorState) (title demoCode : String) (a2 a1 a0 y :
     else
       return withNotice st s!"That code does not match {title}. Nothing was proved."
 
-/-- Whether `pol` waits for a claim code to be proved wrong. Nothing can disprove a hash lock, so
-such a policy could never open through that branch. -/
-def needsDisprovedClaimCode (pol : Policy) : Bool :=
-  pol.toNNF.leafLiterals.any fun l ↦
-    !l.expected &&
+/-- What `pol` waits to see proved wrong although nothing can ever do that (`cannotBeDisproved`): a
+claim code or a private code. Such a policy could never open through that branch. `none` when the
+policy has no such condition. -/
+def impossibleNegation? (pol : Policy) : Option String :=
+  pol.toNNF.leafLiterals.findSome? fun l ↦
+    if l.expected || !cannotBeDisproved l.atom then none
+    else
       match l.atom.baseAtom with
-      | .pubWitness .hashLock _ => true
-      | _ => false
+      | .snark _ _ _ _ => some "a private code"
+      | _ => some "a claim code"
 
 /-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions.
 The notice of the previous action is dropped first; a refused action sets a new one. -/
@@ -557,10 +559,10 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           -- locked as it was saved.
           let unsetCommitment? :=
             if curState.lockInstanceId.isEmpty then unsetCommitmentName? curState else none
-          if needsDisprovedClaimCode activeCanvas.toPolicy then
+          if let some what := impossibleNegation? activeCanvas.toPolicy then
             return withNotice curState
-              ("This policy waits for a claim code to be proved wrong, which can never happen. " ++
-                "Remove the NOT around the claim code.")
+              (s!"This policy waits for {what} to be proved wrong, which can never happen. " ++
+                "Remove the NOT around it.")
           else if rawSec.trimAscii.isEmpty then
             return withNotice curState "Type the secret value to lock."
           else

@@ -567,8 +567,10 @@ def renderStructureToolbar (s : EditorState) : String :=
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'and'})\">AND</button>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'or'})\">OR</button>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'thresh'})\">k-of-n</button>"
+        -- NOT is not offered around a private code or a claim code: nothing can prove one wrong.
         let gateNotBtn :=
-          if selected.containsTimeAtom then ""
+          if selected.containsTimeAtom ||
+              selected.collectLeafPaths.any (fun (_, a) ↦ cannotBeDisproved a) then ""
           else s!"<button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'not'})\">NOT</button>"
         let gateAfterBtn :=
           match kind with
@@ -598,13 +600,9 @@ def renderStructureToolbar (s : EditorState) : String :=
         let timeTabBtn :=
           if underNot then ""
           else s!"<button type=\"button\" class=\"{clsTime}\" onclick=\"sendAction(\{kind:'updateLeafTime', path:'{pathStr}', epoch:1440})\">Elapsed Time</button>"
-        -- NOT is not offered over a claim code: nothing can ever prove a hash lock wrong.
-        let isClaimCode :=
-          match atom with
-          | .pubWitness .hashLock _ => true
-          | _ => false
+        -- NOT is not offered over a private code or a claim code: nothing can prove one wrong.
         let leafNotBtn :=
-          if selected.containsTimeAtom || isClaimCode then ""
+          if selected.containsTimeAtom || cannotBeDisproved atom then ""
           else s!"<button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'not'})\">NOT</button>"
         let leafAfterBtn :=
           match atom with

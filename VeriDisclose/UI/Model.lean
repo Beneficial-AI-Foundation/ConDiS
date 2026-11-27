@@ -301,6 +301,16 @@ end
 
 end CanvasNode
 
+/-- Whether nothing can ever prove the condition `atom` wrong. A claim code is a hash lock and a
+private code is a one-way statement: neither has a "no answer" certificate, so a policy that
+negates one could never be met through that branch. A waiting period inherits this from the event
+that starts it. -/
+def cannotBeDisproved : EventAtom → Bool
+  | .snark _ _ _ _ => true
+  | .pubWitness .hashLock _ => true
+  | .after anchor _ => cannotBeDisproved anchor
+  | _ => false
+
 /-! ## Deterministic SVG Circuit Layout -/
 
 /-- Positioned visual node in the rendered SVG circuit diagram. -/

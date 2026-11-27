@@ -697,11 +697,31 @@ def main : IO Unit := do
     "{\"kind\":\"wrapNode\",\"path\":\"root\",\"gate\":\"not\"}"
   let stNot2 ← applyClientRequestIO stNot1
     "{\"kind\":\"sealSecret\",\"secretName\":\"Never\",\"secret\":\"x\"}"
-  assertCond "NOT over a claim code is not offered, and locking a policy that needs one is refused"
+  -- The same holds for a private code, on the leaf and on a gate that contains one.
+  let stCode0 := initialEditorState.update (.selectSavedPolicy "secret_proof")
+  let htmlCodeBar := renderFullStudioPage (stCode0.update .toggleStructureMode)
+  let htmlCodeGateBar := renderFullStudioPage
+    ((stCode0.update (.wrapNode [] .andGate)).update .toggleStructureMode)
+  let htmlSigGateBar := renderFullStudioPage
+    (((initialEditorState.update (.selectSavedPolicy "single_sig")).update
+      (.wrapNode [] .andGate)).update .toggleStructureMode)
+  let stCode1 ← applyClientRequestIO stCode0
+    "{\"kind\":\"wrapNode\",\"path\":\"root\",\"gate\":\"not\"}"
+  let stCode2 ← applyClientRequestIO stCode1
+    "{\"kind\":\"sealSecret\",\"secretName\":\"Never\",\"secret\":\"x\"}"
+  assertCond "NOT over a claim code or a private code is not offered, and locking a policy that needs one is refused"
     ((htmlSigBar.splitOn "gate:'not'").length ≥ 2 &&
       (htmlNotBar.splitOn "gate:'not'").length == 1 &&
       stNot1.canvas == .gate .notGate [.leaf defaultPwAtom] &&
-      stNot2.noticeIsError && stNot2.ledger.isEmpty)
+      stNot2.noticeIsError && stNot2.ledger.isEmpty &&
+      (htmlCodeBar.splitOn "gate:'not'").length == 1 &&
+      (htmlCodeGateBar.splitOn "gate:'not'").length == 1 &&
+      (htmlSigGateBar.splitOn "gate:'not'").length ≥ 2 &&
+      stCode1.canvas == .gate .notGate [.leaf defaultZkAtom] &&
+      stCode2.noticeIsError && stCode2.ledger.isEmpty &&
+      (stCode2.notice.splitOn "a private code").length == 2 &&
+      (stNot2.notice.splitOn "a claim code").length == 2 &&
+      cannotBeDisproved (.after defaultZkAtom 360) && !cannotBeDisproved (.sig "pk1" "t"))
 
   -- The seeded swap secret opens when the starter's demo code is revealed on its own chain.
   let seedAct ← buildSeedDemoActionIO initialEditorState
