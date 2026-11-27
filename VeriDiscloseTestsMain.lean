@@ -251,7 +251,8 @@ def main : IO Unit := do
       (htmlLedger.splitOn "Commitments Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Public Witnesses Chain</span></h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Chain</span></h2>").length == 5 &&
+      (htmlLedger.splitOn "Signatures Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Chain</span></h2>").length == 6 &&
       (htmlLedger.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlLedger.splitOn "Policy Tree · Oracle + Proof Gate").length ≥ 2)
 
@@ -566,16 +567,6 @@ def main : IO Unit := do
       stHttpPw2.notice.isEmpty &&
       stHttpPw2.revealedWitnesses.contains (.pubWitness .factor 2021, 43))
 
-  let dlpBlobId :=
-    ((stAfter2.ledger.find? (·.secretName == "DLP Escape")).getD default).blob.blobId
-  let stHttpLit ← applyClientRequestIO stAfter2
-    s!"\{\"kind\":\"actOnSecretLit\",\"blobId\":\"{dlpBlobId}\",\"lit\":0}"
-  let dlpAfterLit := (stHttpLit.ledger.find? (·.secretName == "DLP Escape")).getD default
-  let facAfterLit := (stHttpLit.ledger.find? (·.secretName == "Factor Bounty")).getD default
-  assertCond "HTTP: a button on a secret acts on that secret's own condition and no other"
-    (dlpAfterLit.unlockedProof?.isSome && dlpAfterLit.verified &&
-      facAfterLit.unlockedProof?.isNone)
-
   let htmlLedgerIds := renderFullStudioPage (initialEditorState.update (.setTab 2))
   let htmlZkIds := renderFullStudioPage stHttp1
   assertCond "Pages name statements by entry id; statement numbers stay out of the handlers"
@@ -713,15 +704,13 @@ def main : IO Unit := do
       stNot1.canvas == .gate .notGate [.leaf defaultPwAtom] &&
       stNot2.noticeIsError && stNot2.ledger.isEmpty)
 
-  -- The seeded swap secret opens from the button on its own row, with the starter's demo code.
+  -- The seeded swap secret opens when the starter's demo code is revealed on its own chain.
   let seedAct ← buildSeedDemoActionIO initialEditorState
   let stSeed := initialEditorState.update seedAct
-  let swapSeedBlob :=
-    ((stSeed.ledger.find? (·.secretName == "Atomic Swap Key")).getD default).blob.blobId
   let stSeed1 ← applyClientRequestIO stSeed
-    s!"\{\"kind\":\"actOnSecretLit\",\"blobId\":\"{swapSeedBlob}\",\"lit\":0}"
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_code\"}"
   let swapSeed := (stSeed1.ledger.find? (·.secretName == "Atomic Swap Key")).getD default
-  assertCond "The seeded swap secret opens from its own Reveal button with the starter's demo code"
+  assertCond "The seeded swap secret opens once the starter's demo code is revealed on its chain"
     (swapSeed.policyName == "Swap Claim Code" &&
       swapSeed.unlockedProof?.isSome && swapSeed.verified)
 
@@ -775,18 +764,32 @@ def main : IO Unit := do
       (htmlBusy.splitOn "id=\"math-toggle\"").length ≥ 2 &&
       ((renderFullStudioPage stBusy5).splitOn "function toggleMath").length ≥ 2)
 
-  -- 15. Secrets-first Ledger. Each locked secret says in words what it waits for and carries a
-  -- control for every condition that is still pending. A control names its secret and the index of
-  -- the condition; the server works the step out again, so the page and the action cannot disagree.
+  -- 15. Ledger. A secret's row says in words what it waits for, and every name in that sentence
+  -- links to the entry it depends on. Events happen on their own chains, never on a secret's row.
   let stSeedLedger := stSeed.update (.setTab 2)
   let htmlSeedLedger := renderStudioInner stSeedLedger
-  assertCond "Ledger: each seeded secret says in words what it waits for"
+  let fullSeedLedger := renderFullStudioPage stSeedLedger
+  let offerLink := renderBlobLink "entry-com-offer" "Buyout Offer"
+  let recoveryLink := renderBlobLink "entry-zk-salted_cred" "Recovery Credential"
+  let swapLink := renderBlobLink "entry-pw-pw_code" "Swap Claim Code"
+  let auditLink := renderBlobLink "entry-com-audit" "Security Audit"
+  assertCond "Ledger: each seeded secret says in words what it waits for, with links to its entries"
     ((htmlSeedLedger.splitOn
-        "<b>Opens when</b> Buyout Offer is opened and equals 250.").length ≥ 2 &&
-      (htmlSeedLedger.splitOn "<b>Opens when</b> Recovery Credential is proven.").length ≥ 2 &&
-      (htmlSeedLedger.splitOn "<b>Opens when</b> Swap Claim Code is revealed.").length ≥ 2 &&
+        s!"<b>Opens when</b> {offerLink} is opened and equals 250.").length == 2 &&
+      (htmlSeedLedger.splitOn s!"<b>Opens when</b> {recoveryLink} is proven.").length == 2 &&
+      (htmlSeedLedger.splitOn s!"<b>Opens when</b> {swapLink} is revealed.").length == 2 &&
       (htmlSeedLedger.splitOn
-        "<b>Opens when</b> Security Audit is opened and differs from 0, then 6h pass.").length ≥ 2 &&
+        s!"<b>Opens when</b> {auditLink} is opened and differs from 0, then 6h pass.").length == 2 &&
+      -- Each link has its target on a chain.
+      (htmlSeedLedger.splitOn "class=\"chain-item\" id=\"entry-com-offer\"").length == 2 &&
+      (htmlSeedLedger.splitOn "class=\"chain-item\" id=\"entry-com-audit\"").length == 2 &&
+      (htmlSeedLedger.splitOn "class=\"chain-item\" id=\"entry-zk-salted_cred\"").length == 2 &&
+      (htmlSeedLedger.splitOn "class=\"chain-item\" id=\"entry-pw-pw_code\"").length == 2 &&
+      (fullSeedLedger.splitOn "function showEntry").length == 2 &&
+      -- A secret's row carries no event controls.
+      (htmlSeedLedger.splitOn "secret-steps").length == 1 &&
+      (fullSeedLedger.splitOn "actOnSecretLit").length == 1 &&
+      (fullSeedLedger.splitOn "submitSecretStep").length == 1 &&
       -- Explanations are one phrase per kind, on hover only: no entry carries its own.
       (htmlSeedLedger.splitOn s!"data-tip=\"{commitmentTip}\"").length == 6 &&
       (htmlSeedLedger.splitOn s!"data-tip=\"{privateProofTip}\"").length == 4 &&
@@ -795,15 +798,16 @@ def main : IO Unit := do
       -- Every hover explanation goes through the one tooltip: no native `title` tooltips are left.
       (htmlSeedLedger.splitOn " title=\"").length == 1 &&
       (htmlSeedLedger.splitOn "<title>").length == 1 &&
-      ((renderFullStudioPage stSeedLedger).splitOn "condis-tip").length ≥ 3 &&
+      (fullSeedLedger.splitOn "condis-tip").length ≥ 3 &&
       (htmlSeedLedger.splitOn "proves they know").length == 1 &&
       (htmlSeedLedger.splitOn "posted sealed for all to see").length == 1 &&
       -- Beside each chain runs a smaller one: a data tile per entry (4 + 5 + 3 + 3), whose
-      -- picture is drawn from the entry's public data.
+      -- picture is drawn from the entry's public data. No seeded secret asks for a signature.
       (htmlSeedLedger.splitOn "class=\"blob-tile ").length == 16 &&
       (htmlSeedLedger.splitOn " rail-first").length == 5 &&
       (htmlSeedLedger.splitOn " rail-last").length == 5 &&
       (htmlSeedLedger.splitOn "chain-joint").length == 1 &&
+      (htmlSeedLedger.splitOn "No secret asks for a signature yet.").length == 2 &&
       blobPictureSvg "one blob".toUTF8 == blobPictureSvg "one blob".toUTF8 &&
       blobPictureSvg "one blob".toUTF8 != blobPictureSvg "another blob".toUTF8)
 
@@ -811,89 +815,86 @@ def main : IO Unit := do
     ((stSeed.ledger.find? (·.secretName == name)).getD default).blob.blobId
   let secretNamed := fun (st : EditorState) (name : String) ↦
     (st.ledger.find? (·.secretName == name)).getD default
-  let actOnLit := fun (bid : String) (i : Nat) (extra : String) ↦
-    s!"\{\"kind\":\"actOnSecretLit\",\"blobId\":\"{bid}\",\"lit\":{i}{extra}}"
   let recovBlob := seedBlobOf "Emergency Recovery Key"
-  let embargoBlob := seedBlobOf "Exploit Embargo Key"
-  let offerBlob := seedBlobOf "Asset Transfer Key"
-  -- A commitment is opened on the Commitments Chain; a secret's row neither offers nor performs
-  -- it. Once it is open, the secret's row offers the waiting period: Advance by what is left.
-  let stOpenRefused ← applyClientRequestIO stSeedLedger (actOnLit offerBlob 0 "")
+
+  -- The actual policy opens in a panel on the secret: its diagram, and the entries it depends on
+  -- as links to their chains, each saying where it stands.
+  let stPanel := stSeedLedger.update (.toggleLedgerPolicy recovBlob)
+  let htmlPanel := renderStudioInner stPanel
+  let stPanelProven ← applyClientRequestIO stPanel
+    "{\"kind\":\"proveZkConstraint\",\"zkId\":\"salted_cred\",\"secretText\":\"tulip-harbor-42\"}"
+  let htmlPanelProven := renderStudioInner stPanelProven
+  assertCond "Ledger: a secret's policy opens in a panel that links to the entries it depends on"
+    ((htmlSeedLedger.splitOn "ledger-tree-panel").length == 1 &&
+      (htmlSeedLedger.splitOn "dep-chip").length == 1 &&
+      (htmlPanel.splitOn "ledger-tree-panel").length == 2 &&
+      (htmlPanel.splitOn "<span class=\"dep-label\">Depends on</span>").length == 2 &&
+      (htmlPanel.splitOn
+        "class=\"dep-chip blob-zk\" onclick=\"showEntry('entry-zk-salted_cred')\"").length == 2 &&
+      (htmlPanel.splitOn ("<span class=\"dep-name\">Recovery Credential</span>" ++
+        "<span class=\"dep-state\">not proven</span>")).length == 2 &&
+      (secretNamed stPanelProven "Emergency Recovery Key").unlockedProof?.isSome &&
+      (htmlPanelProven.splitOn ("<span class=\"dep-name\">Recovery Credential</span>" ++
+        "<span class=\"dep-state\">proven</span>")).length == 2 &&
+      policyDependencies (.after 360 (.not (.atom (.kzg "audit" 0 0)))) == [.kzg "audit" 0 0])
+
+  -- Seeded secrets open through events on their own chains: a commitment is opened, the clock is
+  -- moved, a claim code is revealed.
   let stEmbargo1 ← applyClientRequestIO stSeedLedger
     "{\"kind\":\"openCommitment\",\"polyId\":\"audit\"}"
-  let htmlEmbargo1 := renderStudioInner stEmbargo1
-  let stEmbargo2 ← applyClientRequestIO stEmbargo1 (actOnLit embargoBlob 0 "")
+  let stEmbargo2 ← applyClientRequestIO stEmbargo1 "{\"kind\":\"stepWorld\",\"steps\":360}"
   let stOffer1 ← applyClientRequestIO stSeedLedger
     "{\"kind\":\"openCommitment\",\"polyId\":\"offer\"}"
-  -- Private proof on the secret's own row: a wrong phrase is refused, the phrase or the simulated
-  -- holder proves.
-  let stRecovBad ← applyClientRequestIO stSeedLedger
-    (actOnLit recovBlob 0 ",\"secretText\":\"not-the-phrase\"")
-  let stRecovOk ← applyClientRequestIO stRecovBad
-    (actOnLit recovBlob 0 ",\"secretText\":\"tulip-harbor-42\"")
-  let stRecovSim ← applyClientRequestIO stSeedLedger (actOnLit recovBlob 0 ",\"simulate\":true")
   let htmlPuzzleLedger := renderStudioInner (stAfter2.update (.setTab 2))
-  assertCond "Ledger: a locked secret carries a control for each pending condition but opening a commitment"
-    ((htmlSeedLedger.splitOn ">Open Buyout Offer</button>").length == 1 &&
-      (htmlSeedLedger.splitOn ">Open Security Audit</button>").length == 1 &&
-      (htmlSeedLedger.splitOn "kind:'openCommitment', polyId:'offer'").length == 2 &&
-      stOpenRefused.noticeIsError && stOpenRefused.bulletin.length == stSeedLedger.bulletin.length &&
-      (secretNamed stOpenRefused "Asset Transfer Key").unlockedProof?.isNone &&
-      (htmlSeedLedger.splitOn
-        s!"'step-{recovBlob}-0', false)\">Prove Recovery Credential</button>").length ≥ 2 &&
-      (htmlSeedLedger.splitOn
-        s!"'step-{recovBlob}-0', true)\">Simulate holder</button>").length ≥ 2 &&
-      (htmlSeedLedger.splitOn
-        s!"id=\"step-{recovBlob}-0\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"demo: tulip-harbor-42\"").length ≥ 2 &&
-      (htmlSeedLedger.splitOn ">Reveal Swap Claim Code</button>").length ≥ 2 &&
-      (htmlSeedLedger.splitOn "placeholder=\"demo: swap-alpha\"").length ≥ 3 &&
-      (htmlPuzzleLedger.splitOn ">Solve Factoring Bounty</button>").length ≥ 2 &&
-      (secretNamed stOffer1 "Asset Transfer Key").unlockedProof?.isSome &&
+  assertCond "Ledger: seeded secrets open through events on their own chains"
+    ((secretNamed stOffer1 "Asset Transfer Key").unlockedProof?.isSome &&
       (secretNamed stEmbargo1 "Exploit Embargo Key").unlockedProof?.isNone &&
-      (htmlEmbargo1.splitOn ">Advance 6h</button>").length ≥ 2 &&
-      (htmlEmbargo1.splitOn ">Open Security Audit</button>").length == 1 &&
       stEmbargo2.currentTime == stEmbargo1.currentTime + 360 &&
       (secretNamed stEmbargo2 "Exploit Embargo Key").unlockedProof?.isSome &&
       stEmbargo2.worldLog.any (· == "Exploit Embargo Key unlocked.") &&
-      stRecovBad.noticeIsError &&
-      (secretNamed stRecovBad "Emergency Recovery Key").unlockedProof?.isNone &&
-      (secretNamed stRecovOk "Emergency Recovery Key").unlockedProof?.isSome &&
-      (secretNamed stRecovSim "Emergency Recovery Key").unlockedProof?.isSome)
+      (secretNamed stSeed1 "Atomic Swap Key").unlockedProof?.isSome)
 
-  -- Escrow with Timeout needs a decline, which only the secret's own row offers: Decline as the
-  -- oracle, then advance to the deadline.
+  -- Signatures Chain. Signing and declining happen there: one entry per signature that a secret
+  -- asks for. Escrow with Timeout needs a decline, then the deadline.
   let stEsc0 := initialEditorState.update (.selectSavedPolicy "escrow_timeout")
   let stEsc1 ← applyClientRequestIO stEsc0
     "{\"kind\":\"sealSecret\",\"secretName\":\"Escrow Key\",\"secret\":\"ESCROW-PAYLOAD\"}"
-  let escEntry := secretNamed stEsc1 "Escrow Key"
-  let escBlob := escEntry.blob.blobId
-  let escLits := distinctSignedLits escEntry.blob.policy.toNNF.leafLiterals
-  let declineIdx := (escLits.findIdx? (fun l ↦ !l.expected)).getD 99
-  let deadlineIdx :=
-    (escLits.findIdx? (fun l ↦ match l.atom with | .time _ => true | _ => false)).getD 99
+  let escBlob := (secretNamed stEsc1 "Escrow Key").blob.blobId
+  let signAs := fun (oid : String) (expected : Bool) ↦
+    s!"\{\"kind\":\"triggerSigNow\",\"oracleId\":\"{oid}\",\"tag\":\"{escBlob}\",\"expected\":{expected}}"
   let htmlEsc1 := renderStudioInner stEsc1
-  let stEsc2 ← applyClientRequestIO stEsc1 (actOnLit escBlob declineIdx "")
+  let boardLink := renderBlobLink s!"entry-sig-pk1-{escBlob}" "Governance Board"
+  let auditorLink := renderBlobLink s!"entry-sig-pk2-{escBlob}" "Security Auditor"
+  let oracleLink := renderBlobLink s!"entry-sig-pk3-{escBlob}" "Price Oracle"
+  let stEsc2 ← applyClientRequestIO stEsc1 (signAs "pk3" false)
   let htmlEsc2 := renderStudioInner stEsc2
-  let stEsc3 ← applyClientRequestIO stEsc2 (actOnLit escBlob deadlineIdx "")
-  let htmlEsc3 := renderStudioInner stEsc3
-  assertCond "Ledger: Escrow with Timeout opens from its own row: Decline as the oracle, then advance a day"
-    (stEsc1.ledger.length == 1 && escLits.length == 4 &&
-      (htmlEsc1.splitOn ("<b>Opens when</b> (Governance Board signs and Security Auditor signs) " ++
-        "or (the clock reaches ")).length ≥ 2 &&
-      (htmlEsc1.splitOn " and Price Oracle declines).").length ≥ 2 &&
-      (htmlEsc1.splitOn ">Sign as Governance Board</button>").length ≥ 2 &&
-      (htmlEsc1.splitOn ">Sign as Security Auditor</button>").length ≥ 2 &&
-      (htmlEsc1.splitOn ">Decline as Price Oracle</button>").length ≥ 2 &&
-      (htmlEsc1.splitOn ">Advance 1d</button>").length ≥ 2 &&
+  let stEscTwice ← applyClientRequestIO stEsc2 (signAs "pk3" true)
+  let stEscStranger ← applyClientRequestIO stEsc1
+    "{\"kind\":\"triggerSigNow\",\"oracleId\":\"pk1\",\"tag\":\"no-such-secret\",\"expected\":true}"
+  let stEsc3 ← applyClientRequestIO stEsc2 "{\"kind\":\"stepWorld\",\"steps\":1440}"
+  assertCond "Signatures Chain: authorities sign or decline there; Escrow with Timeout opens after a decline and a day"
+    (stEsc1.ledger.length == 1 &&
+      signatureRequests stEsc1 == [("pk1", escBlob), ("pk2", escBlob), ("pk3", escBlob)] &&
+      (htmlEsc1.splitOn "Signatures Chain</span></h2>").length == 2 &&
+      (htmlEsc1.splitOn s!"class=\"chain-item\" id=\"entry-sig-pk3-{escBlob}\"").length == 2 &&
+      (htmlEsc1.splitOn
+        "Price Oracle <span class=\"entry-for\">for Escrow Key</span>").length == 2 &&
+      (htmlEsc1.splitOn "expected:true})\">Sign</button>").length == 4 &&
+      (htmlEsc1.splitOn "expected:false})\">Decline</button>").length == 4 &&
+      (htmlEsc1.splitOn (s!"<b>Opens when</b> ({boardLink} signs and {auditorLink} signs) " ++
+        "or (the clock reaches ")).length == 2 &&
+      (htmlEsc1.splitOn s!" and {oracleLink} declines).").length == 2 &&
+      (htmlEsc1.splitOn "secret-steps").length == 1 &&
       (secretNamed stEsc2 "Escrow Key").unlockedProof?.isNone &&
       stEsc2.worldLog.any (· == "Price Oracle declined for Escrow Key.") &&
-      (htmlEsc2.splitOn ">Decline as Price Oracle</button>").length == 1 &&
-      (htmlEsc2.splitOn ">Advance 1d</button>").length ≥ 2 &&
+      (htmlEsc2.splitOn "✗ Declined").length == 2 &&
+      (htmlEsc2.splitOn "expected:false})\">Decline</button>").length == 3 &&
+      stEscTwice.noticeIsError && stEscTwice.bulletin.length == stEsc2.bulletin.length &&
+      stEscStranger.noticeIsError && stEscStranger.bulletin.length == stEsc1.bulletin.length &&
       stEsc3.currentTime == stEsc1.currentTime + 1440 &&
       (secretNamed stEsc3 "Escrow Key").unlockedProof?.isSome &&
       (secretNamed stEsc3 "Escrow Key").verified &&
-      stEsc3.worldLog.any (· == "Escrow Key unlocked.") &&
-      (htmlEsc3.splitOn "secret-steps").length == 1)
+      stEsc3.worldLog.any (· == "Escrow Key unlocked."))
 
   -- The clock only moves time: no authority signs or declines behind the user's back. The
   -- simulated world acts only when asked, and then the clock stays where it is.
@@ -929,15 +930,14 @@ def main : IO Unit := do
   let htmlLost0 := renderStudioInner stLost0
   let stLost1 := stLost0.update (.openCommitment "audit" none)
   let htmlLost1 := renderStudioInner stLost1
-  assertCond "Ledger: a secret that can no longer open says so and offers no step"
+  assertCond "Ledger: a secret that can no longer open says so"
     (stLost0.ledger.length == 1 &&
       (htmlLost0.splitOn "kind:'openCommitment', polyId:'audit'").length == 2 &&
       (htmlLost0.splitOn "That can no longer happen.").length == 1 &&
       (secretNamed stLost1 "Lost Embargo").unlockedProof?.isNone &&
-      (htmlLost1.splitOn (s!"It needed: Security Audit is opened and differs from {auditValue}, " ++
-        "then 6h pass. That can no longer happen.")).length ≥ 2 &&
+      (htmlLost1.splitOn (s!"It needed: {auditLink} is opened and differs from {auditValue}, " ++
+        "then 6h pass. That can no longer happen.")).length == 2 &&
       (htmlLost1.splitOn ">Cannot open</span>").length ≥ 2 &&
-      (htmlLost1.splitOn "secret-steps").length == 1 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)
 
   IO.println "=== All 47 End-to-End VeriDisclose Checks Passed! ==="

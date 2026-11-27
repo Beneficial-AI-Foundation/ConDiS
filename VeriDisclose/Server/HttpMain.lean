@@ -143,14 +143,6 @@ def resolvePw (st : EditorState) (j : Lean.Json) : Option PublicWitnessTemplate 
   | some pid => st.pubWitnessEntries.find? (·.id == pid)
   | none => none
 
-/-- Literal number `lit` (in `distinctSignedLits` order) of the secret stored under `blobId`. Buttons
-on a secret name their condition this way, so they always act on that secret's own statement. -/
-def resolveLedgerLit (st : EditorState) (j : Lean.Json) : Option SignedLit := do
-  let bid ← (j.getObjValAs? String "blobId").toOption
-  let idx ← (j.getObjValAs? Nat "lit").toOption
-  let entry ← st.ledger.find? (·.blob.blobId == bid)
-  (distinctSignedLits entry.blob.policy.toNNF.leafLiterals)[idx]?
-
 /-- Trimmed text of the JSON field `secretText` (`""` when the field is absent). Phrases and claim
 codes travel as text, never as numbers. -/
 def secretTextOf (j : Lean.Json) : String :=
@@ -185,14 +177,6 @@ def revealPubWitness (st : EditorState) (title demoCode : String) (pk : PubPredK
           st.update (.emitWorldEventsNow [.pubWitnessPos pk tgt w])
         else
           withNotice st s!"{w} does not solve {title}. Nothing was revealed."
-
-/-- `revealPubWitness` for the statement `(pk, tgt)`, taking the title and the demo code from its
-chain entry when it is listed. -/
-def revealStatement (st : EditorState) (pk : PubPredKind) (tgt : Nat) (text : String) :
-    EditorState :=
-  match findPwEntry? st.pubWitnessEntries pk tgt with
-  | some p => revealPubWitness st p.title p.demoSecret pk tgt text
-  | none => revealPubWitness st (pk.describe tgt) "" pk tgt text
 
 /-- Prove the `Private Proof` statement `(a2, a1, a0, y)` with the phrase the user typed: it must
 be the phrase the statement was made from. `title` names the statement in notices. -/
@@ -502,47 +486,23 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           | none => return withNotice curState missingEntryNotice
           | some t => simulateHolderIO curState t.a2 t.a1 t.a0 t.sampleY
       | "triggerSigNow" =>
-          let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
-          let tag := (j.getObjValAs? String "tag").toOption.getD blobScopeTag
-          return curState.update (.emitWorldEventsNow [.sigEvent oid tag true])
+          -- Sign (`expected = true`) or decline on the Signatures Chain. A signature is given only
+          -- where a secret asks for one, and only once.
+          let oid := (j.getObjValAs? String "oracleId").toOption.getD ""
+          let tag := (j.getObjValAs? String "tag").toOption.getD ""
+          let expected := (j.getObjValAs? Bool "expected").toOption.getD true
+          if !(signatureRequests curState).contains (oid, tag) then
+            return withNotice curState "No secret on the Ledger asks for that signature."
+          else if curState.bulletin.any (fun a ↦ a.lit.atom == .sig oid tag) then
+            return withNotice curState "That signature was already given or declined."
+          else
+            return curState.update (.emitWorldEventsNow [.sigEvent oid tag expected])
       | "triggerPubWitnessNow" =>
           match resolvePw curState j with
           | none => return withNotice curState missingEntryNotice
           | some p =>
               return revealPubWitness curState p.title p.demoSecret p.kind p.target
                 (secretTextOf j)
-      | "actOnSecretLit" =>
-          match resolveLedgerLit curState j with
-          | none => return withNotice curState missingEntryNotice
-          | some lit =>
-              -- The page drew this button from `nextStepAtom`; the same description says what
-              -- to do, so a button can never act on anything but its own secret's condition.
-              let valid := curState.bulletin.map ExecAttestation.lit
-              let simulate := (j.getObjValAs? Bool "simulate").toOption.getD false
-              match nextStepAtom valid curState.inclusionLog curState.currentTime lit.expected
-                  lit.atom with
-              | .sign oid tag expected =>
-                  return curState.update (.emitWorldEventsNow [.sigEvent oid tag expected])
-              | .openCommitment pid _ =>
-                  -- The page offers no such control on a secret: commitments are opened on the
-                  -- Commitments Chain.
-                  let name :=
-                    ((curState.kzgEntries.find? (·.id == pid)).map (·.displayName)).getD pid
-                  return withNotice curState
-                    s!"{name} is opened on the Commitments Chain, not from a secret."
-              | .prove a2 a1 a0 y =>
-                  if simulate then simulateHolderIO curState a2 a1 a0 y
-                  else
-                    let title :=
-                      statementTitle curState.zkConstraints curState.pubWitnessEntries
-                        (.snark a2 a1 a0 y)
-                    proveWithPhraseIO curState title a2 a1 a0 y (secretTextOf j)
-              | .reveal pk tgt =>
-                  return revealStatement curState pk tgt (secretTextOf j)
-              | .advance minutes =>
-                  return curState.update (.stepWorldBy minutes [])
-              | .done | .dead | .none =>
-                  return withNotice curState "Nothing can be done about that condition right now."
       | "publishCustomRecord" =>
           let nm := (j.getObjValAs? String "name").toOption.getD ""
           let v0 := (j.getObjValAs? Nat "v0").toOption.getD 1

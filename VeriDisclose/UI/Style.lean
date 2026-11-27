@@ -628,6 +628,8 @@ code, .mono {
 .blob-zk { color: #9333ea; }
 .blob-pw { color: #d97706; }
 .blob-secret { color: #334155; }
+.blob-sig { color: #0f766e; }
+.blob-clock { color: #4338ca; }
 .blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
 .blob-tile.blob-dead { border-color: #fca5a5; background: #fffafa; }
 .chain-heading { display: flex; align-items: center; gap: 7px; }
@@ -735,18 +737,47 @@ code, .mono {
 .chain-secret-item.refuted .secret-sentence {
   color: #991b1b;
 }
-.secret-steps {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
+/* A name in a secret's sentence that links to its entry on a chain. */
+.blob-link {
+  font: inherit;
+  font-weight: 700;
+  color: #0f172a;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: #94a3b8;
+  text-underline-offset: 3px;
 }
-.step-group {
+.blob-link:hover { color: #4338ca; text-decoration-color: #4338ca; }
+/* In a secret's policy panel: the entries the policy depends on, each a link to its chain. */
+.dep-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 7px; margin-top: 10px; }
+.dep-label { font-size: 11.5px; font-weight: 700; color: #475569; margin-right: 2px; }
+.dep-chip {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 9px 3px 4px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
 }
+button.dep-chip { cursor: pointer; }
+button.dep-chip:hover { border-color: #6366f1; }
+.dep-pic { display: inline-flex; width: 18px; height: 18px; }
+.dep-name { font-weight: 700; color: #0f172a; padding-left: 3px; }
+.dep-state { color: #475569; }
+/* The entry a link points to flashes once it is in view. */
+.entry-flash { animation: entry-flash 1.8s ease-out; border-radius: 11px; }
+@keyframes entry-flash {
+  0% { box-shadow: 0 0 0 3px #6366f1; }
+  100% { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0); }
+}
+.entry-for { font-weight: 500; color: #475569; }
+.chain-empty { font-size: 12px; color: #64748b; padding: 2px 2px 4px; }
 @media (max-width: 640px) {
   .chain-secret-body { padding-left: 14px; }
 }
@@ -1326,14 +1357,14 @@ function submitReveal(pwId, inputId) {
   sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId, secretText: fieldText(inputId) }, [inputId]);
 }
 
-// A next step on a secret's own row that takes typed text: the phrase for a private proof, or a
-// claim code. The step is named by the secret and the index of the condition in its policy; the
-// server works out what that condition needs. `simulate` asks the studio to play the holder.
-function submitSecretStep(blobId, lit, inputId, simulate) {
-  const payload = { kind: 'actOnSecretLit', blobId: blobId, lit: lit };
-  if (simulate) payload.simulate = true;
-  else payload.secretText = fieldText(inputId);
-  sendAction(payload, [inputId]);
+// Show the entry a secret's policy depends on: scroll it into view on its chain and flash it.
+function showEntry(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('entry-flash');
+  void el.offsetWidth;
+  el.classList.add('entry-flash');
 }
 
 function submitInstKzg(pathStr, idx) {

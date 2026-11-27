@@ -569,6 +569,9 @@ def commitmentTip : String := "Hidden value. Checkable once opened."
 entry carries an explanation of its own. -/
 def privateProofTip : String := "Proves knowledge of a phrase. The phrase stays private."
 
+/-- What a signature entry is, in one short phrase. Shown on hover; the same for every entry. -/
+def signatureTip : String := "An authority's signature for one secret. Public once given."
+
 /-- What a public witness of kind `k` is, in one short phrase. Shown on hover; it depends only on
 whether the entry is a claim code or an open puzzle. -/
 def publicWitnessTip (k : PubPredKind) : String :=
@@ -714,31 +717,41 @@ def plainAuthorityOf (oracles : List ExecOracleKey) (oid : OracleId) : String :=
 /-- A condition in plain words, as it reads in a sentence about what a secret waits for:
 "Governance Board signs", "Clinical Trial is opened and equals 5", "Swap Claim Code is
 revealed". `expected = false` is the opposite outcome ("declines", "differs from"). Names come from
-the authorities and the chain entries; no formula is printed. -/
-def plainAtom (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
-    (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) (expected : Bool) :
-    EventAtom → String
-  | .sig oid _ =>
-      let who := plainAuthorityOf oracles oid
+the authorities and the chain entries; no formula is printed.
+
+`named` decorates each name it prints, given the event the name belongs to: the identity for plain
+text, or a wrapper that turns the name into a link to its chain entry. -/
+def plainAtomWith (named : EventAtom → String → String) (oracles : List ExecOracleKey)
+    (kzg : List ExecKzgEntry) (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
+    (expected : Bool) : EventAtom → String
+  | .sig oid tag =>
+      let who := named (.sig oid tag) (plainAuthorityOf oracles oid)
       if expected then s!"{who} signs" else s!"{who} declines"
   | .time ep =>
       if expected then s!"the clock reaches {formatBeaconFriendly ep}"
       else s!"the clock is still before {formatBeaconFriendly ep}"
   | .snark a2 a1 a0 y =>
-      let title := statementTitle zks pws (.snark a2 a1 a0 y)
+      let title := named (.snark a2 a1 a0 y) (statementTitle zks pws (.snark a2 a1 a0 y))
       if expected then s!"{title} is proven" else s!"{title} is shown to have no solution"
   | .pubWitness k t =>
-      let title := statementTitle zks pws (.pubWitness k t)
+      let title := named (.pubWitness k t) (statementTitle zks pws (.pubWitness k t))
       if !expected then s!"{title} is shown to have no answer"
       else if k == .hashLock then s!"{title} is revealed"
       else s!"{title} is solved"
   | .kzg pid z y =>
-      let name := (kzg.find? (·.id == pid)).map ExecKzgEntry.displayName |>.getD pid
+      let name :=
+        named (.kzg pid z y) ((kzg.find? (·.id == pid)).map ExecKzgEntry.displayName |>.getD pid)
       let slot := if z == 0 then name else s!"{name} (value {z + 1})"
       if expected then s!"{slot} is opened and equals {y}"
       else s!"{slot} is opened and differs from {y}"
   | .after anchor d =>
-      s!"{plainAtom oracles kzg zks pws expected anchor}, then {formatDuration d} pass"
+      s!"{plainAtomWith named oracles kzg zks pws expected anchor}, then {formatDuration d} pass"
+
+/-- `plainAtomWith` with names as plain text. -/
+def plainAtom (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
+    (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) (expected : Bool)
+    (atom : EventAtom) : String :=
+  plainAtomWith (fun _ name ↦ name) oracles kzg zks pws expected atom
 
 /-- `plainAtom` for a signed literal. -/
 def plainLit (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
@@ -1083,5 +1096,21 @@ def initialEditorState : EditorState :=
     worldLog := []
     ledger := []
     expandedBlobIds := [] }
+
+/-- The events a policy depends on: the base event of each of its conditions (a waiting period
+counts as the event that starts it), each once, in the order they appear. -/
+def policyDependencies (pol : Policy) : List EventAtom :=
+  (pol.toNNF.leafLiterals.map (·.atom.baseAtom)).foldl
+    (fun acc a ↦ if acc.contains a then acc else acc ++ [a]) []
+
+/-- Every signature that a secret on the Ledger asks for, as (authority, tag) pairs, each once:
+secrets in the order they were locked, conditions in the order of each policy. These are the
+entries of the Signatures Chain, and the only signatures the HTTP layer will give. -/
+def signatureRequests (s : EditorState) : List (OracleId × String) :=
+  (s.ledger.reverse.flatMap fun e ↦ policyDependencies e.blob.policy).foldl
+    (fun acc a ↦
+      match a with
+      | .sig oid tag => if acc.contains (oid, tag) then acc else acc ++ [(oid, tag)]
+      | _ => acc) []
 
 end VeriDisclose.UI
