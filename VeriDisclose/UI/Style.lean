@@ -454,17 +454,11 @@ code, .mono {
   border-radius: var(--radius);
   padding: 15px 20px;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.world-row {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+  margin-bottom: 16px;
 }
 .clock-readout {
   font-size: 20px;
@@ -481,121 +475,6 @@ code, .mono {
   color: #64748b;
   margin-top: 1px;
 }
-/* Public record: everything posted, as one chain of linked blocks under the clock. The blocks are
-   listed newest first and laid out right to left, so the strip opens on the newest entry. */
-.record { min-width: 0; }
-.record-head {
-  display: flex;
-  align-items: center;
-  gap: 6px 10px;
-  flex-wrap: wrap;
-  margin-bottom: 7px;
-}
-.record-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  color: #1e1b4b;
-}
-.record-sub { font-size: 11.5px; color: #475569; }
-.chain-glyph { width: 20px; height: 9px; flex: none; }
-.record-strip {
-  display: flex;
-  flex-direction: row-reverse;
-  align-items: stretch;
-  overflow-x: auto;
-  padding: 3px 2px 9px;
-  scrollbar-width: thin;
-}
-/* With room to spare the chain starts at the left; the free space goes right of the newest end. */
-.record-strip > :first-child { margin-right: auto; }
-.rec-block {
-  flex: none;
-  width: 160px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 9px;
-  box-shadow: inset 0 3px 0 #94a3b8;
-  padding: 8px 9px 6px;
-}
-.rec-title {
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.3;
-  color: #0f172a;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-}
-.rec-detail {
-  font-size: 11px;
-  line-height: 1.3;
-  color: #64748b;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.rec-time { font-size: 11px; color: #475569; margin-top: auto; padding-top: 3px; }
-.rec-block .math { font-size: 11px; overflow-wrap: anywhere; }
-.rec-link { flex: none; display: flex; align-items: center; color: #64748b; margin: 0 -3px; z-index: 1; }
-.rec-block.rec-secret { box-shadow: inset 0 3px 0 #334155; }
-.rec-block.rec-commitment { box-shadow: inset 0 3px 0 #0284c7; }
-.rec-block.rec-zk { box-shadow: inset 0 3px 0 #9333ea; }
-.rec-block.rec-pw { box-shadow: inset 0 3px 0 #d97706; }
-.rec-block.rec-sig { box-shadow: inset 0 3px 0 #0f766e; }
-.rec-block.rec-clock { box-shadow: inset 0 3px 0 #4f46e5; }
-.rec-block.rec-unlocked {
-  box-shadow: inset 0 3px 0 #10b981;
-  background: #f0fdf4;
-  border-color: #6ee7b7;
-}
-.rec-block.rec-neg { background: #fffafa; border-color: #fecaca; }
-.rec-block.rec-next { background: transparent; border-style: dashed; box-shadow: none; }
-.rec-block.rec-next .rec-title, .rec-block.rec-more .rec-title { color: #64748b; font-weight: 600; }
-.rec-block.rec-more { justify-content: center; box-shadow: none; }
-.rec-flash { animation: rec-flash 1.6s ease-out; }
-@keyframes rec-flash {
-  0% { outline: 3px solid #6366f1; outline-offset: 2px; }
-  100% { outline: 3px solid transparent; outline-offset: 2px; }
-}
-/* What is private about a row, and its entries on the public record. */
-.pp-lines { display: flex; flex-direction: column; gap: 3px; margin-top: 5px; }
-.pp-line { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; color: #475569; }
-.pp-label { flex: none; width: 44px; font-weight: 700; color: #64748b; }
-.pp-chips { display: flex; flex-wrap: wrap; gap: 4px 5px; }
-.rec-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.5;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
-  cursor: pointer;
-}
-.rec-chip:hover { border-color: #6366f1; }
-.rec-chip .chain-glyph { width: 15px; height: 7px; }
-.rec-chip-time { color: #64748b; font-weight: 500; }
-.rec-chip.rec-commitment { color: #0369a1; }
-.rec-chip.rec-zk { color: #7e22ce; }
-.rec-chip.rec-pw { color: #b45309; }
-.rec-chip.rec-sig { color: #0f766e; }
-.rec-chip.rec-clock { color: #4338ca; }
-.rec-chip.rec-unlocked { color: #065f46; background: #dcfce7; border-color: #6ee7b7; }
-.rec-chip.rec-neg { color: #991b1b; border-color: #fecaca; }
 .ledger-list {
   display: flex;
   flex-direction: column;
@@ -1352,16 +1231,6 @@ function submitProve(zkId, inputId) {
 // what an empty field means (a starter's demo code, or the simulated solver for a puzzle).
 function submitReveal(pwId, inputId) {
   sendAction({ kind: 'triggerPubWitnessNow', pwId: pwId, secretText: fieldText(inputId) }, [inputId]);
-}
-
-// Show one entry of the public record: bring its block into view in the strip and flash it.
-function showRecord(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-  el.classList.remove('rec-flash');
-  void el.offsetWidth;
-  el.classList.add('rec-flash');
 }
 
 // A next step on a secret's own row that takes typed text: the phrase for a private proof, or a
