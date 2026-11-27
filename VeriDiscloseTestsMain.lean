@@ -177,7 +177,7 @@ def main : IO Unit := do
       (htmlOneBlobPol.splitOn ">My Bid = 777</text>").length ≥ 2 &&
       (htmlSecComm.splitOn ">My Bid").length ≥ 2 &&
       stAfterBidSeal.livePolicySummary == "Security Audit ≠ 0" &&
-      (htmlLedOpened.splitOn "✓ Opened = 777").length ≥ 2 &&
+      (htmlLedOpened.splitOn "✓ Opened: 777").length ≥ 2 &&
       bidUnlocked.unlockedProof?.isSome &&
       bidUnlocked.verified &&
       bezoutUnlocked.unlockedProof?.isSome &&
@@ -333,8 +333,8 @@ def main : IO Unit := do
     ((htmlLiveSwap.splitOn "Swap code").length ≥ 2 &&
       (htmlLiveSwap.splitOn "Public Witnesses Chain").length ≥ 2 &&
       (htmlLiveSwap.splitOn "inst-pwtgt-").length == 1 &&
-      (htmlStructSwap.splitOn "Reveal w").length ≥ 2 &&
-      (htmlStructSwap.splitOn "Now + Δ").length ≥ 2 &&
+      (htmlStructSwap.splitOn ">a code or answer</text>").length ≥ 2 &&
+      (htmlStructSwap.splitOn ">after a delay</text>").length ≥ 2 &&
       (htmlPureComm.splitOn "Trial = ?").length ≥ 2 &&
       (htmlSwitchExam.splitOn "Contest = ?").length ≥ 2 &&
       (htmlSwitchExam.splitOn "value=\"42\"").length == 1 &&
@@ -511,7 +511,7 @@ def main : IO Unit := do
   let stAfterBetaSig := stAfterAlphaSig.update (.stepWorld [.sigEvent "pk1" bidBeta true])
   let entryBeta2 := (stAfterBetaSig.ledger.find? (·.secretName == "Vault Beta")).getD default
   assertCond "Single Signature on-the-fly, key-only SIGN → Secret lock box SVG, and per-secret replay isolation"
-    ((htmlStructSig.splitOn ">pk</text>").length ≥ 2 &&
+    ((htmlStructSig.splitOn ">any authority</text>").length ≥ 2 &&
       (htmlBoardSig.splitOn "<title>Secret</title>").length ≥ 2 &&
       (htmlBoardSig.splitOn "inst-preset-").length == 1 &&
       (htmlBoardSig.splitOn "Signs:").length == 1 &&
@@ -724,4 +724,54 @@ def main : IO Unit := do
     (swapSeed.policyName == "Swap Claim Code" &&
       swapSeed.unlockedProof?.isSome && swapSeed.verified)
 
-  IO.println "=== All 40 End-to-End VeriDisclose Checks Passed! ==="
+  -- 14. Plain view. Outside the math view (between the `<!--math-->` markers) and the Details
+  -- drawer, no page shows a formula, a hex tag or a round number.
+  let plainBody := fun (st : EditorState) ↦
+    let main := ((renderStudioInner st).splitOn "<details class=\"tech-drawer\"").headD ""
+    String.join <| (main.splitOn "<!--math-->").map fun part ↦
+      match part.splitOn "<!--/math-->" with
+      | _ :: rest@(_ :: _) => String.intercalate "<!--/math-->" rest
+      | other => String.join other
+  let jargon := ["w²", "SHA-256(", "mod 65537", "0x", "P(w)", "R(x, w)", "KZG", "NIZK",
+    "Bézout", "Round #", "r#", "σ_", "Δ", "≡", "∧", "(mod q)"]
+  let offenders := fun (text : String) ↦ jargon.filter fun j ↦ (text.splitOn j).length != 1
+  let lockPages := starterPolicies.map fun sp ↦
+    initialEditorState.update (.selectSavedPolicy sp.id)
+  let structPages := lockPages.map (·.update .toggleStructureMode)
+  -- A busy Ledger: seeded secrets, one event of every kind, a clock step, all policies opened.
+  let seedBusy ← buildSeedDemoActionIO initialEditorState
+  let stBusy0 := initialEditorState.update seedBusy
+  let stBusy1 ← applyClientRequestIO stBusy0
+    "{\"kind\":\"simulateZkHolder\",\"zkId\":\"salted_cred\"}"
+  let stBusy2 ← applyClientRequestIO stBusy1
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_code\"}"
+  let stBusy3 := (stBusy2.update (.openCommitment "audit" none)).update
+    (.openCommitment "offer" none)
+  let stBusy4 := stBusy3.update (.stepWorldBy 720 [])
+  let stBusy5 := stBusy4.ledger.foldl
+    (fun st e ↦ st.update (.toggleLedgerPolicy e.blob.blobId)) stBusy4
+  let stBusy6 ← applyClientRequestIO stBusy5
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"secretText\":\"5\"}"
+  let ledgerPages := [stBusy0, stBusy1, stBusy2, stBusy3, stBusy4, stBusy5, stBusy6]
+  let badPages := (lockPages ++ structPages ++ ledgerPages).filterMap fun st ↦
+    match offenders (plainBody st) with
+    | [] => none
+    | js => some s!"{st.activeTab}:{st.activePolicyId}:{js}"
+  let badLogs := stBusy5.worldLog.filter fun ln ↦ !(offenders ln).isEmpty
+  assertCond s!"Plain view: no formula, hex tag or round number outside the math view {badPages} {badLogs}"
+    (badPages.isEmpty && badLogs.isEmpty &&
+      stBusy5.ledger.all (·.unlockedProof?.isSome) &&
+      stBusy5.worldLog.any (fun ln ↦ (ln.splitOn "6h have passed since").length ≥ 2))
+
+  -- The math view keeps the exact data: full statement, full lock, commitment, round number.
+  let htmlBusy := renderStudioInner stBusy5
+  assertCond "Math view: the exact statement, lock, commitment and round number are all in the page"
+    ((htmlBusy.splitOn s!"w²+97w+1337 = {recoveryRef} (mod q)").length ≥ 2 &&
+      (htmlBusy.splitOn ("SHA-256(“ConDiS.ClaimCode.v1|” ‖ code) = " ++
+        "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2")).length ≥ 2 &&
+      (htmlBusy.splitOn "<span class=\"math\">Round #720</span>").length ≥ 2 &&
+      (htmlBusy.splitOn "blinded KZG commitment").length ≥ 2 &&
+      (htmlBusy.splitOn "id=\"math-toggle\"").length ≥ 2 &&
+      ((renderFullStudioPage stBusy5).splitOn "function toggleMath").length ≥ 2)
+
+  IO.println "=== All 42 End-to-End VeriDisclose Checks Passed! ==="

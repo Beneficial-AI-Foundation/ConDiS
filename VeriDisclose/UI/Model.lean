@@ -682,6 +682,40 @@ def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTem
       | none => k.describe t
   | other => other.prettyHuman
 
+/-- A condition in plain words, as it reads in a sentence about what a secret waits for:
+"Governance Board (pk₁) signs", "Clinical Trial is opened and equals 5", "Swap Claim Code is
+revealed". `expected = false` is the opposite outcome ("declines", "differs from"). Names come from
+the authorities and the chain entries; no formula is printed. -/
+def plainAtom (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
+    (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) (expected : Bool) :
+    EventAtom → String
+  | .sig oid _ =>
+      let who := (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
+      if expected then s!"{who} signs" else s!"{who} declines"
+  | .time ep =>
+      if expected then s!"the clock reaches {formatBeaconUtc ep}"
+      else s!"the clock is still before {formatBeaconUtc ep}"
+  | .snark a2 a1 a0 y =>
+      let title := statementTitle zks pws (.snark a2 a1 a0 y)
+      if expected then s!"{title} is proven" else s!"{title} is shown to have no solution"
+  | .pubWitness k t =>
+      let title := statementTitle zks pws (.pubWitness k t)
+      if !expected then s!"{title} is shown to have no answer"
+      else if k == .hashLock then s!"{title} is revealed"
+      else s!"{title} is solved"
+  | .kzg pid z y =>
+      let name := (kzg.find? (·.id == pid)).map ExecKzgEntry.displayName |>.getD pid
+      let slot := if z == 0 then name else s!"{name} (value {z + 1})"
+      if expected then s!"{slot} is opened and equals {y}"
+      else s!"{slot} is opened and differs from {y}"
+  | .after anchor d =>
+      s!"{formatDuration d} after {plainAtom oracles kzg zks pws expected anchor}"
+
+/-- `plainAtom` for a signed literal. -/
+def plainLit (oracles : List ExecOracleKey) (kzg : List ExecKzgEntry)
+    (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) (l : SignedLit) : String :=
+  plainAtom oracles kzg zks pws l.expected l.atom
+
 /-- Real-world witness event arising during a randomized **Time Arrow** tick (`stepWorld`). -/
 inductive WorldEvent where
   /-- Signer `oid` attests `(tag, expected)`. -/

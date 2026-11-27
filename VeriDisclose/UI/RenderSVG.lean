@@ -52,6 +52,29 @@ def escapeJsSingle (s : String) : String :=
     | '\n' => acc ++ " "
     | c => acc.push c) ""
 
+/-- A line of exact math (a formula, a hex tag, a round number) under the row it belongs to. It is
+hidden unless the page carries the `math-on` class, which the "Show math" switch in the top bar
+toggles. `html` is inserted as is, so callers escape any text. The comment markers let the test
+suite cut these parts out when it checks that the plain view shows no formula. -/
+def mathLine (html : String) : String :=
+  s!"<!--math--><div class=\"math\">{html}</div><!--/math-->"
+
+/-- Inline variant of `mathLine`. Inside a flex row it still takes a line of its own. -/
+def mathInline (html : String) : String :=
+  s!"<!--math--><span class=\"math\">{html}</span><!--/math-->"
+
+/-- Exact statement of a `Private Proof` for the math view, as HTML. -/
+def zkMathText (a2 a1 a0 y : Nat) : String :=
+  s!"{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {y} (mod q) · w stays hidden · " ++
+    "demo relation: anyone can solve it for a valid w"
+
+/-- Exact statement of a `Public Witness` for the math view, as HTML (a claim-code lock in full). -/
+def pwMathText (k : PubPredKind) (t : Nat) : String :=
+  match k with
+  | .hashLock =>
+      s!"SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = 0x{bytesToHex (natToBytesBE t 32)}"
+  | _ => escapeHtml (formatPubWitnessFormula k t)
+
 /-- Look up the human-friendly display name of a sealed KZG batch (`"audit"` → `"Sealed Audit Report"`). -/
 def recordDisplayName (entries : List ExecKzgEntry) (pid : String) : String :=
   match entries.find? (fun e ↦ e.id == pid) with
@@ -312,7 +335,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
         | .orGate => ("OR", "#2563eb", 108, 82)
         | .notGate => ("NOT", "#7c3aed", 108, 82)
         | .afterGate d =>
-            let lbl := if isTemplate then "AFTER +Δ" else s!"AFTER +{formatDuration d}"
+            let lbl := if isTemplate then "AFTER a delay" else s!"AFTER +{formatDuration d}"
             (lbl, "#4338ca", 128, 104)
         | .thresholdGate k => (s!"{k} of {cs.length}", "#b45309", 108, 82)
       let borderCol :=
@@ -329,7 +352,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
   | .leaf atom =>
       match atom with
       | .sig oid _ =>
-          let rhs := if isTemplate then "pk" else authorityKeyBadge oid
+          let rhs := if isTemplate then "any authority" else authorityKeyBadge oid
           let borderCol := if isSelected then "#0f766e" else "#94a3b8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -339,7 +362,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             <text x=\"{pn.cx + 22}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#0f172a\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.5\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .time delta =>
-          let rhs := if isTemplate then "Now + Δ" else s!"Now + {formatDuration delta}"
+          let rhs := if isTemplate then "after a delay" else s!"Now + {formatDuration delta}"
           let borderCol := if isSelected then "#4338ca" else "#818cf8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -349,7 +372,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             <text x=\"{pn.cx + 22}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#1e1b4b\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.4\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .after _ d =>
-          let rhs := if isTemplate then "+Δ" else s!"+{formatDuration d}"
+          let rhs := if isTemplate then "a delay" else s!"+{formatDuration d}"
           let borderCol := if isSelected then "#4338ca" else "#818cf8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -359,7 +382,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             <text x=\"{pn.cx + 23}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#1e1b4b\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.2\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .snark a2 a1 a0 y =>
-          let rhs := if isTemplate then "Hidden w" else compactZkLabel zks a2 a1 a0 y
+          let rhs := if isTemplate then "a secret phrase" else compactZkLabel zks a2 a1 a0 y
           let borderCol := if isSelected then "#7e22ce" else "#c084fc"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -370,7 +393,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
           </g>"
       | .pubWitness k t =>
           let rhs :=
-            if isTemplate then "Reveal w"
+            if isTemplate then "a code or answer"
             else compactPubWitnessLabel pws k t
           let borderCol := if isSelected then "#b45309" else "#fbbf24"
           s!"<g {clsAttr} {clickAttr}>
@@ -382,7 +405,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
           </g>"
       | .kzg pid z y =>
           let rhs :=
-            if isTemplate then "C = v"
+            if isTemplate then "a hidden value"
             else if !editedPaths.contains pn.path then
               let lhs := formatCommLhs entries pid z
               s!"{lhs} = ?"
@@ -507,10 +530,10 @@ def renderEvalSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEnt
         match atom with
         | .sig oid _ =>
             s!"Sign · {authorityKeyBadge oid}"
-        | .time ep => s!"≥ {formatBeaconCompact ep}"
+        | .time ep => s!"From {formatBeaconCompact ep}"
         | .after _ d => s!"After · +{formatDuration d}"
         | .snark a2 a1 a0 y =>
-            s!"Private · {compactZkLabel zks a2 a1 a0 y}"
+            s!"Proof · {compactZkLabel zks a2 a1 a0 y}"
         | .pubWitness k t =>
             -- The revealed code or answer is shown on the row below the tree, not on the card:
             -- a code can be long, and the card is 184px wide.
@@ -518,7 +541,9 @@ def renderEvalSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEnt
             | some _ =>
                 let verb := if k == .hashLock then "Revealed" else "Solved"
                 s!"{verb} · {compactPubWitnessLabel pws k t}"
-            | none => s!"Witness · {compactPubWitnessLabel pws k t}"
+            | none =>
+                let kindWord := if k == .hashLock then "Code" else "Puzzle"
+                s!"{kindWord} · {compactPubWitnessLabel pws k t}"
         | .kzg pid z y =>
             s!"Commit · {formatCommLhs entries pid z}={y}"
       s!"<g>
@@ -716,8 +741,9 @@ def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (Ev
       else
         "<span class=\"pill pill-unknown\">◌ Waiting</span>"
 
-/-- Commit → Lock → Reveal lifecycle badge for `(pid, z, y)` — shows only the blinded commitment
-`Com = F(τ)•G` (plus 1-pt KZG vs 2-pt Bézout proof mode) until index `z` is opened on `bulletin`! -/
+/-- Status badge of a `Commitment Match` condition `(pid, z, y)`: waiting until index `z` is opened
+on the Ledger, then the opened value and whether it meets the condition. The commitment itself and
+the proof mode (1-pt KZG, or 2-pt Bézout for "differs from") go to the math view. -/
 def renderRecordMatchBadge (entries : List ExecKzgEntry) (bulletin : List ExecAttestation)
     (pid : String) (z y : Nat) (isNeg hasVal : Bool) : String :=
   let modeHint := if isNeg then "2-pt Bézout" else "1-pt KZG"
@@ -728,19 +754,19 @@ def renderRecordMatchBadge (entries : List ExecKzgEntry) (bulletin : List ExecAt
         match a.lit.atom with
         | .kzg p idx _ => p == pid && idx == z
         | _ => false)
+      let math := mathInline s!"Com {escapeHtml entry.commitment.shortLabel} · {modeHint}"
       if !openedOnLedger then
-        s!"<span class=\"pill pill-unknown mono\">◌ Committed {escapeHtml entry.commitment.shortLabel} · {modeHint}</span>"
+        s!"<span class=\"pill pill-unknown\">◌ Waiting</span>{math}"
       else
         let actual := evalPolyModQ entry.proverCoeffs z
         if !hasVal then
-          s!"<span class=\"pill pill-info mono\">✓ Revealed (= {actual}) · enter target</span>"
+          s!"<span class=\"pill pill-info\">✓ Opened: {actual} · enter a value</span>{math}"
         else
           let holds := if isNeg then actual != y else actual == y
           if holds then
-            let rel := if isNeg then s!"{actual} ≠ {y}" else s!"= {actual}"
-            s!"<span class=\"pill pill-true mono\">✓ Revealed ({rel}) · {modeHint}</span>"
+            s!"<span class=\"pill pill-true\">✓ Opened: {actual}</span>{math}"
           else
-            s!"<span class=\"pill pill-false mono\">✗ Revealed (= {actual})</span>"
+            s!"<span class=\"pill pill-false\">✗ Cannot be met · opened: {actual}</span>{math}"
 
 /-- Trigger-kind dropdown shown on leaves inside an `AFTER` subtree so any instance of
 `Relative Time` can switch its trigger event across all 4 atomic classes in one click. -/
@@ -764,7 +790,7 @@ def renderTriggerKindSelector (underAfter : Bool) (pathStr : String) (idx : Nat)
 commitment to `Commitments Chain`). -/
 def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#0369a1;font-weight:600;\">+ New commitment (post blinded blob to Commitments Chain)</summary>
+    <summary style=\"cursor:pointer;color:#0369a1;font-weight:600;\">+ New commitment (a hidden value that anyone can check once it is opened)</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#334155;\">Name:</span>
       <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\"/>
@@ -899,12 +925,12 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                 let curId := zkEntryId s.zkConstraints a2 a1 a0 y
                 ("secret_proof",
                   s!"<select id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId}</select>
-                     <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {shortNat y}</span>")
+                     {mathInline (zkMathText a2 a1 a0 y)}")
             | .leaf (.pubWitness k t) =>
                 let curId := pwEntryId s.pubWitnessEntries k t
                 ("pub_witness",
                   s!"<select id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
-                     <span class=\"mono\" style=\"font-size:11.5px;color:#92400e;background:#fffbeb;padding:3px 8px;border-radius:6px;border:1px solid #fde68a;\">{escapeHtml (formatPubWitnessFormula k t)}</span>")
+                     {mathInline (pwMathText k t)}")
             | _ =>
                 ("single_sig",
                   renderAuthoritySigControls s.oracles
@@ -1095,7 +1121,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               <span class=\"pill\" style=\"background:#f3e8ff;color:#7e22ce;\">Private Proof</span>
               {trigSel}
               <select id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
-              <span class=\"mono\" style=\"font-size:11.5px;color:#6b21a8;background:#faf5ff;padding:3px 8px;border-radius:6px;border:1px solid #e9d5ff;\">{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = {shortNat y}</span>
+              {mathInline (zkMathText a2 a1 a0 y)}
             </div>
             {badge}
           </div>
@@ -1114,7 +1140,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               <span class=\"pill\" style=\"background:#fef3c7;color:#b45309;\">Public Witness</span>
               {trigSel}
               <select id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
-              <span class=\"mono\" style=\"font-size:11.5px;color:#92400e;background:#fffbeb;padding:3px 8px;border-radius:6px;border:1px solid #fde68a;\">{escapeHtml (formatPubWitnessFormula k t)}</span>
+              {mathInline (pwMathText k t)}
             </div>
             {badge}
           </div>
@@ -1177,9 +1203,10 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
         let statusChip :=
           if opened0 then
             let val := evalPolyModQ e.proverCoeffs 0
-            s!"<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ = {val}</span>"
+            s!"<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Opened: {val}</span>"
           else
-            s!"<span class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">{escapeHtml e.commitment.shortLabel}</span>"
+            -- This strip is a picker: a commitment that is still closed carries no status word.
+            ""
         s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml e.displayName}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml e.displayName}</span>
           {statusChip}
@@ -1410,11 +1437,14 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
         | .kzg p fIdx _ => p == e.id && fIdx == z
         | _ => false)
     let rowCls := if allOpened then "chain-row resolved" else "chain-row"
+    let comLines :=
+      "<div style=\"font-size:11.5px;color:#475569;\">Hidden value, checkable once opened</div>" ++
+        mathLine s!"Com {escapeHtml e.commitment.shortLabel} · blinded KZG commitment"
     if e.tableEntries.length ≤ 1 then
       let actionHtml :=
         if allOpened then
           let val := evalPolyModQ e.proverCoeffs 0
-          s!"<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Opened = {val}</span>"
+          s!"<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Opened: {val}</span>"
         else
           s!"<button class=\"btn btn-sky\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"sendAction(\{kind:'openCommitment', polyId:'{pidJs}'})\">Open</button>"
       s!"<div class=\"{rowCls}\">
@@ -1422,7 +1452,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
           <span class=\"chain-idx mono\">#{idx + 1}</span>
           <div>
             <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml e.displayName}</div>
-            <div class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">Com {escapeHtml e.commitment.shortLabel}</div>
+            {comLines}
           </div>
         </div>
         {actionHtml}
@@ -1449,7 +1479,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
             <span class=\"chain-idx mono\">#{idx + 1}</span>
             <div>
               <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml e.displayName}</div>
-              <div class=\"mono\" style=\"font-size:10.5px;color:#64748b;\">Com {escapeHtml e.commitment.shortLabel}</div>
+              {comLines}
             </div>
           </div>
           {openAllBtn}
@@ -1462,7 +1492,8 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2>Commitments Chain</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Blinded KZG commitments <code>C = F(τ)·G</code> · <b>Open</b> reveals value &amp; unlocks matching secrets</div>
+        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Hidden values that anyone can check once opened · <b>Open</b> shows the value and unlocks matching secrets</div>
+        {mathLine "Blinded KZG commitments <code>C = F(τ)·G</code>"}
       </div>
       <span class=\"pill pill-unknown mono\">#{s.kzgEntries.length}</span>
     </div>
@@ -1504,7 +1535,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
         <div>
           <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</div>
           <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml t.hint}</div>
-          <div class=\"mono\" style=\"font-size:11px;color:#64748b;\">{escapeHtml (formatQuadPoly "w" t.a2 t.a1 t.a0)} = {shortNat t.sampleY}</div>
+          {mathLine (zkMathText t.a2 t.a1 t.a0 t.sampleY)}
         </div>
       </div>
       {actionHtml}
@@ -1515,7 +1546,8 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2>Private Proofs Chain</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Public polynomial relations <code>P(w) = y</code> · <b>Prove</b> verifies NIZK without revealing <code>w</code></div>
+        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Someone proves they know a secret without showing it · <b>Prove</b> needs the phrase</div>
+        {mathLine "Public polynomial relations <code>P(w) = y</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
       <span class=\"pill pill-unknown mono\">#{s.zkConstraints.length}</span>
     </div>
@@ -1567,7 +1599,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
         <div>
           <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</div>
           <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml p.hint}</div>
-          <div class=\"mono\" style=\"font-size:11px;color:#64748b;\">{escapeHtml p.formula}</div>
+          {mathLine (pwMathText p.kind p.target)}
         </div>
       </div>
       {actionHtml}
@@ -1578,7 +1610,8 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2>Public Witnesses Chain</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Public statements <code>R(x, w)</code> · <b>Reveal w</b> publishes <code>w</code> in plaintext to unlock secrets</div>
+        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Unlocks when a code or a puzzle answer is published · <b>Reveal</b> shows it to everyone</div>
+        {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
       </div>
       <span class=\"pill pill-unknown mono\">#{s.pubWitnessEntries.length}</span>
     </div>
@@ -1641,7 +1674,8 @@ def renderLedgerPage (s : EditorState) : String :=
       <div>
         <div style=\"display:flex;align-items:center;gap:8px;flex-wrap:wrap;\">
           <span class=\"pill pill-info\">Shared World</span>
-          <span class=\"clock-readout mono\">{formatBeaconUtc s.currentTime} · Round #{s.currentTime}</span>
+          <span class=\"clock-readout mono\">{formatBeaconUtc s.currentTime}</span>
+          {mathInline s!"Round #{s.currentTime}"}
         </div>
         <div class=\"world-ticker\">{escapeHtml latestMsg}</div>
       </div>
@@ -1674,11 +1708,11 @@ def renderLedgerPage (s : EditorState) : String :=
         -- Icon and text follow the same fact (`unlockedProof?`), so they cannot disagree.
         let (cardCls, symCls, symChar, symTitle) :=
           if isUnlocked then
-            ("chain-secret-item unlocked", "status-symbol-sm sym-true", "✓", "Policy Satisfied")
+            ("chain-secret-item unlocked", "status-symbol-sm sym-true", "✓", "Unlocked")
           else if polEval == TriVal.false then
-            ("chain-secret-item refuted", "status-symbol-sm sym-false", "✗", "Policy Refuted")
+            ("chain-secret-item refuted", "status-symbol-sm sym-false", "✗", "Cannot open")
           else
-            ("chain-secret-item", "status-symbol-sm sym-unknown", "◌", "Pending")
+            ("chain-secret-item", "status-symbol-sm sym-unknown", "◌", "Locked")
         let shortCom := shortHex (bytesToHex entry.blob.commitment) 6
         let revInline :=
           let revs := distinctSignedLits entry.blob.policy.toNNF.leafLiterals |>.filterMap fun l ↦
@@ -1687,21 +1721,33 @@ def renderLedgerPage (s : EditorState) : String :=
                 let verb := if k == .hashLock then "revealed" else "solved"
                 some s!"{verb} {revealedText k w}"
             | _ => none
-          if revs.isEmpty then "" else " · " ++ String.intercalate ", " revs
+          String.intercalate ", " revs
+        -- The commitment and the unlock round are exact data for the math view.
+        let roundInfo :=
+          match entry.unlockedAt? with
+          | some t => s!" · unlocked at round {t}"
+          | none => ""
+        let comMath := mathInline s!"Com 0x{shortCom}{roundInfo}"
         let secretZone :=
           match entry.unlockedProof? with
           | some proof =>
               let plain := String.fromUTF8? proof.secret |>.getD ("0x" ++ bytesToHex proof.secret)
-              let tInfo := match entry.unlockedAt? with | some t => s!"r#{t}" | none => ""
+              let revChip :=
+                if revInline.isEmpty then ""
+                else
+                  s!"<span class=\"pill pill-true\" style=\"font-size:11px;\">{escapeHtml revInline}</span>"
               s!"<div class=\"unlocked-secret-inline mono\">
                 <span>Unlocked: {escapeHtml plain}</span>
-                <span class=\"pill pill-true\" style=\"font-size:10.5px;\">✓ {tInfo}{escapeHtml revInline}</span>
-              </div>"
+                {revChip}
+              </div>
+              {comMath}"
           | none =>
               if polEval == TriVal.false then
-                s!"<span class=\"mono\" style=\"font-size:12px;color:#b91c1c;font-weight:600;\">Refuted · Com 0x{shortCom}</span>"
+                s!"<span style=\"font-size:12.5px;color:#b91c1c;font-weight:700;\">Cannot open</span>
+                {comMath}"
               else
-                s!"<span class=\"mono\" style=\"font-size:12px;color:#64748b;\">Locked · Com 0x{shortCom}</span>"
+                s!"<span style=\"font-size:12.5px;color:#64748b;font-weight:600;\">Locked</span>
+                {comMath}"
         let polBtnCls := if isExpanded then "policy-toggle-btn open" else "policy-toggle-btn"
         let caret := if isExpanded then "▾" else "▸"
         let polBtn :=
@@ -1735,7 +1781,8 @@ def renderLedgerPage (s : EditorState) : String :=
       <div class=\"card-head\">
         <div>
           <h2>Secrets Chain</h2>
-          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Threshold &amp; witness-encrypted secrets · click <b>Policy</b> on any secret to inspect its live circuit</div>
+          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Locked secrets open by themselves once their conditions are met · click <b>Policy</b> on a secret to see how</div>
+          {mathLine "Threshold and witness encryption over each secret's policy tree"}
         </div>
         <div style=\"display:flex;gap:8px;align-items:center;\">
           <span class=\"pill pill-unknown mono\">{unlockedCount}/{s.ledger.length} unlocked</span>
@@ -1754,17 +1801,26 @@ def renderLedgerPage (s : EditorState) : String :=
     {renderLedgerPubWitnessChain s}
   </div>"
 
-/-- Minimal on-demand `Details` drawer. -/
+/-- On-demand `Details` drawer, in four blocks: how each condition works, what is machine-checked,
+recent activity, and "under the hood" (the exact statement and key behind every entry). -/
 def renderDetailsDrawer (s : EditorState) : String :=
-  let pkRows := String.intercalate " · " <| s.oracles.map fun o ↦
-    s!"{escapeHtml o.displayName}={escapeHtml o.pubKey.shortLabel}"
-  let kzgSummary := String.intercalate " | " <| s.kzgEntries.map fun e ↦
-    s!"{escapeHtml e.displayName} [{e.tableEntries.length} value(s), blinded] Com={escapeHtml e.commitment.shortLabel}"
+  let cell := "padding:3px 12px 3px 0;vertical-align:top;"
+  let wide := cell ++ "overflow-wrap:anywhere;"
+  let keyRows := String.intercalate "" <| s.oracles.map fun o ↦
+    s!"<tr><td style=\"{cell}\">{escapeHtml o.displayName}</td><td class=\"mono\" style=\"{wide}\">{escapeHtml o.pubKey.shortLabel}</td></tr>"
+  let commRows := String.intercalate "" <| s.kzgEntries.map fun e ↦
+    s!"<tr><td style=\"{cell}\">{escapeHtml e.displayName}</td><td class=\"mono\" style=\"{wide}\">Com {escapeHtml e.commitment.shortLabel} · {e.tableEntries.length} value(s), blinded</td></tr>"
+  let zkRows := String.intercalate "" <| s.zkConstraints.map fun t ↦
+    s!"<tr><td style=\"{cell}\">{escapeHtml t.title}</td><td class=\"mono\" style=\"{wide}\">{zkMathText t.a2 t.a1 t.a0 t.sampleY}</td></tr>"
+  let pwRows := String.intercalate "" <| s.pubWitnessEntries.map fun p ↦
+    s!"<tr><td style=\"{cell}\">{escapeHtml p.title}</td><td class=\"mono\" style=\"{wide}\">{pwMathText p.kind p.target}</td></tr>"
   let logLines :=
-    if s.worldLog.isEmpty then "<div style=\"color:#64748b;\">No world ticks recorded yet.</div>"
+    if s.worldLog.isEmpty then "<div style=\"color:#64748b;\">Nothing has happened yet.</div>"
     else
       String.intercalate "" <| s.worldLog.map fun ln ↦
-        s!"<div class=\"mono\" style=\"padding:2px 0;font-size:11.5px;\">{escapeHtml ln}</div>"
+        s!"<div style=\"padding:2px 0;font-size:11.5px;\">{escapeHtml ln}</div>"
+  let head := "font-size:12.5px;"
+  let sub := "font-weight:700;color:#334155;margin-bottom:3px;"
   s!"<details class=\"tech-drawer\" id=\"details-drawer\">
     <summary>
       <span>Details · Cryptography &amp; Lean 4 Verification</span>
@@ -1772,7 +1828,7 @@ def renderDetailsDrawer (s : EditorState) : String :=
     </summary>
     <div class=\"drawer-body\">
       <div>
-        <strong style=\"font-size:12.5px;\">Six Primitives &amp; Composable Operators</strong>
+        <strong style=\"{head}\">How each condition works</strong>
         <div style=\"display:flex;flex-direction:column;gap:5px;margin-top:7px;color:#334155;\">
           <div><b>Single Signature</b> — Boneh–Franklin BLS IBE share under registered authority <code>pkᵢ</code>, cryptographically bound to the secret's unique <code>blobId</code>.</div>
           <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon round <code>T = Now + Δ</code>.</div>
@@ -1781,16 +1837,27 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Private Proof · Private Proofs Chain</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. A phrase becomes <code>w</code> through SHA-256. The demo relation is a quadratic, so anyone can solve it for a valid <code>w</code>: that is what <b>Simulate holder</b> does.</div>
           <div><b>Public Witness · Public Witnesses Chain</b> — Publicly revealing <code>w</code> satisfies <code>R(x, w)</code>. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code or phrase can be found by trying candidates against the public statement.</div>
         </div>
-        <div class=\"mono\" style=\"font-size:11px;color:#64748b;margin-top:9px;\">{pkRows}</div>
-        <div class=\"mono\" style=\"font-size:11px;color:#0369a1;margin-top:4px;\">SRS₂={escapeHtml s.kzgParams.srsG2.shortLabel} · {kzgSummary}</div>
       </div>
       <div>
-        <strong style=\"font-size:12.5px;\">World Simulation Log &amp; Verified Modules (0 sorry)</strong>
-        <div style=\"margin-top:6px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;max-height:120px;overflow-y:auto;\">
+        <strong style=\"{head}\">What is machine-checked</strong>
+        <div style=\"display:flex;flex-direction:column;gap:5px;margin-top:7px;color:#334155;\">
+          <div><b>Proved in Lean 4</b> (with <code>VCVio</code>), every proof complete: the policy logic and its normal form (<code>Policy/Proofs.lean</code>); secret sharing, correct and private (<code>SecretSharing/Correctness.lean</code>, <code>Privacy.lean</code>); the wire format (<code>Wire/Proofs.lean</code>); this studio's state updates and the meaning of its diagrams (<code>UI/Proofs.lean</code>); and the end-to-end disclosure and confidentiality theorems (<code>EndToEnd.lean</code>), which depend only on Lean's three standard axioms.</div>
+          <div><b>What those theorems are about</b>: an abstract model of the cryptography (<code>Crypto/</code>): a pairing, a commitment scheme and an encryption scheme taken as parameters.</div>
+          <div><b>Not proved</b>: that the cryptography this page actually runs (pairings, KZG, the zero-knowledge proof and SHA-256 in <code>Exec/</code>) matches that model. One exception: its random scalar sampler is proved unbiased. The rest is exercised by the test suite, not verified.</div>
+        </div>
+        <strong style=\"{head}display:block;margin-top:14px;\">Recent activity</strong>
+        <div style=\"margin-top:6px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;max-height:140px;overflow-y:auto;\">
           {logLines}
         </div>
-        <div style=\"margin-top:8px;color:#475569;font-size:11.5px;\">
-          Verified in Lean 4 + <code>VCVio</code>: <code>UI/Proofs.lean</code> · <code>Policy/Proofs.lean</code> · <code>SecretSharing/Privacy.lean</code> · <code>Crypto/WitnessEncryption.lean</code> · <code>EndToEnd.lean</code>
+      </div>
+      <div style=\"grid-column:1 / -1;\">
+        <strong style=\"{head}\">Under the hood</strong>
+        <div style=\"color:#475569;margin-top:3px;\">The exact statement or key behind every entry. Arithmetic is modulo the prime <code>q = 2^255 + 95</code>.</div>
+        <div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:10px;font-size:11.5px;\">
+          <div><div style=\"{sub}\">Private proofs</div><table>{zkRows}</table></div>
+          <div><div style=\"{sub}\">Public witnesses</div><table>{pwRows}</table></div>
+          <div><div style=\"{sub}\">Commitments</div><div class=\"mono\" style=\"color:#0369a1;margin-bottom:3px;\">SRS₂ = {escapeHtml s.kzgParams.srsG2.shortLabel}</div><table>{commRows}</table></div>
+          <div><div style=\"{sub}\">Authorities and verifiers (public keys)</div><table>{keyRows}</table></div>
         </div>
       </div>
     </div>
@@ -1851,6 +1918,7 @@ def renderStudioInner (s : EditorState) : String :=
         Ledger <span class=\"tab-count mono\">{ledgerBadge}</span>
       </button>
     </div>
+    <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" title=\"Show or hide the exact formulas, hex tags and round numbers under each row\">Show math</button>
   </div>
   <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" hidden></span>
   {noticeHtml}

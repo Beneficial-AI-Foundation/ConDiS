@@ -568,7 +568,8 @@ leaves via `execStatelessAfterBridge` whenever an inclusion receipt `recp ∈ in
 def emitAfterAttestationsPass (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
     (bul : List ExecAttestation) (incLog : List ExecInclusionReceipt)
-    (targetLits : List SignedLit) (currentRound : Nat) :
+    (targetLits : List SignedLit) (currentRound : Nat)
+    (describe : SignedLit → String := fun l ↦ l.prettyHuman) :
     List ExecAttestation × List ExecInclusionReceipt × List String :=
   match bul.find? (fun a ↦ a.lit == { atom := .time currentRound, expected := true }) with
   | none => (bul, incLog, [])
@@ -589,18 +590,23 @@ def emitAfterAttestationsPass (oracles : List ExecOracleKey)
                       let incNext :=
                         syncInclusionReceipts oracles kzgParams kzgEntries bulNext curInc currentRound
                       (bulNext, incNext,
-                        logs ++ [s!"Cooldown +{formatDuration delta} elapsed since ({anchorLit.prettyHuman}) (r#{recp.round} → r#{currentRound}) (✓)"])
+                        logs ++ [s!"{formatDuration delta} have passed since: {describe anchorLit}."])
         | _ => (curBul, curInc, logs)) (bul, incLog, [])
 
 /-- Fixed-point relative-time verifier evaluation (supports nested `AFTER` gates up to depth `3`). -/
 def emitAfterAttestations (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
     (bul : List ExecAttestation) (incLog : List ExecInclusionReceipt)
-    (targetLits : List SignedLit) (currentRound : Nat) :
+    (targetLits : List SignedLit) (currentRound : Nat)
+    (describe : SignedLit → String := fun l ↦ l.prettyHuman) :
     List ExecAttestation × List ExecInclusionReceipt × List String :=
-  let (b1, i1, l1) := emitAfterAttestationsPass oracles kzgParams kzgEntries bul incLog targetLits currentRound
-  let (b2, i2, l2) := emitAfterAttestationsPass oracles kzgParams kzgEntries b1 i1 targetLits currentRound
-  let (b3, i3, l3) := emitAfterAttestationsPass oracles kzgParams kzgEntries b2 i2 targetLits currentRound
+  let (b1, i1, l1) :=
+    emitAfterAttestationsPass oracles kzgParams kzgEntries bul incLog targetLits currentRound
+      describe
+  let (b2, i2, l2) :=
+    emitAfterAttestationsPass oracles kzgParams kzgEntries b1 i1 targetLits currentRound describe
+  let (b3, i3, l3) :=
+    emitAfterAttestationsPass oracles kzgParams kzgEntries b2 i2 targetLits currentRound describe
   (b3, i3, l1 ++ l2 ++ l3)
 
 /-- Collect all concrete `.time ep` rounds referenced across sealed entries on `ledger`. -/
@@ -664,13 +670,20 @@ def reconcileLedger (oracles : List ExecOracleKey)
               { e with unlockedProof? := some proof, verified := true, unlockedAt? := some t }
             else e
 
+/-- Name of the secret stored under blob id `blobId` (`""` when there is none). A signature is
+bound to one secret through this id. -/
+def secretNameByBlob (ledger : List LedgerEntry) (blobId : String) : String :=
+  match ledger.find? (·.blob.blobId == blobId) with
+  | some e => e.secretName
+  | none => ""
+
 /-- Validate and apply a single `WorldEvent` to `bulletin` and `revealedWitnesses` (ignoring if
-its atom is already attested so world trajectories remain epistemically consistent). `titleOf`
-names a private-proof or public-witness statement in the log by its chain entry title. -/
+its atom is already attested so world trajectories remain epistemically consistent). The log
+lines are plain sentences: `titleOf` names a private-proof or public-witness statement by its
+chain entry title, and `secretNameOf` names the secret a signature is bound to (`""` if unknown). -/
 def applyWorldEvent (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
-    (titleOf : EventAtom → String)
-    (t : Nat)
+    (titleOf : EventAtom → String) (secretNameOf : String → String)
     (acc : List ExecAttestation × List (EventAtom × Nat) × List String)
     (ev : WorldEvent) :
     List ExecAttestation × List (EventAtom × Nat) × List String :=
@@ -686,10 +699,10 @@ def applyWorldEvent (oracles : List ExecOracleKey)
             let sk := o.simSecretKey?.getD 1
             let lit : SignedLit := { atom := atom, expected := expected }
             let bul' := bul ++ [{ lit := lit, witness := [execBlsSign sk lit] }]
-            let sym := if expected then s!"✓ @ r#{t}" else s!"✗ @ r#{t}"
-            let tgtLbl := if tag.startsWith "blob-" then tag else s!"\"{tag}\""
-            (bul', revWits,
-              logs ++ [s!"{o.displayName} signed {tgtLbl} ({sym})"])
+            let verb := if expected then "signed" else "declined"
+            let secretName := secretNameOf tag
+            let what := if secretName.isEmpty then s!"“{tag}”" else s!"for {secretName}"
+            (bul', revWits, logs ++ [s!"{o.displayName} {verb} {what}."])
   | .snarkPos a2 a1 a0 y zkProof =>
       let atom : EventAtom := .snark a2 a1 a0 y
       if bul.any (fun a ↦ a.lit.atom == atom) then (bul, revWits, logs)
@@ -736,11 +749,10 @@ def applyWorldEvent (oracles : List ExecOracleKey)
         | some entry =>
             let actual := evalPolyModQ entry.proverCoeffs (z % ss512Q)
             let (lit, wit) := execProveKzgOpening kzgParams entry z y
-            let rel :=
-              if lit.expected then s!"{entry.displayName}[#{z}] opened = {y} (✓ @ r#{t})"
-              else s!"{entry.displayName}[#{z}] opened = {actual} ≠ {y} (✗ @ r#{t})"
+            let slot :=
+              if z == 0 then entry.displayName else s!"{entry.displayName} (value {z + 1})"
             (bul ++ [{ lit := lit, witness := wit }], revWits,
-              logs ++ [s!"Commitment {rel}"])
+              logs ++ [s!"{slot} opened: {actual}."])
 
 /-- Advance `s` by `deltaMinutes` (`≥ 1`), emitting the oblivious beacon pulse at `t'`, recording
 any new `WorldEvent`s into the Timestamp Log, and reconciling all sealed secrets on `ledger`. -/
@@ -751,7 +763,7 @@ def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List World
   let (bulWithEvs, revWits', evLogs) :=
     events.foldl
       (applyWorldEvent s.oracles s.kzgParams s.kzgEntries
-        (statementTitle s.zkConstraints s.pubWitnessEntries) t')
+        (statementTitle s.zkConstraints s.pubWitnessEntries) (secretNameByBlob s.ledger))
       (s.bulletin, s.revealedWitnesses, [])
   let bulAfterBeacon :=
     emitBeaconArchiveUpTo s.oracles bulWithEvs (allLedgerTimeRounds s.ledger) t'
@@ -760,8 +772,8 @@ def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List World
   let (bul', inc', afterLogs) :=
     emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bulAfterBeacon incAfterEvs
       (allLedgerSignedLits s.ledger) t'
-  let beaconHeadline :=
-    s!"{formatBeaconUtc t'} (+{formatDuration dt}, Round #{t'}): Beacon signed σ_{t'}"
+      (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
+  let beaconHeadline := s!"Clock advanced {formatDuration dt}, to {formatBeaconUtc t'}."
   let allEvLogs := afterLogs ++ evLogs
   let tickLogs :=
     if allEvLogs.isEmpty then [beaconHeadline]
@@ -1261,7 +1273,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         bulletin := []
         inclusionLog := []
         revealedWitnesses := []
-        worldLog := [s!"Rewound clock to genesis {formatBeaconUtc 0} (Round #0)."]
+        worldLog := [s!"Clock rewound to the start, {formatBeaconUtc 0}."]
         ledger := relocked }
   | .resetWorld kp ke =>
       { s with
@@ -1402,7 +1414,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       let (bulWithEvs, revWits', evLogs) :=
         events.foldl
           (applyWorldEvent s.oracles s.kzgParams s.kzgEntries
-            (statementTitle s.zkConstraints s.pubWitnessEntries) s.currentTime)
+            (statementTitle s.zkConstraints s.pubWitnessEntries) (secretNameByBlob s.ledger))
           (s.bulletin, s.revealedWitnesses, [])
       let inc0 :=
         syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bulWithEvs s.inclusionLog
@@ -1410,6 +1422,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       let (bul', inc', afterLogs) :=
         emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bulWithEvs inc0
           (allLedgerSignedLits s.ledger) s.currentTime
+          (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
       let entries' :=
         reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' s.currentTime s.ledger
       let allNewLogs := afterLogs ++ evLogs
@@ -1444,7 +1457,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
                   if entry.tableEntries.length ≤ 1 && z == 0 then entry.displayName
                   else s!"{entry.displayName}.{entry.varLabel z}"
                 let msg :=
-                  s!"Opened commitment {lhs} = {actual} (✓ KZG verified @ r#{s.currentTime})"
+                  s!"{lhs} opened: {actual}."
                 (accBul ++ [{ lit := lit, witness := wit }], accLogs ++ [msg]))
               (s.bulletin, [])
           let bulPropagated := emitKzgForOpenedVars s.kzgParams s.kzgEntries bulOpened s.ledger
@@ -1454,6 +1467,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
           let (bul', inc', afterLogs) :=
             emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bulPropagated inc0
               (allLedgerSignedLits s.ledger) s.currentTime
+              (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
           let entries' :=
             reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' s.currentTime s.ledger
           let allNewLogs := afterLogs ++ openLogs

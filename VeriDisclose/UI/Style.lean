@@ -694,6 +694,47 @@ details.tech-drawer > summary {
   flex-wrap: wrap;
   margin-left: auto;
 }
+
+/* Math view: exact formulas, hex tags and round numbers. Hidden until the Show math switch in the
+   top bar puts the math-on class on the page. */
+.math { display: none; }
+.math-on .math { display: revert; }
+.math {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+span.math { flex-basis: 100%; }
+.math::before {
+  content: 'ƒ';
+  font-style: italic;
+  font-weight: 700;
+  margin-right: 6px;
+  color: var(--purple);
+}
+.math code { font-size: inherit; }
+.math-toggle {
+  margin-left: auto;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.math-toggle:hover { border-color: var(--indigo); color: var(--indigo); }
+.math-toggle[aria-pressed='true'] {
+  background: var(--indigo-soft);
+  border-color: var(--indigo);
+  color: var(--indigo);
+}
 "#
 
 /-- Client-side event forwarder talking to `/api/ui/action`. Every action redraws the whole page from
@@ -764,6 +805,7 @@ function condisRestore(snap, resetIds) {
     const d = document.getElementById(id);
     if (d && d.tagName === 'DETAILS') d.open = true;
   });
+  condisSyncMath();
   if (sameCtx && snap.focus) {
     const el = document.getElementById(snap.focus);
     if (el && typeof el.focus === 'function') {
@@ -843,6 +885,33 @@ function sendAction(payload, resetIds) {
   condisQueue = condisQueue.then(() => condisSend(payload, resetIds));
   return condisQueue;
 }
+
+// Show math: a reading preference kept in this browser only. It adds the `math-on` class to the
+// page, which un-hides the exact formulas, hex tags and round numbers under each row.
+function condisSyncMath() {
+  const on = document.documentElement.classList.contains('math-on');
+  const btn = document.getElementById('math-toggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.textContent = on ? 'Hide math' : 'Show math';
+  }
+}
+
+function toggleMath() {
+  const on = !document.documentElement.classList.contains('math-on');
+  document.documentElement.classList.toggle('math-on', on);
+  try {
+    window.localStorage.setItem('condis.math', on ? '1' : '0');
+  } catch (e) { /* storage can be unavailable; the switch still works for this page */ }
+  condisSyncMath();
+}
+
+try {
+  if (window.localStorage.getItem('condis.math') === '1') {
+    document.documentElement.classList.add('math-on');
+  }
+} catch (e) { /* storage can be unavailable */ }
+condisSyncMath();
 
 // Trimmed text of an input (empty when the input is missing).
 function fieldText(id) {
