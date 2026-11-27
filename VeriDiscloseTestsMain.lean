@@ -138,8 +138,8 @@ def main : IO Unit := do
 
   -- 6b. A curve point as one number
   let gNat := ss512Gen.toNat
-  let recPoint :=
-    CurvePoint.smulQ (zkStatementY 1 97 1337 (phraseToZkScalar "tulip-harbor-42")) ss512Gen
+  let recW := codeToZkScalar 1 97 1337 "tulip-harbor-42"
+  let recPoint := CurvePoint.smulQ (zkPolyValue 1 97 1337 recW) ss512Gen
   let offSubgroup := CurvePoint.add ss512Gen (.affine 0 0)
   assertCond "Point encoding: one subgroup point, one number; G and H match an independent computation"
     (bytesToHex ss512Gen.toBytes ==
@@ -153,11 +153,13 @@ def main : IO Unit := do
         "2f0cc82d45183ee8531335257acc12f7355107846bb508a3e8380f1e12671febdf12e08065e651f6" ++
         "d1c906aeb3b3974d7ac95a" &&
       bytesToHex recPoint.toBytes ==
-        "0100d9c900ca41fc59fe080ea0a28d68d6ab65de1a6ae495fa2d4857775d710f87517efe6ec2930e" ++
-        "226d7d3216f3a4d99e394626c3fa108b6389587f6c0261ba4ea90007816932e51c0c95a109d2116d" ++
-        "65eaba12955752fdd3cd4609572384165a9350ef5abd8bb48ba21da0375d8992bc02151c2c38ed7e" ++
-        "9a6f5e8728be57711d5d08" &&
+        "0100a6f41efa30480be393547f5db619f9a97d91d9c683bec9cd8ca0dc7c43b1102243f0468a1b1b" ++
+        "dfc048c919a2c0a14a66803b699b3b4fbae9bac3b149cca35c7e00b982f3d46c8f3cc0341f59fec9" ++
+        "c3d8e6f8bc833ab25e5a5543ea4c02a5c0c3b7c880c0c52a2e17be163d9491e0fb348e58bdbdd6d6" ++
+        "a1e940acaaa7709863624e" &&
       ss512Gen != pedersenH &&
+      recW == 43791001799552643708476214841998870102209962886503611640497426145195045551169 &&
+      recW != codeToZkScalar 2 19 257 "tulip-harbor-42" &&
       [ss512Gen, pedersenH, recPoint].all (fun P ↦
         CurvePoint.ofNat? P.toNat == some P && P.toNat == bytesToNatBE P.toBytes) &&
       CurvePoint.inf.toNat == 0 && CurvePoint.ofNat? 0 == none &&
@@ -169,15 +171,15 @@ def main : IO Unit := do
       (CurvePoint.affine 0 0).onCurveB && CurvePoint.ofNat? (1 <<< 1040) == none &&
       offSubgroup.onCurveB && CurvePoint.ofNat? offSubgroup.toNat == none)
 
-  -- 6c. The proof for a point statement `Y = P(w)·G` (not used by the studio yet)
+  -- 6c. The proof for a point statement `Y = P(w)·G`, and the bridge that signs for it
   let pointStmt := fun (a2 a1 a0 w : Nat) ↦
-    CurvePoint.smulQ (zkStatementY a2 a1 a0 w) ss512Gen
+    CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen
   let q := ss512Q
   let w0 := 84729
   let yPt := pointStmt 1 97 1337 w0
   let yN := yPt.toNat
-  let pf := execProveR1csDetV3 1 97 1337 yPt w0 11 22 33 44
-  let pfIO ← execProveR1csV3IO 1 97 1337 yN w0
+  let pf := execProveR1csDet 1 97 1337 yPt w0 11 22 33 44
+  let pfIO ← execProveR1csIO 1 97 1337 yN w0
   let wConj := (q - 97 - w0) % q
   let yMax := pointStmt (q - 1) (q - 1) (q - 1) w0
   let yLin := pointStmt 0 7 3 5
@@ -196,14 +198,15 @@ def main : IO Unit := do
       pf.zW == 28458149780581086744371938206485707023164495802100167800441457771436540467763 &&
       pf.zR == 46916238630711540208863801994665409713443805639906048270489266615528611923537 &&
       pf.zAlpha == 57248997820526951053886749115348564305115747395735443634632423144230707980360 &&
-      execVerifyR1csNizkV3 1 97 1337 yN pf &&
-      execVerifyR1csNizkV3 1 97 1337 yN pfIO &&
-      wConj != w0 && zkStatementY 1 97 1337 wConj == zkStatementY 1 97 1337 w0 &&
-      execVerifyR1csNizkV3 1 97 1337 yN (execProveR1csDetV3 1 97 1337 yPt wConj 11 22 33 44) &&
-      execVerifyR1csNizkV3 (q - 1) (q - 1) (q - 1) yMax.toNat
-        (execProveR1csDetV3 (q - 1) (q - 1) (q - 1) yMax w0 11 22 33 44) &&
-      execVerifyR1csNizkV3 0 7 3 yLin.toNat (execProveR1csDetV3 0 7 3 yLin 5 11 22 33 44) &&
-      execVerifyR1csNizkV3 3 0 5 yNoLin.toNat (execProveR1csDetV3 3 0 5 yNoLin w0 11 22 33 44))
+      zkStatementNat 1 97 1337 w0 == yN &&
+      execVerifyR1csNizk 1 97 1337 yN pf &&
+      execVerifyR1csNizk 1 97 1337 yN pfIO &&
+      wConj != w0 && zkPolyValue 1 97 1337 wConj == zkPolyValue 1 97 1337 w0 &&
+      execVerifyR1csNizk 1 97 1337 yN (execProveR1csDet 1 97 1337 yPt wConj 11 22 33 44) &&
+      execVerifyR1csNizk (q - 1) (q - 1) (q - 1) yMax.toNat
+        (execProveR1csDet (q - 1) (q - 1) (q - 1) yMax w0 11 22 33 44) &&
+      execVerifyR1csNizk 0 7 3 yLin.toNat (execProveR1csDet 0 7 3 yLin 5 11 22 33 44) &&
+      execVerifyR1csNizk 3 0 5 yNoLin.toNat (execProveR1csDet 3 0 5 yNoLin w0 11 22 33 44))
   let yConst := CurvePoint.smulQ 1337 ss512Gen
   let yTwisted := CurvePoint.add yPt (.affine 0 0)
   let pointRejects : List (String × Nat × Nat × Nat × Nat × ExecR1csZkProof) := [
@@ -217,7 +220,7 @@ def main : IO Unit := do
     ("shifted statement (a0 + 1, Y + G)", 1, 97, 1338, (CurvePoint.add yPt ss512Gen).toNat, pf),
     ("Y = 0", 1, 97, 1337, 0, pf),
     ("Y off the curve", 1, 97, 1337, yN + 1, pf),
-    ("the number P(w) in place of the point", 1, 97, 1337, zkStatementY 1 97 1337 w0, pf),
+    ("the number P(w) in place of the point", 1, 97, 1337, zkPolyValue 1 97 1337 w0, pf),
     ("-Y", 1, 97, 1337, yPt.neg.toNat, pf),
     ("Y + a point of order 2", 1, 97, 1337, yTwisted.toNat, pf),
     ("zW + 1", 1, 97, 1337, yN, { pf with zW := (pf.zW + 1) % q }),
@@ -230,14 +233,22 @@ def main : IO Unit := do
     ("ann1 + G", 1, 97, 1337, yN, { pf with ann1 := CurvePoint.add pf.ann1 ss512Gen }),
     ("ann2 + G", 1, 97, 1337, yN, { pf with ann2 := CurvePoint.add pf.ann2 ss512Gen }),
     ("a proof made with w + 1", 1, 97, 1337, yN,
-      execProveR1csDetV3 1 97 1337 yPt (w0 + 1) 11 22 33 44),
+      execProveR1csDet 1 97 1337 yPt (w0 + 1) 11 22 33 44),
     ("a constant polynomial", 0, 0, 1337, yConst.toNat,
-      execProveR1csDetV3 0 0 1337 yConst 5 11 22 33 44)
+      execProveR1csDet 0 0 1337 yConst 5 11 22 33 44)
   ]
   let wronglyAccepted := pointRejects.filterMap fun (label, a2, a1, a0, y, π) ↦
-    if execVerifyR1csNizkV3 a2 a1 a0 y π then some label else none
-  assertCond s!"Point proof: every one-change mutation of an honest proof is rejected {wronglyAccepted}"
-    (wronglyAccepted.isEmpty && pointRejects.length == 24 && yTwisted.onCurveB)
+    if execVerifyR1csNizk a2 a1 a0 y π then some label else none
+  let wronglySigned := pointRejects.filterMap fun (label, a2, a1, a0, y, π) ↦
+    if (execStatelessSnarkBridgePos defaultOracles a2 a1 a0 y π).isSome then some label else none
+  let zkOracle := (defaultOracles.find? (·.id == zkVerifierId)).getD default
+  let bridged := execStatelessSnarkBridgePos defaultOracles 1 97 1337 yN pf
+  assertCond s!"Point proof: every one-change mutation of an honest proof is rejected and nothing is signed for it {wronglyAccepted} {wronglySigned}"
+    (wronglyAccepted.isEmpty && wronglySigned.isEmpty && pointRejects.length == 24 &&
+      yTwisted.onCurveB &&
+      bridged.map (·.lit) == some { atom := .snark 1 97 1337 yN, expected := true } &&
+      bridged.any (fun a ↦ a.witness.length == 1 &&
+        a.witness.all (execBlsVerify zkOracle.pubKey a.lit)))
 
   -- 7. Full Studio Flow: Single-Blob `Commitment Match` & private proofs (ledger-defined instances, 1-click Open & Prove ZK)!
   let stOneBlobPol :=
@@ -757,7 +768,8 @@ def main : IO Unit := do
   assertCond "Private proof from a phrase: the phrase is not kept, a wrong or missing one is refused, the right one proves"
     (phrTpl.title == "Vault Phrase" &&
       phrTpl.sampleY ==
-        zkStatementNat phrTpl.a2 phrTpl.a1 phrTpl.a0 (phraseToZkScalar "zebra-orchid-secret") &&
+        zkStatementNat phrTpl.a2 phrTpl.a1 phrTpl.a0
+          (codeToZkScalar phrTpl.a2 phrTpl.a1 phrTpl.a0 "zebra-orchid-secret") &&
       stPhr1.canvas == .leaf (.snark phrTpl.a2 phrTpl.a1 phrTpl.a0 phrTpl.sampleY) &&
       (htmlPhr1.splitOn "zebra-orchid-secret").length == 1 &&
       stPhr3.noticeIsError && stPhr3.bulletin.length == stPhr2.bulletin.length &&
@@ -766,9 +778,9 @@ def main : IO Unit := do
       (htmlPhr4.splitOn "zebra-orchid-secret").length == 1 &&
       (htmlPhr4.splitOn "✓ Proven").length ≥ 2)
 
-  -- Starter entries come from public demo secrets. The reference value was computed outside Lean.
-  let recoveryRef : Nat :=
-    37718807447041145595167171426572144089237424600043090583143399695555568927395
+  -- Starter entries come from public demo codes. `recPoint` is pinned above to a value computed
+  -- outside Lean.
+  let recoveryRef : Nat := recPoint.toNat
   let provenLit := fun (t : WitnessPolyTemplate) ↦
     ({ atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true } : SignedLit)
   let stDemo0 := initialEditorState.update (.setTab 2)

@@ -726,8 +726,9 @@ def execProveKzgOpening (srs : ExecKzgPublicParams) (entry : ExecKzgEntry)
     ({ atom := .kzg entry.id z y, expected := false },
       [CurvePoint.smulQ c ss512Gen, CurvePoint.smulQ negC qPt])
 
-/-- Non-Interactive Zero-Knowledge (Fiat–Shamir Pedersen R1CS) proof for the quadratic relation
-`∃ w ∈ 𝔽_q, w² + w ≡ y (mod q)` (used by the Regime C stateless zkSNARK bridge). -/
+/-- Non-interactive zero-knowledge proof (Fiat–Shamir over Pedersen commitments) that the prover
+knows a number `w` with `Y = (a₂·w² + a₁·w + a₀)·G`, for a public point `Y` (used by the
+`zk_verifier` bridge). `execVerifyR1csNizk` states the exact relation. -/
 structure ExecR1csZkProof where
   /-- Hiding Pedersen commitment `C_w = w • G + r_w • H`. -/
   commW : CurvePoint
@@ -739,76 +740,14 @@ structure ExecR1csZkProof where
   zW : Nat
   /-- Masked randomness response `z_r = k_r + e · r_w mod q`. -/
   zR : Nat
-  /-- Masked cross-term response `z_α = k_α - e · r_w(w + 1) mod q`. -/
+  /-- Masked cross-term response `z_α = k_α - e · r_w · (a₂·w + a₁) mod q`. -/
   zAlpha : Nat
   deriving DecidableEq, Repr, Inhabited
-
-/-- Compute Fiat–Shamir challenge `e ∈ 0 .. ss512Q - 1` for a general quadratic/linear witness NIZK. -/
-def r1csFiatShamirChallenge (a2 a1 a0 y : Nat)
-    (commW ann1 ann2 : CurvePoint) : Nat :=
-  let tr :=
-    s!"VeriDisclose.FS.PolyWitness.v2|{a2 % ss512Q}|{a1 % ss512Q}|{a0 % ss512Q}|{y % ss512Q}|".toUTF8 ++
-      commW.toBytes ++ ann1.toBytes ++ ann2.toBytes
-  bytesToNatBE (Sha256.mgf1 tr 48) % ss512Q
-
-/-- Deterministic Zero-Knowledge Prover for `a₂·w² + a₁·w + a₀ ≡ y (mod q)` given secret witness
-`w` and blinding scalars `(rW, kW, kR, kAlpha) ∈ (𝔽_q)⁴`. -/
-def execProveR1csDet (a2 a1 a0 y w rW kW kR kAlpha : Nat) : ExecR1csZkProof :=
-  let a2q := a2 % ss512Q
-  let a1q := a1 % ss512Q
-  let a0q := a0 % ss512Q
-  let yq := y % ss512Q
-  let w0 := w % ss512Q
-  let r0 := rW % ss512Q
-  let kw0 := kW % ss512Q
-  let kr0 := kR % ss512Q
-  let ka0 := kAlpha % ss512Q
-  let commW := CurvePoint.add (CurvePoint.smulQ w0 ss512Gen) (CurvePoint.smulQ r0 pedersenH)
-  let scaledCw := CurvePoint.smulQ a2q commW
-  let ann1 := CurvePoint.add (CurvePoint.smulQ kw0 ss512Gen) (CurvePoint.smulQ kr0 pedersenH)
-  let ann2 := CurvePoint.add (CurvePoint.smulQ kw0 scaledCw) (CurvePoint.smulQ ka0 pedersenH)
-  let e := r1csFiatShamirChallenge a2q a1q a0q yq commW ann1 ann2
-  let linFactor := modAdd (modMul a2q w0 ss512Q) a1q ss512Q
-  let negAlpha := modSub 0 (modMul r0 linFactor ss512Q) ss512Q
-  { commW := commW
-    ann1 := ann1
-    ann2 := ann2
-    zW := modAdd kw0 (modMul e w0 ss512Q) ss512Q
-    zR := modAdd kr0 (modMul e r0 ss512Q) ss512Q
-    zAlpha := modAdd ka0 (modMul e negAlpha ss512Q) ss512Q }
-
-/-- Randomized Zero-Knowledge Polynomial Witness Prover drawing OS CSPRNG blinding scalars. -/
-def execProveR1csIO (a2 a1 a0 y w : Nat) : IO ExecR1csZkProof := do
-  let rW ← sampleUniformScalarIO
-  let kW ← sampleUniformScalarIO
-  let kR ← sampleUniformScalarIO
-  let kAlpha ← sampleUniformScalarIO
-  return execProveR1csDet a2 a1 a0 y w rW kW kR kAlpha
-
-/-- Stateless Zero-Knowledge Verifier for `∃ w ∈ 𝔽_q, a₂·w² + a₁·w + a₀ ≡ y (mod q)` — verifies
-`π` without seeing private witness `w`. -/
-def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
-  π.commW.inSubgroupB && π.ann1.inSubgroupB && π.ann2.inSubgroupB &&
-    π.zW < ss512Q && π.zR < ss512Q && π.zAlpha < ss512Q &&
-    let a2q := a2 % ss512Q
-    let a1q := a1 % ss512Q
-    let a0q := a0 % ss512Q
-    let yq := y % ss512Q
-    let e := r1csFiatShamirChallenge a2q a1q a0q yq π.commW π.ann1 π.ann2
-    let lhs1 := CurvePoint.add (CurvePoint.smulQ π.zW ss512Gen) (CurvePoint.smulQ π.zR pedersenH)
-    let rhs1 := CurvePoint.add π.ann1 (CurvePoint.smulQ e π.commW)
-    let scaledCw := CurvePoint.smulQ a2q π.commW
-    let rhsTarget := CurvePoint.sub
-      (CurvePoint.smulQ (modSub yq a0q ss512Q) ss512Gen)
-      (CurvePoint.smulQ a1q π.commW)
-    let lhs2 := CurvePoint.add (CurvePoint.smulQ π.zW scaledCw) (CurvePoint.smulQ π.zAlpha pedersenH)
-    let rhs2 := CurvePoint.add π.ann2 (CurvePoint.smulQ e rhsTarget)
-    lhs1 == rhs1 && lhs2 == rhs2
 
 /-- Fiat–Shamir challenge `e ∈ 0 .. q - 1` of the point-statement proof: SHA-256 (MGF1, 48 bytes)
 over the domain string, the coefficients in decimal, and the serializations of `Y`, `C_w`, `A₁`
 and `A₂`. Callers pass coefficients below `q`. -/
-def r1csFiatShamirChallengeV3 (a2 a1 a0 : Nat) (Y commW ann1 ann2 : CurvePoint) : Nat :=
+def r1csFiatShamirChallenge (a2 a1 a0 : Nat) (Y commW ann1 ann2 : CurvePoint) : Nat :=
   let tr :=
     s!"VeriDisclose.FS.PolyWitness.v3|{a2}|{a1}|{a0}|".toUTF8 ++
       Y.toBytes ++ commW.toBytes ++ ann1.toBytes ++ ann2.toBytes
@@ -817,7 +756,7 @@ def r1csFiatShamirChallengeV3 (a2 a1 a0 : Nat) (Y commW ann1 ann2 : CurvePoint) 
 /-- Deterministic prover for the point statement `Y = (a₂·w² + a₁·w + a₀)·G`, given the number `w`
 and blinding scalars `(rW, kW, kR, kAlpha)`. `Y` only enters the challenge: a proof made with a
 `w` that does not satisfy the statement fails the verifier's second equation. -/
-def execProveR1csDetV3 (a2 a1 a0 : Nat) (Y : CurvePoint) (w rW kW kR kAlpha : Nat) :
+def execProveR1csDet (a2 a1 a0 : Nat) (Y : CurvePoint) (w rW kW kR kAlpha : Nat) :
     ExecR1csZkProof :=
   let a2q := a2 % ss512Q
   let a1q := a1 % ss512Q
@@ -831,7 +770,7 @@ def execProveR1csDetV3 (a2 a1 a0 : Nat) (Y : CurvePoint) (w rW kW kR kAlpha : Na
   let scaledCw := CurvePoint.smulQ a2q commW
   let ann1 := CurvePoint.add (CurvePoint.smulQ kw0 ss512Gen) (CurvePoint.smulQ kr0 pedersenH)
   let ann2 := CurvePoint.add (CurvePoint.smulQ kw0 scaledCw) (CurvePoint.smulQ ka0 pedersenH)
-  let e := r1csFiatShamirChallengeV3 a2q a1q a0q Y commW ann1 ann2
+  let e := r1csFiatShamirChallenge a2q a1q a0q Y commW ann1 ann2
   let linFactor := modAdd (modMul a2q w0 ss512Q) a1q ss512Q
   let negAlpha := modSub 0 (modMul r0 linFactor ss512Q) ss512Q
   { commW := commW
@@ -844,12 +783,12 @@ def execProveR1csDetV3 (a2 a1 a0 : Nat) (Y : CurvePoint) (w rW kW kR kAlpha : Na
 /-- Randomized prover for the point statement encoded by `y` (see `CurvePoint.toNat`), drawing
 blinding scalars from the OS CSPRNG. When `y` does not decode, the proof is made against the
 point at infinity and no verifier accepts it. -/
-def execProveR1csV3IO (a2 a1 a0 y w : Nat) : IO ExecR1csZkProof := do
+def execProveR1csIO (a2 a1 a0 y w : Nat) : IO ExecR1csZkProof := do
   let rW ← sampleUniformScalarIO
   let kW ← sampleUniformScalarIO
   let kR ← sampleUniformScalarIO
   let kAlpha ← sampleUniformScalarIO
-  return execProveR1csDetV3 a2 a1 a0 ((CurvePoint.ofNat? y).getD .inf) w rW kW kR kAlpha
+  return execProveR1csDet a2 a1 a0 ((CurvePoint.ofNat? y).getD .inf) w rW kW kR kAlpha
 
 /-- Verifier for the point statement. With `Y` the point encoded by `y`, it accepts `π` only as a
 proof of knowledge of `w` and `β` with `Y = (a₂·w² + a₁·w + a₀)·G + β·H`. For a `Y` that was
@@ -861,14 +800,14 @@ Checks, cheapest first: coefficients and responses are below `q`; the polynomial
 `Y` with a small-order component would let a false statement pass for some challenges); the
 three commitments are in the subgroup; and the two equations
 `z_w·G + z_r·H = A₁ + e·C_w` and `z_w·(a₂·C_w) + z_α·H = A₂ + e·(Y − a₀·G − a₁·C_w)`. -/
-def execVerifyR1csNizkV3 (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
+def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
   a2 < ss512Q && a1 < ss512Q && a0 < ss512Q && !(a2 == 0 && a1 == 0) &&
     π.zW < ss512Q && π.zR < ss512Q && π.zAlpha < ss512Q &&
     match CurvePoint.ofNat? y with
     | none => false
     | some Y =>
         π.commW.inSubgroupB && π.ann1.inSubgroupB && π.ann2.inSubgroupB &&
-          let e := r1csFiatShamirChallengeV3 a2 a1 a0 Y π.commW π.ann1 π.ann2
+          let e := r1csFiatShamirChallenge a2 a1 a0 Y π.commW π.ann1 π.ann2
           let lhs1 :=
             CurvePoint.add (CurvePoint.smulQ π.zW ss512Gen) (CurvePoint.smulQ π.zR pedersenH)
           let rhs1 := CurvePoint.add π.ann1 (CurvePoint.smulQ e π.commW)
@@ -881,22 +820,29 @@ def execVerifyR1csNizkV3 (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
           let rhs2 := CurvePoint.add π.ann2 (CurvePoint.smulQ e rhsTarget)
           lhs1 == rhs1 && lhs2 == rhs2
 
-/-- Public value `y = a₂·w² + a₁·w + a₀ (mod q)` of the `Private Proof` statement that witness `w`
-satisfies. -/
-def zkStatementY (a2 a1 a0 w : Nat) : Nat :=
+/-- The number `P(w) = a₂·w² + a₁·w + a₀ (mod q)` for the holder's number `w`. It is private:
+whoever sees it can solve the quadratic for `w`. Only the point `P(w)·G` is published
+(`zkStatementNat`). -/
+def zkPolyValue (a2 a1 a0 w : Nat) : Nat :=
   evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
 
-/-- Public statement of a private code, as the one number stored in the policy atom
-`EventAtom.snark a2 a1 a0 y`, for the holder's number `w`. Everything that creates or checks a
-statement goes through this function, so the form of the statement is decided in one place. -/
-def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
-  zkStatementY a2 a1 a0 w
+/-- Public statement of a private code for the holder's number `w`: the point
+`Y = (a₂·w² + a₁·w + a₀)·G`, as the one number (`CurvePoint.toNat`) stored in the policy atom
+`EventAtom.snark a2 a1 a0 y`. Finding `w` from `Y` means finding the discrete logarithm of `Y`.
+Everything that creates or checks a statement goes through this function.
 
-/-- Witness scalar of a secret phrase: SHA-256 over a domain prefix, mapped into `1 .. q - 1`.
-The phrase itself is never stored; only the statement computed from this scalar is published.
-A short or guessable phrase can still be found by trying candidates against that statement. -/
-def phraseToZkScalar (phrase : String) : Nat :=
-  1 + bytesToNatBE (Sha256.sha256 ("ConDiS.Phrase.v1|" ++ phrase).toUTF8) % (ss512Q - 1)
+In the negligible case `P(w) ≡ 0 (mod q)` the result is `0`, a statement no proof satisfies. -/
+def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
+  (CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen).toNat
+
+/-- The holder's number `w ∈ 1 .. q - 1` for a private code: SHA-256 (MGF1, 48 bytes) over a
+domain prefix, the entry's coefficients and the code. The coefficients act as a salt: the same
+code under different coefficients gives unrelated numbers, so reuse of a code does not show and a
+table of guesses serves one entry only. The code is never stored. A short or common code can
+still be found by trying candidates against the public point. -/
+def codeToZkScalar (a2 a1 a0 : Nat) (code : String) : Nat :=
+  1 + bytesToNatBE (Sha256.mgf1 s!"ConDiS.PrivateCode.v2|{a2}|{a1}|{a0}|{code}".toUTF8 48) %
+    (ss512Q - 1)
 
 /-! ## Public-Witness Cryptographic Predicates (Factoring, SHA-256 Preimage, Discrete Log, PoW) -/
 
@@ -1157,8 +1103,9 @@ def execStatelessAfterBridge (oracles : List ExecOracleKey)
   let lit : SignedLit := { atom := .after anchorLit.atom deltaHours, expected := anchorLit.expected }
   some { lit := lit, witness := [execBlsSign (relEntity.simSecretKey?.getD 1) lit] }
 
-/-- Stateless Regime C `zk_verifier` Bridge: verifies `ExecR1csZkProof` for `a₂·w² + a₁·w + a₀ = y`
-without seeing `w` or `ServerBlob`, and emits a 1-element BLS attestation iff the ZK proof passes. -/
+/-- Stateless `zk_verifier` bridge: verifies `π` for the point statement
+`Y = (a₂·w² + a₁·w + a₀)·G` encoded by `y`, without seeing `w` or any `ServerBlob`, and signs the
+literal of that statement iff the proof passes. -/
 def execStatelessSnarkBridgePos (oracles : List ExecOracleKey)
     (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Option ExecAttestation := do
   guard (execVerifyR1csNizk a2 a1 a0 y π)

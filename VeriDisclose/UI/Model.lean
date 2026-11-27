@@ -544,7 +544,8 @@ structure WitnessPolyTemplate where
   a1 : Nat
   /-- Constant coefficient `a₀`. -/
   a0 : Nat
-  /-- Public value `y` of the statement `a₂·w² + a₁·w + a₀ ≡ y (mod q)`. -/
+  /-- Public statement: the point `Y = (a₂·w² + a₁·w + a₀)·G` as one number
+  (`CurvePoint.toNat`), for the holder's number `w`. -/
   sampleY : Nat
   /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
   shortTitle : String := ""
@@ -558,7 +559,7 @@ exactly as a user-registered phrase would be. -/
 def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) :
     WitnessPolyTemplate :=
   { id := id, title := title, formula := formatQuadPoly "w" a2 a1 a0, a2 := a2, a1 := a1, a0 := a0,
-    sampleY := zkStatementNat a2 a1 a0 (phraseToZkScalar demo),
+    sampleY := zkStatementNat a2 a1 a0 (codeToZkScalar a2 a1 a0 demo),
     shortTitle := shortTitle, demoSecret := demo }
 
 /-- Starter entry `Recovery Credential`: the default `Private Code` wherever one is needed. -/

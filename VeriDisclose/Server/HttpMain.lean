@@ -71,7 +71,7 @@ def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
           match findZkEntry? st.zkConstraints a2 a1 a0 y with
           | some t =>
               if !t.demoSecret.isEmpty then
-                let zkProof ← execProveR1csIO a2 a1 a0 y (phraseToZkScalar t.demoSecret)
+                let zkProof ← execProveR1csIO a2 a1 a0 y (codeToZkScalar a2 a1 a0 t.demoSecret)
                 evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
           | none => pure ()
     | .pubWitness kind target =>
@@ -211,7 +211,7 @@ def proveWithPhraseIO (st : EditorState) (title demoCode : String) (a2 a1 a0 y :
   if code.isEmpty then
     return withNotice st s!"Type the code for {title}. Only its holder can prove."
   else
-    let w := phraseToZkScalar code
+    let w := codeToZkScalar a2 a1 a0 code
     if zkStatementNat a2 a1 a0 w == y then
       let zkProof ← execProveR1csIO a2 a1 a0 y w
       return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
@@ -466,8 +466,11 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           if phrase.isEmpty then
             return withNotice curState "Type the private code this entry will stand for."
           else
+            -- The holder's number depends on the entry's coefficients, so they are fixed first.
+            let (_, a2, a1, a0) := curState.nextZkEntry title 0 0 0
             let st1 :=
-              curState.update (.registerZkConstraint title 0 0 0 (phraseToZkScalar phrase))
+              curState.update
+                (.registerZkConstraint title a2 a1 a0 (codeToZkScalar a2 a1 a0 phrase))
             match st1.zkConstraints.getLast? with
             | none => return st1
             | some t =>
