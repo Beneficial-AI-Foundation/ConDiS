@@ -684,7 +684,7 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
       <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\"/>
       <span style=\"font-weight:600;color:#334155;\">Value:</span>
       <input id=\"{prefixId}-cval\" class=\"input-sm mono\" type=\"number\" min=\"0\" placeholder=\"e.g. 250\" style=\"width:110px;\"/>
-      <button type=\"button\" class=\"btn btn-sky\" onclick=\"{submitJs}\">Post to Ledger</button>
+      <button type=\"button\" class=\"btn btn-sky\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
 
@@ -698,7 +698,7 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
       <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\"/>
       <span style=\"font-weight:600;color:#3b0764;\">Secret phrase:</span>
       <input id=\"{prefixId}-zw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. quiet-river-91\" style=\"width:170px;\"/>
-      <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post to Ledger</button>
+      <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
 
@@ -712,7 +712,7 @@ def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
       <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\"/>
       <span style=\"font-weight:600;color:#78350f;\">Claim code:</span>
       <input id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\"/>
-      <button type=\"button\" class=\"btn btn-amber\" onclick=\"{submitJs}\">Post to Ledger</button>
+      <button type=\"button\" class=\"btn btn-amber\" onclick=\"{submitJs}\">Post to Chain</button>
     </div>
   </details>"
 
@@ -1104,7 +1104,7 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#0369a1;\">Commitments ({s.kzgEntries.length})</span>
+          <span class=\"row-label\" style=\"color:#0369a1;\">Commitments Chain ({s.kzgEntries.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Open on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1152,7 +1152,7 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#7e22ce;\">Private proofs ({s.zkConstraints.length})</span>
+          <span class=\"row-label\" style=\"color:#7e22ce;\">Private Proofs Chain ({s.zkConstraints.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Prove on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1201,7 +1201,7 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#b45309;\">Public witnesses ({s.pubWitnessEntries.length})</span>
+          <span class=\"row-label\" style=\"color:#b45309;\">Public Witnesses Chain ({s.pubWitnessEntries.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Reveal on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1314,9 +1314,18 @@ def renderLockSecretPage (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Commitments` card on `Ledger` (single-blob KZG commitments with 1-click `Open`). -/
+/-- Two chain links in the current text colour: the mark of a public chain on the Ledger. -/
+def chainGlyph : String :=
+  "<svg class=\"chain-glyph\" viewBox=\"0 0 22 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1.5\" width=\"12\" height=\"7\" rx=\"3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/><rect x=\"9\" y=\"1.5\" width=\"12\" height=\"7\" rx=\"3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/></svg>"
+
+/-- Separator between two entries of a Ledger chain; the stylesheet draws it as a link that joins
+them. -/
+def chainJoint : String := "\n<div class=\"chain-joint\" aria-hidden=\"true\"></div>\n"
+
+/-- Render the `Commitments Chain` card on `Ledger` (single-blob KZG commitments with 1-click
+`Open`). -/
 def renderLedgerCommitmentsChain (s : EditorState) : String :=
-  let rows := String.intercalate "\n" <| (List.zipIdx s.kzgEntries).map fun (e, idx) ↦
+  let rows := String.intercalate chainJoint <| (List.zipIdx s.kzgEntries).map fun (e, idx) ↦
     let pidJs := escapeJsSingle e.id
     let indices := List.range e.tableEntries.length
     let allOpened := indices.all fun z ↦
@@ -1379,8 +1388,8 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2>Commitments</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Hidden values that anyone can check once opened · <b>Open</b> shows the value and unlocks matching secrets</div>
+        <h2 class=\"chain-heading\">{chainGlyph}Commitments Chain</h2>
+        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Hidden values, posted sealed for all to see · <b>Open</b> shows the value and unlocks matching secrets</div>
         {mathLine "Blinded KZG commitments <code>C = F(τ)·G</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.kzgEntries.length}</span>
@@ -1393,10 +1402,10 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Private proofs` card on `Ledger` (public polynomial relations `P(w) = y`; `Prove`
+/-- Render the `Private Proofs Chain` card on `Ledger` (public polynomial relations `P(w) = y`; `Prove`
 takes the phrase and publishes a zero-knowledge proof while keeping `w` hidden). -/
 def renderLedgerZkConstraintsChain (s : EditorState) : String :=
-  let rows := String.intercalate "\n" <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
+  let rows := String.intercalate chainJoint <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
     let posLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true }
     let negLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := false }
     let isProven := s.bulletin.any (fun a ↦ a.lit == posLit)
@@ -1433,8 +1442,8 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2>Private proofs</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Someone proves they know a secret without showing it · <b>Prove</b> needs the phrase</div>
+        <h2 class=\"chain-heading\">{chainGlyph}Private Proofs Chain</h2>
+        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Public locks made from private phrases · <b>Prove</b> needs the phrase and never shows it</div>
         {mathLine "Public polynomial relations <code>P(w) = y</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
       <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
@@ -1447,10 +1456,10 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Public witnesses` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
+/-- Render the `Public Witnesses Chain` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
 `Solve` publishes `w` in plaintext so anyone can check `R(x, w)`). -/
 def renderLedgerPubWitnessChain (s : EditorState) : String :=
-  let rows := String.intercalate "\n" <| (List.zipIdx s.pubWitnessEntries).map fun (p, idx) ↦
+  let rows := String.intercalate chainJoint <| (List.zipIdx s.pubWitnessEntries).map fun (p, idx) ↦
     let atom : EventAtom := .pubWitness p.kind p.target
     let posLit : SignedLit := { atom := atom, expected := true }
     let negLit : SignedLit := { atom := atom, expected := false }
@@ -1497,8 +1506,8 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2>Public witnesses</h2>
-        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Unlocks when a code or a puzzle answer is published · <b>Reveal</b> shows it to everyone</div>
+        <h2 class=\"chain-heading\">{chainGlyph}Public Witnesses Chain</h2>
+        <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Public locks and puzzles · <b>Reveal</b> shows the code or answer to everyone</div>
         {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.pubWitnessEntries.length}</span>
@@ -1572,7 +1581,8 @@ def renderSecretNextSteps (s : EditorState) (validLits : List SignedLit) (entry 
 
 /-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
 the secrets (each locked one says what it waits for and carries the controls that make it happen),
-then the three reference lists: commitments, private proofs, public witnesses. -/
+then the three reference chains: commitments, private proofs, public witnesses. Each list is drawn
+as a chain: a link joins every entry to the next. -/
 def renderLedgerPage (s : EditorState) : String :=
   let validLits := s.bulletin.map ExecAttestation.lit
   -- The three latest activity lines; the full list is in the Details drawer.
@@ -1617,7 +1627,7 @@ def renderLedgerPage (s : EditorState) : String :=
         </div>
       </div>"
     else
-      let rowsHtml := String.intercalate "\n" <| (List.zipIdx s.ledger).map fun (entry, idx) ↦
+      let rowsHtml := String.intercalate chainJoint <| (List.zipIdx s.ledger).map fun (entry, idx) ↦
         let polEval := entry.blob.policy.eval3 (envOf validLits)
         let isUnlocked := entry.unlockedProof?.isSome
         -- Lost for good: the policy is refuted, or a condition it needs was settled the wrong way
@@ -1718,8 +1728,8 @@ def renderLedgerPage (s : EditorState) : String :=
     s!"<div class=\"card\">
       <div class=\"card-head\">
         <div>
-          <h2>Secrets</h2>
-          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Each locked secret says what it waits for and opens by itself once that happens · the buttons on its row make it happen</div>
+          <h2 class=\"chain-heading\">{chainGlyph}Secrets Chain</h2>
+          <div style=\"font-size:11.5px;color:#64748b;margin-top:1px;\">Secrets, posted as locked boxes for all to see · each says what it waits for and opens by itself once that happens</div>
           {mathLine "Threshold and witness encryption over each secret's policy tree"}
         </div>
         <div style=\"display:flex;gap:8px;align-items:center;\">
@@ -1774,6 +1784,7 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Commitment Match</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
           <div><b>Private Proof</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. A phrase becomes <code>w</code> through SHA-256. The demo relation is a quadratic, so anyone can solve it for a valid <code>w</code>: that is what <b>Simulate holder</b> does.</div>
           <div><b>Public Witness</b> — Publicly revealing <code>w</code> satisfies <code>R(x, w)</code>. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code or phrase can be found by trying candidates against the public statement.</div>
+          <div><b>The four chains</b> — the Ledger's public lists: secrets (as locked boxes), commitments, private-proof locks and public-witness locks. Each is an ordered list that only grows while a world lasts. This demo does not hash-link the entries.</div>
         </div>
       </div>
       <div>

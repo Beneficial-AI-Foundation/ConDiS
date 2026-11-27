@@ -580,6 +580,27 @@ code, .mono {
   flex-direction: column;
   gap: 8px;
 }
+/* Each Ledger list is a chain: a link joins every entry to the next. The joint takes no room of
+   its own (its margins cancel the extra gap), and the link straddles the two entries. */
+.chain-joint {
+  height: 0;
+  margin: -4px 0;
+  position: relative;
+  z-index: 1;
+}
+.chain-joint::before {
+  content: '';
+  position: absolute;
+  left: 22px;
+  top: -11px;
+  box-sizing: border-box;
+  width: 10px;
+  height: 22px;
+  border: 2px solid #94a3b8;
+  border-radius: 999px;
+}
+.chain-heading { display: flex; align-items: center; gap: 7px; }
+.chain-glyph { width: 20px; height: 9px; flex: none; color: #64748b; }
 .chain-row {
   padding: 10px 13px;
   border: 1px solid var(--border);

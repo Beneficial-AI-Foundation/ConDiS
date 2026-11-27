@@ -172,7 +172,7 @@ def main : IO Unit := do
       stAfterBidSeal.policyInstances.isEmpty &&
       st0.kzgEntries.any (fun e ↦ e.id == "rec6" && evalPolyModQ e.proverCoeffs 3 == 44) &&
       (htmlOneBlobPol.splitOn "Commitment Match").length ≥ 2 &&
-      (htmlOneBlobPol.splitOn ">Commitments (").length ≥ 2 &&
+      (htmlOneBlobPol.splitOn ">Commitments Chain (").length ≥ 2 &&
       (htmlOneBlobPol.splitOn "Save Instance").length == 1 &&
       (htmlOneBlobPol.splitOn ">My Bid = 777</text>").length ≥ 2 &&
       (htmlSecComm.splitOn ">My Bid").length ≥ 2 &&
@@ -202,13 +202,13 @@ def main : IO Unit := do
   let zkVaultEntry := (stZkProven.ledger.find? (·.secretName == "FounderZK Vault")).getD default
   assertCond "Private proofs: registering keeps P(w)=y public without storing w, and Prove unlocks the secret"
     (stZkPol.zkConstraints.any (fun t ↦ t.title == "Founder Passcode" && t.sampleY == customTargetY) &&
-      (htmlZkLock.splitOn ">Private proofs (").length ≥ 2 &&
+      (htmlZkLock.splitOn ">Private Proofs Chain (").length ≥ 2 &&
       (htmlZkLock.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkLock.splitOn "Founder Passcode").length ≥ 2 &&
       stZkSealed.activeTab == 2 &&
       zkVaultEntry.unlockedProof?.isSome &&
       zkVaultEntry.verified &&
-      (htmlZkProven.splitOn "<h2>Private proofs</h2>").length ≥ 2 &&
+      (htmlZkProven.splitOn "Private Proofs Chain</h2>").length ≥ 2 &&
       (htmlZkProven.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkProven.splitOn "✓ Proven").length ≥ 2)
 
@@ -247,11 +247,11 @@ def main : IO Unit := do
       (htmlPage1.splitOn "Lock Secret").length ≥ 3 &&
       (htmlPage1.splitOn "Slot").length == 1 &&
       (htmlPage2.splitOn "Slot").length == 1 &&
-      (htmlLedger.splitOn "<h2>Secrets</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "<h2>Commitments</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "<h2>Private proofs</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "<h2>Public witnesses</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Chain</h2>").length == 1 &&
+      (htmlLedger.splitOn "Secrets Chain</h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Commitments Chain</h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Private Proofs Chain</h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Public Witnesses Chain</h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Chain</h2>").length == 5 &&
       (htmlLedger.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlLedger.splitOn "Policy Tree · Oracle + Proof Gate").length ≥ 2)
 
@@ -332,7 +332,7 @@ def main : IO Unit := do
   let htmlPureDms := renderFullStudioPage stPureDms
   assertCond "Lock Secret leaves target inputs blank until edited, derives Public Witnesses & Private Proofs cleanly, and leaks zero values"
     ((htmlLiveSwap.splitOn "Swap code").length ≥ 2 &&
-      (htmlLiveSwap.splitOn ">Public witnesses (").length ≥ 2 &&
+      (htmlLiveSwap.splitOn ">Public Witnesses Chain (").length ≥ 2 &&
       (htmlLiveSwap.splitOn "inst-pwtgt-").length == 1 &&
       (htmlStructSwap.splitOn ">a code or answer</text>").length ≥ 2 &&
       (htmlStructSwap.splitOn ">after a delay</text>").length ≥ 2 &&
@@ -342,7 +342,7 @@ def main : IO Unit := do
       (htmlTypedExam.splitOn "Contest = 42").length ≥ 2 &&
       (htmlTypedExam.splitOn "value=\"42\"").length ≥ 2 &&
       (htmlPureZk.splitOn "inst-y-0").length == 1 &&
-      (htmlPurePw.splitOn ">Public witnesses (").length ≥ 2 &&
+      (htmlPurePw.splitOn ">Public Witnesses Chain (").length ≥ 2 &&
       (htmlPurePw.splitOn "Alice DLog").length ≥ 2 &&
       evalPubWitnessPred .discreteLog newPwTpl.target 137 &&
       !(newZkTpl.a2 == 1 && newZkTpl.a1 == 97 && newZkTpl.a0 == 1337) &&
@@ -786,7 +786,9 @@ def main : IO Unit := do
       (htmlSeedLedger.splitOn "<b>Opens when</b> Recovery Credential is proven.").length ≥ 2 &&
       (htmlSeedLedger.splitOn "<b>Opens when</b> Swap Claim Code is revealed.").length ≥ 2 &&
       (htmlSeedLedger.splitOn
-        "<b>Opens when</b> Security Audit is opened and differs from 0, then 6h pass.").length ≥ 2)
+        "<b>Opens when</b> Security Audit is opened and differs from 0, then 6h pass.").length ≥ 2 &&
+      -- Each list is a chain: one joint between consecutive entries (3 + 4 + 2 + 2).
+      (htmlSeedLedger.splitOn "class=\"chain-joint\"").length == 12)
 
   let seedBlobOf := fun (name : String) ↦
     ((stSeed.ledger.find? (·.secretName == name)).getD default).blob.blobId
