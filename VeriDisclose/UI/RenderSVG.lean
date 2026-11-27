@@ -1672,61 +1672,9 @@ def renderLedgerSignaturesChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- The blobs a secret's policy depends on, as chips that link to each entry on its chain: the
-entry's picture, its name and where it stands. Shown in the secret's policy panel. -/
-def renderPolicyDependencies (s : EditorState) (pol : Policy) : String :=
-  let chips := (policyDependencies pol).map fun atom ↦
-    let state := blobStateOf s atom
-    let (kindCls, name, picture, standing) : String × String × String × String :=
-      match atom with
-      | .kzg pid z _ =>
-          let entry? := s.kzgEntries.find? (·.id == pid)
-          let opened := s.bulletin.any fun a ↦
-            match a.lit.atom with
-            | .kzg p z' _ => p == pid && z' == z
-            | _ => false
-          let standing :=
-            match entry?, opened with
-            | some e, true => s!"opened: {evalPolyModQ e.proverCoeffs z}"
-            | _, true => "opened"
-            | _, false => "not opened"
-          ("blob-commitment", (entry?.map ExecKzgEntry.displayName).getD pid,
-            (entry?.map fun e ↦ blobPictureSvg e.commitment.toBytes).getD "", standing)
-      | .snark a2 a1 a0 y =>
-          ("blob-zk", statementTitle s.zkConstraints s.pubWitnessEntries atom,
-            ((findZkEntry? s.zkConstraints a2 a1 a0 y).map fun t ↦
-              blobPictureSvg (zkBlobData t)).getD "",
-            if state == "done" then "proven" else if state == "dead" then "no solution"
-            else "not proven")
-      | .pubWitness k t =>
-          let done := if k == PubPredKind.hashLock then "revealed" else "solved"
-          ("blob-pw", statementTitle s.zkConstraints s.pubWitnessEntries atom,
-            ((findPwEntry? s.pubWitnessEntries k t).map fun p ↦
-              blobPictureSvg (pwBlobData p)).getD "",
-            if state == "done" then done else if state == "dead" then "no answer"
-            else s!"not {done}")
-      | .sig oid tag =>
-          ("blob-sig", plainAuthorityOf s.oracles oid, blobPictureSvg (sigBlobData oid tag),
-            if state == "done" then "signed" else if state == "dead" then "declined"
-            else "not signed")
-      | .time ep =>
-          ("blob-clock", "Clock", "",
-            if s.currentTime ≥ ep then s!"reached {formatBeaconFriendly ep}"
-            else s!"{formatBeaconFriendly ep}, in {formatDurationLong (ep - s.currentTime)}")
-      | .after _ _ => ("", "", "", "")
-    let pictureHtml :=
-      if picture.isEmpty then "" else s!"<span class=\"dep-pic\">{picture}</span>"
-    let inner :=
-      s!"{pictureHtml}<span class=\"dep-name\">{escapeHtml name}</span><span class=\"dep-state\">{escapeHtml standing}</span>"
-    match entryAnchor s atom with
-    | some anchor =>
-        s!"<button type=\"button\" class=\"dep-chip {kindCls}\" onclick=\"{showEntryJs anchor}\" data-tip=\"Show this entry on its chain\">{inner}</button>"
-    | none => s!"<span class=\"dep-chip {kindCls}\">{inner}</span>"
-  s!"<div class=\"dep-line\"><span class=\"dep-label\">Depends on</span>{String.join chips}</div>"
-
 /-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
-the secrets (each locked one says what it waits for, with links to the entries it depends on, and
-shows its policy on demand), then the four event chains: signatures, commitments, private proofs,
+the secrets (each shows its policy on demand: the diagram, and what it waits for in words, with
+links to the entries it depends on), then the four event chains: signatures, commitments, private proofs,
 public witnesses. Events happen on their own chains, never on a secret's row. Each list is drawn
 beside its descriptions as a small chain of data tiles, one per entry. -/
 def renderLedgerPage (s : EditorState) : String :=
@@ -1788,16 +1736,11 @@ def renderLedgerPage (s : EditorState) : String :=
         -- What the secret waits for, in words. Each name links to its entry on a chain; the
         -- events themselves happen there, never on the secret's row.
         let sentence := policySentenceHtml s entry.blob.policy
-        let bodyHtml :=
-          if isUnlocked then ""
-          else if cannotOpen then
-            s!"<div class=\"chain-secret-body\">
-              <div class=\"secret-sentence\">It needed: {sentence}. That can no longer happen.</div>
-            </div>"
-          else
-            s!"<div class=\"chain-secret-body\">
-              <div class=\"secret-sentence\"><b>Opens when</b> {sentence}.</div>
-            </div>"
+        -- The sentence sits in the policy panel, under the diagram it puts into words.
+        let sentenceLine :=
+          if isUnlocked then s!"<b>Opened when</b> {sentence}."
+          else if cannotOpen then s!"It needed: {sentence}. That can no longer happen."
+          else s!"<b>Opens when</b> {sentence}."
         -- Icon and text follow the same fact (`unlockedProof?`), so they cannot disagree.
         let (cardCls, symCls, symChar, symTitle) :=
           if isUnlocked then
@@ -1844,7 +1787,7 @@ def renderLedgerPage (s : EditorState) : String :=
         let polBtnCls := if isExpanded then "policy-toggle-btn open" else "policy-toggle-btn"
         let caret := if isExpanded then "▾" else "▸"
         let polBtn :=
-          s!"<button class=\"{polBtnCls}\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\" data-tip=\"Show or hide the policy and the entries it depends on\">{caret} Policy: {escapeHtml entry.policyName}</button>"
+          s!"<button class=\"{polBtnCls}\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\" data-tip=\"Show or hide the policy: what this secret waits for\">{caret} Policy: {escapeHtml entry.policyName}</button>"
         let treeDrawer :=
           if !isExpanded then ""
           else
@@ -1854,7 +1797,7 @@ def renderLedgerPage (s : EditorState) : String :=
                 <button class=\"link-btn\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\">Close</button>
               </div>
               {renderEvaluatedPolicyTreeSvg s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.bulletin s.revealedWitnesses entry.blob.policy}
-              {renderPolicyDependencies s entry.blob.policy}
+              <div class=\"secret-sentence\">{sentenceLine}</div>
             </div>"
         let tile :=
           blobTile "blob-secret" (if isUnlocked then "done" else if cannotOpen then "dead" else "")
@@ -1871,7 +1814,6 @@ def renderLedgerPage (s : EditorState) : String :=
             </div>
             {secretZone}
           </div>
-          {bodyHtml}
           {treeDrawer}
         </div>"
         (rowHtml, tile)

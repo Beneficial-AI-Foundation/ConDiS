@@ -764,22 +764,28 @@ def main : IO Unit := do
       (htmlBusy.splitOn "id=\"math-toggle\"").length ≥ 2 &&
       ((renderFullStudioPage stBusy5).splitOn "function toggleMath").length ≥ 2)
 
-  -- 15. Ledger. A secret's row says in words what it waits for, and every name in that sentence
-  -- links to the entry it depends on. Events happen on their own chains, never on a secret's row.
+  -- 15. Ledger. A secret's policy panel says in words what the secret waits for, and every name in
+  -- that sentence links to the entry it depends on. Events happen on their own chains, never on a
+  -- secret's row.
   let stSeedLedger := stSeed.update (.setTab 2)
   let htmlSeedLedger := renderStudioInner stSeedLedger
   let fullSeedLedger := renderFullStudioPage stSeedLedger
+  let htmlSeedOpen := renderStudioInner <| stSeedLedger.ledger.foldl
+    (fun st e ↦ st.update (.toggleLedgerPolicy e.blob.blobId)) stSeedLedger
   let offerLink := renderBlobLink "entry-com-offer" "Buyout Offer"
   let recoveryLink := renderBlobLink "entry-zk-salted_cred" "Recovery Credential"
   let swapLink := renderBlobLink "entry-pw-pw_code" "Swap Claim Code"
   let auditLink := renderBlobLink "entry-com-audit" "Security Audit"
-  assertCond "Ledger: each seeded secret says in words what it waits for, with links to its entries"
-    ((htmlSeedLedger.splitOn
+  assertCond "Ledger: each seeded secret's policy panel says what it waits for, with links to its entries"
+    ((htmlSeedOpen.splitOn
         s!"<b>Opens when</b> {offerLink} is opened and equals 250.").length == 2 &&
-      (htmlSeedLedger.splitOn s!"<b>Opens when</b> {recoveryLink} is proven.").length == 2 &&
-      (htmlSeedLedger.splitOn s!"<b>Opens when</b> {swapLink} is revealed.").length == 2 &&
-      (htmlSeedLedger.splitOn
+      (htmlSeedOpen.splitOn s!"<b>Opens when</b> {recoveryLink} is proven.").length == 2 &&
+      (htmlSeedOpen.splitOn s!"<b>Opens when</b> {swapLink} is revealed.").length == 2 &&
+      (htmlSeedOpen.splitOn
         s!"<b>Opens when</b> {auditLink} is opened and differs from 0, then 6h pass.").length == 2 &&
+      -- With its panel closed a secret's row is one line: no sentence, no links.
+      (htmlSeedLedger.splitOn "Opens when").length == 1 &&
+      (htmlSeedLedger.splitOn "blob-link").length == 1 &&
       -- Each link has its target on a chain.
       (htmlSeedLedger.splitOn "class=\"chain-item\" id=\"entry-com-offer\"").length == 2 &&
       (htmlSeedLedger.splitOn "class=\"chain-item\" id=\"entry-com-audit\"").length == 2 &&
@@ -817,25 +823,22 @@ def main : IO Unit := do
     (st.ledger.find? (·.secretName == name)).getD default
   let recovBlob := seedBlobOf "Emergency Recovery Key"
 
-  -- The actual policy opens in a panel on the secret: its diagram, and the entries it depends on
-  -- as links to their chains, each saying where it stands.
+  -- The actual policy opens in a panel on the secret: its diagram, and under it the sentence that
+  -- puts the diagram into words.
   let stPanel := stSeedLedger.update (.toggleLedgerPolicy recovBlob)
   let htmlPanel := renderStudioInner stPanel
   let stPanelProven ← applyClientRequestIO stPanel
     "{\"kind\":\"proveZkConstraint\",\"zkId\":\"salted_cred\",\"secretText\":\"tulip-harbor-42\"}"
   let htmlPanelProven := renderStudioInner stPanelProven
-  assertCond "Ledger: a secret's policy opens in a panel that links to the entries it depends on"
+  assertCond "Ledger: a secret's policy opens in a panel with its diagram and its sentence"
     ((htmlSeedLedger.splitOn "ledger-tree-panel").length == 1 &&
-      (htmlSeedLedger.splitOn "dep-chip").length == 1 &&
       (htmlPanel.splitOn "ledger-tree-panel").length == 2 &&
-      (htmlPanel.splitOn "<span class=\"dep-label\">Depends on</span>").length == 2 &&
-      (htmlPanel.splitOn
-        "class=\"dep-chip blob-zk\" onclick=\"showEntry('entry-zk-salted_cred')\"").length == 2 &&
-      (htmlPanel.splitOn ("<span class=\"dep-name\">Recovery Credential</span>" ++
-        "<span class=\"dep-state\">not proven</span>")).length == 2 &&
+      (htmlPanel.splitOn "Policy Tree · Recovery Credential").length == 2 &&
+      (htmlPanel.splitOn s!"<b>Opens when</b> {recoveryLink} is proven.").length == 2 &&
+      (htmlPanel.splitOn "Opens when").length == 2 &&
+      (htmlPanel.splitOn "Depends on").length == 1 &&
       (secretNamed stPanelProven "Emergency Recovery Key").unlockedProof?.isSome &&
-      (htmlPanelProven.splitOn ("<span class=\"dep-name\">Recovery Credential</span>" ++
-        "<span class=\"dep-state\">proven</span>")).length == 2 &&
+      (htmlPanelProven.splitOn s!"<b>Opened when</b> {recoveryLink} is proven.").length == 2 &&
       policyDependencies (.after 360 (.not (.atom (.kzg "audit" 0 0)))) == [.kzg "audit" 0 0])
 
   -- Seeded secrets open through events on their own chains: a commitment is opened, the clock is
@@ -863,6 +866,7 @@ def main : IO Unit := do
   let signAs := fun (oid : String) (expected : Bool) ↦
     s!"\{\"kind\":\"triggerSigNow\",\"oracleId\":\"{oid}\",\"tag\":\"{escBlob}\",\"expected\":{expected}}"
   let htmlEsc1 := renderStudioInner stEsc1
+  let htmlEscOpen := renderStudioInner (stEsc1.update (.toggleLedgerPolicy escBlob))
   let boardLink := renderBlobLink s!"entry-sig-pk1-{escBlob}" "Governance Board"
   let auditorLink := renderBlobLink s!"entry-sig-pk2-{escBlob}" "Security Auditor"
   let oracleLink := renderBlobLink s!"entry-sig-pk3-{escBlob}" "Price Oracle"
@@ -881,9 +885,9 @@ def main : IO Unit := do
         "Price Oracle <span class=\"entry-for\">for Escrow Key</span>").length == 2 &&
       (htmlEsc1.splitOn "expected:true})\">Sign</button>").length == 4 &&
       (htmlEsc1.splitOn "expected:false})\">Decline</button>").length == 4 &&
-      (htmlEsc1.splitOn (s!"<b>Opens when</b> ({boardLink} signs and {auditorLink} signs) " ++
+      (htmlEscOpen.splitOn (s!"<b>Opens when</b> ({boardLink} signs and {auditorLink} signs) " ++
         "or (the clock reaches ")).length == 2 &&
-      (htmlEsc1.splitOn s!" and {oracleLink} declines).").length == 2 &&
+      (htmlEscOpen.splitOn s!" and {oracleLink} declines).").length == 2 &&
       (htmlEsc1.splitOn "secret-steps").length == 1 &&
       (secretNamed stEsc2 "Escrow Key").unlockedProof?.isNone &&
       stEsc2.worldLog.any (· == "Price Oracle declined for Escrow Key.") &&
@@ -930,12 +934,14 @@ def main : IO Unit := do
   let htmlLost0 := renderStudioInner stLost0
   let stLost1 := stLost0.update (.openCommitment "audit" none)
   let htmlLost1 := renderStudioInner stLost1
+  let htmlLostOpen := renderStudioInner
+    (stLost1.update (.toggleLedgerPolicy (secretNamed stLost1 "Lost Embargo").blob.blobId))
   assertCond "Ledger: a secret that can no longer open says so"
     (stLost0.ledger.length == 1 &&
       (htmlLost0.splitOn "kind:'openCommitment', polyId:'audit'").length == 2 &&
       (htmlLost0.splitOn "That can no longer happen.").length == 1 &&
       (secretNamed stLost1 "Lost Embargo").unlockedProof?.isNone &&
-      (htmlLost1.splitOn (s!"It needed: {auditLink} is opened and differs from {auditValue}, " ++
+      (htmlLostOpen.splitOn (s!"It needed: {auditLink} is opened and differs from {auditValue}, " ++
         "then 6h pass. That can no longer happen.")).length == 2 &&
       (htmlLost1.splitOn ">Cannot open</span>").length ≥ 2 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)

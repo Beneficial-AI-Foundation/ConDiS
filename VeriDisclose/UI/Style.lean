@@ -629,7 +629,6 @@ code, .mono {
 .blob-pw { color: #d97706; }
 .blob-secret { color: #334155; }
 .blob-sig { color: #0f766e; }
-.blob-clock { color: #4338ca; }
 .blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
 .blob-tile.blob-dead { border-color: #fca5a5; background: #fffafa; }
 .chain-heading { display: flex; align-items: center; gap: 7px; }
@@ -719,17 +718,12 @@ code, .mono {
   gap: 12px;
   flex-wrap: wrap;
 }
-/* What a locked secret waits for, and the controls that make it happen. */
-.chain-secret-body {
-  padding: 0 14px 12px 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+/* What a secret waits for, in words: the last line of its policy panel, under the diagram. */
 .secret-sentence {
   font-size: 13px;
   line-height: 1.45;
   color: #334155;
+  margin-top: 10px;
 }
 .secret-sentence b {
   color: #0f172a;
@@ -751,25 +745,6 @@ code, .mono {
   text-underline-offset: 3px;
 }
 .blob-link:hover { color: #4338ca; text-decoration-color: #4338ca; }
-/* In a secret's policy panel: the entries the policy depends on, each a link to its chain. */
-.dep-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 7px; margin-top: 10px; }
-.dep-label { font-size: 11.5px; font-weight: 700; color: #475569; margin-right: 2px; }
-.dep-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font: inherit;
-  font-size: 12px;
-  padding: 3px 9px 3px 4px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-}
-button.dep-chip { cursor: pointer; }
-button.dep-chip:hover { border-color: #6366f1; }
-.dep-pic { display: inline-flex; width: 18px; height: 18px; }
-.dep-name { font-weight: 700; color: #0f172a; padding-left: 3px; }
-.dep-state { color: #475569; }
 /* The entry a link points to flashes once it is in view. */
 .entry-flash { animation: entry-flash 1.8s ease-out; border-radius: 11px; }
 @keyframes entry-flash {
@@ -778,9 +753,6 @@ button.dep-chip:hover { border-color: #6366f1; }
 }
 .entry-for { font-weight: 500; color: #475569; }
 .chain-empty { font-size: 12px; color: #64748b; padding: 2px 2px 4px; }
-@media (max-width: 640px) {
-  .chain-secret-body { padding-left: 14px; }
-}
 .status-symbol-sm {
   width: 28px;
   height: 28px;
