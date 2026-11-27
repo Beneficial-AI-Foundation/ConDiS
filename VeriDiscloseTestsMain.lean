@@ -914,4 +914,86 @@ def main : IO Unit := do
       (htmlLost1.splitOn "secret-steps").length == 1 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)
 
-  IO.println "=== All 46 End-to-End VeriDisclose Checks Passed! ==="
+  -- 16. Public record: one list of everything posted, in the order it was posted. It is derived
+  -- from the bulletin, the timestamp receipts and the ledger; the HTTP layer only stamps where a
+  -- secret or a new entry was posted.
+  let stRec0 ← applyClientRequestIO initialEditorState "{\"kind\":\"seedDemo\"}"
+  let offerBlobRec := (secretNamed stRec0 "Asset Transfer Key").blob.blobId
+  let stRec1 ← applyClientRequestIO stRec0 (actOnLit offerBlobRec 0 "")
+  let stRec2 ← applyClientRequestIO stRec1
+    "{\"kind\":\"selectSavedPolicy\",\"policyId\":\"escrow_timeout\"}"
+  let stRec3 ← applyClientRequestIO stRec2
+    "{\"kind\":\"sealSecret\",\"secretName\":\"Escrow Key\",\"secret\":\"ESCROW-PAYLOAD\"}"
+  let escRec := secretNamed stRec3 "Escrow Key"
+  let declineIdxRec :=
+    ((distinctSignedLits escRec.blob.policy.toNNF.leafLiterals).findIdx?
+      (fun l ↦ !l.expected)).getD 99
+  let stRec4 ← applyClientRequestIO stRec3 (actOnLit escRec.blob.blobId declineIdxRec "")
+  let record4 := publicRecord stRec4
+  let recTitles := record4.map (·.title)
+  let posOf := fun (t : String) ↦ (recTitles.findIdx? (· == t)).getD 999
+  let recordNoStamps := publicRecord stSeed
+  assertCond s!"Public record: entries follow the order of posting {recTitles}"
+    (recTitles.head? == some "World starts" &&
+      posOf "Asset Transfer Key locked" < posOf "Buyout Offer opened: 250" &&
+      posOf "Buyout Offer opened: 250" < posOf "Asset Transfer Key unlocked" &&
+      posOf "Asset Transfer Key unlocked" < posOf "Escrow Key locked" &&
+      posOf "Escrow Key locked" < posOf "Price Oracle declined for Escrow Key" &&
+      posOf "Price Oracle declined for Escrow Key" < 999 &&
+      (recTitles.filter (· == "Buyout Offer opened: 250")).length == 1 &&
+      record4.map (·.anchor) == (List.range record4.length).map (fun i ↦ s!"rec-{i}") &&
+      stRec4.postedAt.length == 5 &&
+      stRec4.postedAt.all (fun st ↦ st.round == 0) &&
+      -- Without stamps (state built by `update` alone) secrets sit right after the start.
+      recordNoStamps.map (·.title) ==
+        ["World starts", "Exploit Embargo Key locked", "Atomic Swap Key locked",
+         "Emergency Recovery Key locked", "Asset Transfer Key locked"])
+
+  -- The strip lists the newest entry first (it is laid out right to left), and every row points
+  -- at its own entries: what is private in words, what is public as links into the record.
+  let stRec5 ← applyClientRequestIO stRec4
+    "{\"kind\":\"simulateZkHolder\",\"zkId\":\"salted_cred\"}"
+  let htmlRec := renderStudioInner stRec5
+  let provenItem := ((publicRecord stRec5).find? (·.title == "Recovery Credential proven")).getD default
+  let beforeStartBlock :=
+    (htmlRec.splitOn "<div class=\"rec-title\">World starts</div>").headD ""
+  assertCond "Public record: the strip is drawn under the clock and rows link to their entries"
+    (stRec5.activeTab == 2 &&
+      (htmlRec.splitOn "id=\"record-strip\"").length == 2 &&
+      (htmlRec.splitOn "Public record</span>").length == 2 &&
+      (htmlRec.splitOn "world-ticker").length == 1 &&
+      (beforeStartBlock.splitOn
+        "<div class=\"rec-title\">Price Oracle declined for Escrow Key</div>").length == 2 &&
+      (beforeStartBlock.splitOn
+        "<div class=\"rec-title\">Recovery Credential proven</div>").length == 2 &&
+      provenItem.subject == zkPostingKey "salted_cred" && !provenItem.anchor.isEmpty &&
+      (htmlRec.splitOn s!"onclick=\"showRecord('{provenItem.anchor}')\"").length ≥ 2 &&
+      (htmlRec.splitOn "<span>Posted at the start</span>").length ≥ 12 &&
+      (htmlRec.splitOn "<span>Proven</span>").length ≥ 2 &&
+      (htmlRec.splitOn "<span>Price Oracle declined</span>").length == 2 &&
+      (htmlRec.splitOn
+        "<span class=\"pp-label\">Private</span><span class=\"pp-text\">the phrase, always</span>").length == 4 &&
+      (htmlRec.splitOn "nothing now, the secret is public").length == 3 &&
+      ((renderFullStudioPage stRec5).splitOn "function showRecord").length == 2)
+
+  -- An entry registered during the session is posted where it happened, and counted apart from
+  -- what was there at the start. After Rewind everything that remains was there from the start.
+  let stReg0 ← applyClientRequestIO (initialEditorState.update (.setTab 2))
+    ("{\"kind\":\"registerPubWitness\",\"title\":\"Buyer Claim Code\"," ++
+      "\"secretText\":\"blue-heron-17\",\"mode\":\"ledger\"}")
+  let recordReg := publicRecord stReg0
+  let stReg1 ← applyClientRequestIO stReg0 "{\"kind\":\"replayWorld\"}"
+  let recordRewound := publicRecord stReg1
+  assertCond "Public record: a new entry is posted where it happened; Rewind puts everything at the start"
+    (stReg0.pubWitnessEntries.length == 4 && stReg0.postedAt.length == 1 &&
+      recordReg.map (·.title) == ["World starts", "Buyer Claim Code posted"] &&
+      (recordReg.headD default).detail ==
+        "5 commitments, 3 private proofs and 3 public witnesses are posted" &&
+      (recordReg.getLastD default).detail == "lock for a claim code" &&
+      (recordReg.getLastD default).isPosting &&
+      stReg1.postedAt.isEmpty && stReg1.pubWitnessEntries.length == 4 &&
+      recordRewound.map (·.title) == ["World starts"] &&
+      (recordRewound.headD default).detail ==
+        "5 commitments, 3 private proofs and 4 public witnesses are posted")
+
+  IO.println "=== All 49 End-to-End VeriDisclose Checks Passed! ==="

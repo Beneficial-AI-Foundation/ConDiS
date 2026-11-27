@@ -228,7 +228,7 @@ def needsDisprovedClaimCode (pol : Policy) : Bool :=
 
 /-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions.
 The notice of the previous action is dropped first; a refused action sets a new one. -/
-def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorState := do
+def applyClientRequestCoreIO (prevState : EditorState) (body : String) : IO EditorState := do
   let curState := clearNotice prevState
   match Lean.Json.parse body with
   | .error _ => return curState
@@ -600,11 +600,29 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           else
             return curState.update (.emitWorldEventsNow evs)
       | "replayWorld" =>
-          return curState.update .replayWorld
+          -- Back at the start, whatever remains was there from the start.
+          return { curState.update .replayWorld with postedAt := [] }
       | "resetWorld" =>
           let (kp, ke) ← sampleRandomKzgWorldIO
-          return curState.update (.resetWorld kp ke)
+          return { curState.update (.resetWorld kp ke) with postedAt := [] }
       | _ => return curState
+
+/-- Bookkeeping for the public record: stamp every secret and chain entry that `new` has and `old`
+did not with the clock round and the number of signed statements already on the record. The
+record is then drawn in the order things were really posted. -/
+def stampPostings (old new : EditorState) : EditorState :=
+  let known := postingKeys old
+  let fresh := (postingKeys new).filter fun k ↦ !known.contains k
+  if fresh.isEmpty then new
+  else
+    { new with
+      postedAt := new.postedAt ++ fresh.map fun k ↦
+        { key := k, round := new.currentTime, before := old.bulletin.length } }
+
+/-- Execute one client request (`applyClientRequestCoreIO`) and stamp what it posted. -/
+def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorState := do
+  let next ← applyClientRequestCoreIO prevState body
+  return stampPostings prevState next
 
 /-- Shared HTTP handler holding an `IO.Ref EditorState`. -/
 structure StudioHandler where

@@ -1314,8 +1314,92 @@ def renderLockSecretPage (s : EditorState) : String :=
     </div>
   </div>"
 
+/-- Two chain links in the current text colour: the mark of the public record. -/
+def chainGlyph : String :=
+  "<svg class=\"chain-glyph\" viewBox=\"0 0 22 10\" aria-hidden=\"true\"><rect x=\"1\" y=\"1.5\" width=\"12\" height=\"7\" rx=\"3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/><rect x=\"9\" y=\"1.5\" width=\"12\" height=\"7\" rx=\"3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/></svg>"
+
+/-- CSS class that colours a record entry by what it is about. -/
+def recordKindClass : RecordKind → String
+  | .start => "rec-start"
+  | .secret => "rec-secret"
+  | .commitment => "rec-commitment"
+  | .privateProof => "rec-zk"
+  | .publicWitness => "rec-pw"
+  | .signature => "rec-sig"
+  | .clock => "rec-clock"
+  | .unlocked => "rec-unlocked"
+
+/-- Time shown on a record entry (`""` when it has none). -/
+def recordTime (now : Nat) (it : RecordItem) : String :=
+  match it.round? with
+  | some r => formatBeaconNear now r
+  | none => ""
+
+/-- Most entries the record strip draws; older ones are counted in one block. -/
+def recordStripCap : Nat := 80
+
+/-- The public record as one chain of linked blocks, oldest on the left. In the page the blocks are
+listed newest first and the strip lays them out right to left, so it opens on the newest entry and
+scrolls back in time. -/
+def renderPublicRecord (s : EditorState) (items : List RecordItem) : String :=
+  let shown := items.drop (items.length - recordStripCap)
+  let hidden := items.length - shown.length
+  let link := s!"<span class=\"rec-link\">{chainGlyph}</span>"
+  let block := fun (it : RecordItem) ↦
+    let neg := if it.negative then " rec-neg" else ""
+    let detail :=
+      if it.detail.isEmpty then ""
+      else s!"<div class=\"rec-detail\">{escapeHtml it.detail}</div>"
+    let roundMath :=
+      match it.round? with
+      | some r => s!"Round #{r} · "
+      | none => ""
+    let math := if it.math.isEmpty then "" else mathLine (escapeHtml (roundMath ++ it.math))
+    let tip := if it.detail.isEmpty then it.title else s!"{it.title} ({it.detail})"
+    s!"<div id=\"{it.anchor}\" class=\"rec-block {recordKindClass it.kind}{neg}\" title=\"{escapeHtml tip}\">
+        <div class=\"rec-title\">{escapeHtml it.title}</div>
+        {detail}
+        <div class=\"rec-time mono\">{escapeHtml (recordTime s.currentTime it)}</div>
+        {math}
+      </div>"
+  let blocksHtml := String.intercalate link (shown.reverse.map block)
+  let earlier :=
+    if hidden == 0 then ""
+    else s!"{link}<div class=\"rec-block rec-more\"><div class=\"rec-title\">{hidden} earlier entries</div></div>"
+  s!"<div class=\"record\">
+      <div class=\"record-head\">
+        <span class=\"record-title\">{chainGlyph} Public record</span>
+        <span class=\"record-sub\">Everything posted for all to see, in the order it was posted. The newest entry is on the right.</span>
+        <span class=\"pill pill-unknown\">{items.length} entries</span>
+      </div>
+      <div class=\"record-strip\" id=\"record-strip\">
+        <div class=\"rec-block rec-next\"><div class=\"rec-title\">Next entry</div><div class=\"rec-detail\">whatever is posted next lands here</div></div>
+        {link}
+        {blocksHtml}{earlier}
+      </div>
+    </div>"
+
+/-- Chips that point from a row to its entries on the public record (those about `subject`). A
+subject with no posting entry of its own was there from the start, and says so. -/
+def renderRecordChips (now : Nat) (items : List RecordItem) (subject : String) : String :=
+  let own := items.filter fun it ↦ !subject.isEmpty && it.subject == subject
+  let fromStart := if own.any (·.isPosting) then [] else (items.find? (·.kind == .start)).toList
+  String.join <| (fromStart ++ own).map fun it ↦
+    let neg := if it.negative then " rec-neg" else ""
+    let time := if it.kind == .start then "" else recordTime now it
+    let timeHtml :=
+      if time.isEmpty then "" else s!"<span class=\"rec-chip-time\">{escapeHtml time}</span>"
+    s!"<button type=\"button\" class=\"rec-chip {recordKindClass it.kind}{neg}\" onclick=\"showRecord('{it.anchor}')\" title=\"Show this entry on the public record\">{chainGlyph}<span>{escapeHtml it.chip}</span>{timeHtml}</button>"
+
+/-- The two lines that say, for one row, what stays private and what is on the public record. -/
+def renderPrivatePublic (privateText chips : String) : String :=
+  s!"<div class=\"pp-lines\">
+      <div class=\"pp-line\"><span class=\"pp-label\">Private</span><span class=\"pp-text\">{escapeHtml privateText}</span></div>
+      <div class=\"pp-line\"><span class=\"pp-label\">Public</span><span class=\"pp-chips\">{chips}</span></div>
+    </div>"
+
 /-- Render the `Commitments` card on `Ledger` (single-blob KZG commitments with 1-click `Open`). -/
-def renderLedgerCommitmentsChain (s : EditorState) : String :=
+def renderLedgerCommitmentsChain (s : EditorState) (record : List RecordItem) : String :=
   let rows := String.intercalate "\n" <| (List.zipIdx s.kzgEntries).map fun (e, idx) ↦
     let pidJs := escapeJsSingle e.id
     let indices := List.range e.tableEntries.length
@@ -1327,7 +1411,11 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     let rowCls := if allOpened then "chain-row resolved" else "chain-row"
     let comLines :=
       "<div style=\"font-size:11.5px;color:#475569;\">Hidden value, checkable once opened</div>" ++
-        mathLine s!"Com {escapeHtml e.commitment.shortLabel} · blinded KZG commitment"
+        mathLine s!"Com {escapeHtml e.commitment.shortLabel} · blinded KZG commitment" ++
+        renderPrivatePublic
+          (if allOpened then "nothing now, the value is on the record"
+           else "the value, until it is opened")
+          (renderRecordChips s.currentTime record (commitmentPostingKey e.id))
     if e.tableEntries.length ≤ 1 then
       let actionHtml :=
         if allOpened then
@@ -1395,7 +1483,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
 
 /-- Render the `Private proofs` card on `Ledger` (public polynomial relations `P(w) = y`; `Prove`
 takes the phrase and publishes a zero-knowledge proof while keeping `w` hidden). -/
-def renderLedgerZkConstraintsChain (s : EditorState) : String :=
+def renderLedgerZkConstraintsChain (s : EditorState) (record : List RecordItem) : String :=
   let rows := String.intercalate "\n" <| (List.zipIdx s.zkConstraints).map fun (t, idx) ↦
     let posLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true }
     let negLit : SignedLit := { atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := false }
@@ -1424,6 +1512,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
           <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</div>
           <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml t.hint}</div>
           {mathLine (zkMathText t.a2 t.a1 t.a0 t.sampleY)}
+          {renderPrivatePublic "the phrase, always" (renderRecordChips s.currentTime record (zkPostingKey t.id))}
         </div>
       </div>
       {actionHtml}
@@ -1449,7 +1538,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
 
 /-- Render the `Public witnesses` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
 `Solve` publishes `w` in plaintext so anyone can check `R(x, w)`). -/
-def renderLedgerPubWitnessChain (s : EditorState) : String :=
+def renderLedgerPubWitnessChain (s : EditorState) (record : List RecordItem) : String :=
   let rows := String.intercalate "\n" <| (List.zipIdx s.pubWitnessEntries).map fun (p, idx) ↦
     let atom : EventAtom := .pubWitness p.kind p.target
     let posLit : SignedLit := { atom := atom, expected := true }
@@ -1460,6 +1549,10 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
     let rowCls := if isProven then "chain-row resolved" else "chain-row"
     let pidJs := escapeJsSingle p.id
     let inputId := s!"ledger-pw-w-{idx}"
+    let privateText :=
+      if p.kind != PubPredKind.hashLock then "nothing, anyone can work out the answer"
+      else if revOpt.isSome then "nothing now, the code is on the record"
+      else "the code, until it is revealed"
     let actionHtml :=
       match revOpt with
       | some (_, w) =>
@@ -1488,6 +1581,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
           <div style=\"font-size:13px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</div>
           <div style=\"font-size:11.5px;color:#475569;\">{escapeHtml p.hint}</div>
           {mathLine (pwMathText p.kind p.target)}
+          {renderPrivatePublic privateText (renderRecordChips s.currentTime record (pwPostingKey p.id))}
         </div>
       </div>
       {actionHtml}
@@ -1570,32 +1664,23 @@ def renderSecretNextSteps (s : EditorState) (validLits : List SignedLit) (entry 
     let items := String.intercalate "\n" controls
     s!"<div class=\"secret-steps\">{items}</div>"
 
-/-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
+/-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the public record, then
 the secrets (each locked one says what it waits for and carries the controls that make it happen),
 then the three reference lists: commitments, private proofs, public witnesses. -/
 def renderLedgerPage (s : EditorState) : String :=
   let validLits := s.bulletin.map ExecAttestation.lit
-  -- The three latest activity lines; the full list is in the Details drawer.
-  let activityHtml :=
-    match s.worldLog.take 3 with
-    | [] =>
-        "<div class=\"world-ticker\">Nothing has happened yet. Use a button on a secret, or move the clock.</div>"
-    | latest :: older =>
-        s!"<div class=\"world-ticker\">{escapeHtml latest}</div>" ++
-          String.join (older.map fun ln ↦ s!"<div class=\"world-ticker older\">{escapeHtml ln}</div>")
+  let record := publicRecord s
   let stepBtn := fun (label : String) (steps : Nat) ↦
     s!"<button type=\"button\" class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" title=\"Move the clock forward. Nothing else happens by itself.\" onclick=\"sendAction(\{kind:'stepWorld', steps:{steps}})\">{label}</button>"
   let timeBar :=
     s!"<div class=\"time-arrow-bar\">
-      <div>
+      <div class=\"world-row\">
         <div style=\"display:flex;align-items:center;gap:8px;flex-wrap:wrap;\">
           <span class=\"pill pill-info\">Shared World</span>
           <span class=\"clock-readout mono\">{formatBeaconFriendly s.currentTime}</span>
           {mathInline s!"Round #{s.currentTime}"}
         </div>
-        {activityHtml}
-      </div>
-      <div style=\"display:flex;gap:7px;flex-wrap:wrap;align-items:center;\">
+        <div style=\"display:flex;gap:7px;flex-wrap:wrap;align-items:center;\">
         {stepBtn "+1 min" 1}
         {stepBtn "+1 hour" 60}
         {stepBtn "+1 day" 1440}
@@ -1603,7 +1688,9 @@ def renderLedgerPage (s : EditorState) : String :=
         <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" title=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
         <button type=\"button\" class=\"btn\" title=\"Put the clock back to the start and lock every secret again. Entries and secrets stay.\" onclick=\"sendAction(\{kind:'replayWorld'})\">Rewind</button>
         <button type=\"button\" class=\"btn\" title=\"Start over: fresh commitments, starter entries only, no secrets.\" onclick=\"sendAction(\{kind:'resetWorld'})\">New world</button>
+        </div>
       </div>
+      {renderPublicRecord s record}
     </div>"
   let unlockedCount := (s.ledger.filter (fun e ↦ e.unlockedProof?.isSome)).length
   let secretsBody :=
@@ -1632,16 +1719,25 @@ def renderLedgerPage (s : EditorState) : String :=
         let num := s.ledger.length - idx
         -- What the secret waits for, in words, with the controls that make it happen.
         let sentence := escapeHtml (policySentence s entry.blob.policy)
+        -- What is private about this secret, and its entries on the public record.
+        let privatePublic := fun (privateText : String) ↦
+          renderPrivatePublic privateText
+            (renderRecordChips s.currentTime record (secretPostingKey entry.blob.blobId))
         let bodyHtml :=
-          if isUnlocked then ""
+          if isUnlocked then
+            s!"<div class=\"chain-secret-body\">
+              {privatePublic "nothing now, the secret is public"}
+            </div>"
           else if cannotOpen then
             s!"<div class=\"chain-secret-body\">
               <div class=\"secret-sentence\">It needed: {sentence}. That can no longer happen.</div>
+              {privatePublic "the secret, for good"}
             </div>"
           else
             s!"<div class=\"chain-secret-body\">
               <div class=\"secret-sentence\"><b>Opens when</b> {sentence}.</div>
               {renderSecretNextSteps s validLits entry}
+              {privatePublic "the secret, until this opens"}
             </div>"
         -- Icon and text follow the same fact (`unlockedProof?`), so they cannot disagree.
         let (cardCls, symCls, symChar, symTitle) :=
@@ -1734,9 +1830,9 @@ def renderLedgerPage (s : EditorState) : String :=
   s!"{timeBar}
   {secretsChainCard}
   <div class=\"chains-grid\">
-    {renderLedgerCommitmentsChain s}
-    {renderLedgerZkConstraintsChain s}
-    {renderLedgerPubWitnessChain s}
+    {renderLedgerCommitmentsChain s record}
+    {renderLedgerZkConstraintsChain s record}
+    {renderLedgerPubWitnessChain s record}
   </div>"
 
 /-- On-demand `Details` drawer, in four blocks: how each condition works, what is machine-checked,
