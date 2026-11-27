@@ -183,8 +183,7 @@ def renderSvgWire (w : PositionedWire) : String :=
 /-- Render the target `Secret` node on the right end of a policy diagram: a double ring (drawn
 like an accepting state) around a keyhole. `leftX` is the left edge of its 46-unit footprint. -/
 def renderSecretLockBox (leftX cy : Nat) : String :=
-  s!"<g transform=\"translate({leftX + 23} {cy})\">
-    <title>Secret</title>
+  s!"<g transform=\"translate({leftX + 23} {cy})\" data-tip=\"Secret\">
     <circle r=\"21\" fill=\"#f8fafc\" stroke=\"#334155\" stroke-width=\"1.5\"/>
     <circle r=\"14\" fill=\"none\" stroke=\"#1e293b\" stroke-width=\"3.4\"/>
     <circle cy=\"-3.07\" r=\"3.23\" fill=\"#1e293b\"/>
@@ -375,8 +374,7 @@ def renderEvalSecretLockBox (leftX cy : Nat) (st : TriVal) : String :=
       s!"<circle r=\"14\" fill=\"none\" stroke=\"{ink}\" stroke-width=\"3.4\"/>
     <circle cy=\"-3.07\" r=\"3.23\" fill=\"{ink}\"/>
     <path d=\"M-1.62 -0.98L-2.76 5.86H2.76L1.62 -0.98Z\" fill=\"{ink}\"/>"
-  s!"<g transform=\"translate({leftX + 23} {cy})\">
-    <title>{label}</title>
+  s!"<g transform=\"translate({leftX + 23} {cy})\" data-tip=\"{escapeHtml label}\">
     <circle r=\"21\" fill=\"{bg}\" stroke=\"{border}\" stroke-width=\"1.5\"/>
     {inner}
   </g>"
@@ -678,7 +676,7 @@ def renderTriggerKindSelector (underAfter : Bool) (pathStr : String) (idx : Nat)
 commitment to `Commitments Chain`). -/
 def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#0369a1;font-weight:600;\" title=\"A hidden value that anyone can check once it is opened\">+ New commitment</summary>
+    <summary class=\"tip-text\" style=\"cursor:pointer;color:#0369a1;font-weight:600;\" data-tip=\"A hidden value that anyone can check once it is opened\">+ New commitment</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#334155;\">Name:</span>
       <input id=\"{prefixId}-cname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Auction Bid\" style=\"width:155px;\"/>
@@ -692,7 +690,7 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
 into the witness, publishes only the statement computed from it, and stores neither. -/
 def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#7e22ce;font-weight:600;\" title=\"A phrase someone can prove they know without showing it\">+ New private proof</summary>
+    <summary class=\"tip-text\" style=\"cursor:pointer;color:#7e22ce;font-weight:600;\" data-tip=\"A phrase someone can prove they know without showing it\">+ New private proof</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#faf5ff;border:1px solid #d8b4fe;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#3b0764;\">Name:</span>
       <input id=\"{prefixId}-zname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Backup Passcode\" style=\"width:155px;\"/>
@@ -706,7 +704,7 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
 SHA-256 lock of the code; whoever knows the code can later reveal it. -/
 def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary style=\"cursor:pointer;color:#b45309;font-weight:600;\" title=\"A claim code that opens the lock once it is published\">+ New public witness</summary>
+    <summary class=\"tip-text\" style=\"cursor:pointer;color:#b45309;font-weight:600;\" data-tip=\"A claim code that opens the lock once it is published\">+ New public witness</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
       <span style=\"font-weight:600;color:#78350f;\">Name:</span>
       <input id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\"/>
@@ -1095,7 +1093,7 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
           else
             -- This strip is a picker: a commitment that is still closed carries no status word.
             ""
-        s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml e.displayName}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
+        s!"<button type=\"button\" onclick=\"{clickJs}\" data-tip=\"Select {escapeHtml e.displayName}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml e.displayName}</span>
           {statusChip}
         </button>"
@@ -1143,7 +1141,7 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
           else
             -- This strip is a picker: an entry that is not proven yet carries no status word.
             ""
-        s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml t.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
+        s!"<button type=\"button\" onclick=\"{clickJs}\" data-tip=\"Select {escapeHtml t.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</span>
           {statusChip}
         </button>"
@@ -1192,7 +1190,7 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
           | none =>
               -- This strip is a picker: an entry that is still open carries no status word.
               ""
-        s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml p.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
+        s!"<button type=\"button\" onclick=\"{clickJs}\" data-tip=\"Select {escapeHtml p.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</span>
           {statusChip}
         </button>"
@@ -1339,7 +1337,7 @@ colours it by chain, `state` is `""`, `"done"` (opened, proven, revealed, unlock
 and `what` says in plain words what the data is. -/
 def blobTile (kindCls state what : String) (data : ByteArray) : String :=
   let stateCls := if state.isEmpty then "" else s!" blob-{state}"
-  s!"<span class=\"blob-tile {kindCls}{stateCls}\" title=\"{escapeHtml what}\">{blobPictureSvg data}</span>"
+  s!"<span class=\"blob-tile {kindCls}{stateCls}\" data-tip=\"{escapeHtml what}\">{blobPictureSvg data}</span>"
 
 /-- Lay out the entries of a chain: every description row with its data tile beside it, and the
 tiles joined into a small chain of their own. `rows` and `tiles` go together by position. -/
@@ -1395,7 +1393,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
         <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
           <span class=\"chain-idx mono\">#{idx + 1}</span>
           <div>
-            <div class=\"entry-name\" title=\"{escapeHtml commitmentTip}\">{escapeHtml e.displayName}</div>
+            <div class=\"entry-name tip-text\" data-tip=\"{escapeHtml commitmentTip}\">{escapeHtml e.displayName}</div>
             {comLines}
           </div>
         </div>
@@ -1422,7 +1420,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
           <div style=\"display:flex;align-items:center;gap:9px;\">
             <span class=\"chain-idx mono\">#{idx + 1}</span>
             <div>
-              <div class=\"entry-name\" title=\"{escapeHtml commitmentTip}\">{escapeHtml e.displayName}</div>
+              <div class=\"entry-name tip-text\" data-tip=\"{escapeHtml commitmentTip}\">{escapeHtml e.displayName}</div>
               {comLines}
             </div>
           </div>
@@ -1435,7 +1433,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\" title=\"Hidden values, posted sealed. Open shows a value to everyone.\">{chainGlyph}Commitments Chain</h2>
+        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Hidden values, posted sealed. Open shows a value to everyone.\">Commitments Chain</span></h2>
         {mathLine "Blinded KZG commitments <code>C = F(τ)·G</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.kzgEntries.length}</span>
@@ -1472,15 +1470,15 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
         "<span class=\"mono\" style=\"font-size:11.5px;padding:3px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;\">✗ Cannot be met</span>"
       else
         s!"<div class=\"chain-actions\">
-          <input id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" title=\"The phrase this entry was made from\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
+          <input id=\"{phraseId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml phraseHint}\" data-tip=\"The phrase this entry was made from\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
           <button type=\"button\" class=\"btn btn-purple\" style=\"padding:4px 11px;font-size:12px;\" onclick=\"submitProve('{zidJs}', '{phraseId}')\">Prove</button>
-          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" title=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"sendAction(\{kind:'simulateZkHolder', zkId:'{zidJs}'})\">Simulate holder</button>
+          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" data-tip=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"sendAction(\{kind:'simulateZkHolder', zkId:'{zidJs}'})\">Simulate holder</button>
         </div>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
         <div>
-          <div class=\"entry-name\" title=\"{escapeHtml privateProofTip}\">{escapeHtml t.title}</div>
+          <div class=\"entry-name tip-text\" data-tip=\"{escapeHtml privateProofTip}\">{escapeHtml t.title}</div>
           {mathLine (zkMathText t.a2 t.a1 t.a0 t.sampleY)}
         </div>
       </div>
@@ -1491,7 +1489,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\" title=\"Locks made from private phrases. Prove needs the phrase and never shows it.\">{chainGlyph}Private Proofs Chain</h2>
+        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks made from private phrases. Prove needs the phrase and never shows it.\">Private Proofs Chain</span></h2>
         {mathLine "Public polynomial relations <code>P(w) = y</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
       <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
@@ -1535,20 +1533,20 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
             -- public demo code as a hint and uses it when the field is left empty.
             let codeHint := if p.demoSecret.isEmpty then "code" else s!"demo: {p.demoSecret}"
             s!"<div class=\"chain-actions\">
-              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml codeHint}\" title=\"The claim code that opens this lock\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
+              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml codeHint}\" data-tip=\"The claim code that opens this lock\" style=\"width:150px;padding:4px 7px;font-size:12px;\"/>
               <button type=\"button\" class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Reveal</button>
             </div>"
           else
             -- An open puzzle: with no answer typed, the simulated solver computes one.
             s!"<div class=\"chain-actions\">
-              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" title=\"Type an answer to check it, or leave empty and let the studio solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\"/>
+              <input id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" data-tip=\"Type an answer to check it, or leave empty and let the studio solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\"/>
               <button type=\"button\" class=\"btn btn-amber\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Solve</button>
             </div>"
     s!"<div class=\"{rowCls}\">
       <div style=\"display:flex;align-items:center;gap:9px;min-width:0;\">
         <span class=\"chain-idx mono\">#{idx + 1}</span>
         <div>
-          <div class=\"entry-name\" title=\"{escapeHtml (publicWitnessTip p.kind)}\">{escapeHtml p.title}</div>
+          <div class=\"entry-name tip-text\" data-tip=\"{escapeHtml (publicWitnessTip p.kind)}\">{escapeHtml p.title}</div>
           {mathLine (pwMathText p.kind p.target)}
         </div>
       </div>
@@ -1559,7 +1557,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\" title=\"Locks and puzzles. Reveal or Solve publishes the code or the answer.\">{chainGlyph}Public Witnesses Chain</h2>
+        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks and puzzles. Reveal or Solve publishes the code or the answer.\">Public Witnesses Chain</span></h2>
         {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.pubWitnessEntries.length}</span>
@@ -1599,18 +1597,16 @@ def renderSecretNextSteps (s : EditorState) (validLits : List SignedLit) (entry 
           some s!"<button type=\"button\" class=\"btn btn-primary\" style=\"{btnStyle}\" onclick=\"{act}\">Sign as {escapeHtml who}</button>"
         else
           some s!"<button type=\"button\" class=\"btn\" style=\"{btnStyle}\" onclick=\"{act}\">Decline as {escapeHtml who}</button>"
-    | .openCommitment pid z =>
-        let name := (s.kzgEntries.find? (·.id == pid)).map ExecKzgEntry.displayName |>.getD pid
-        let slot := if z == 0 then name else s!"{name} (value {z + 1})"
-        some s!"<button type=\"button\" class=\"btn btn-sky\" style=\"{btnStyle}\" onclick=\"{act}\">Open {escapeHtml slot}</button>"
+    -- A commitment is opened on the Commitments Chain, not from a secret that waits for it.
+    | .openCommitment _ _ => none
     | .prove a2 a1 a0 y =>
         let title := statementTitle s.zkConstraints s.pubWitnessEntries (.snark a2 a1 a0 y)
         let demo := ((findZkEntry? s.zkConstraints a2 a1 a0 y).map (·.demoSecret)).getD ""
         let hint := if demo.isEmpty then s!"phrase for {title}" else s!"demo: {demo}"
         some s!"<span class=\"step-group\">
-          <input id=\"{escapeHtml inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml hint}\" title=\"The phrase {escapeHtml title} was made from\" style=\"{fieldStyle}\"/>
+          <input id=\"{escapeHtml inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml hint}\" data-tip=\"The phrase {escapeHtml title} was made from\" style=\"{fieldStyle}\"/>
           <button type=\"button\" class=\"btn btn-purple\" style=\"{btnStyle}\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', false)\">Prove {escapeHtml title}</button>
-          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" title=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', true)\">Simulate holder</button>
+          <button type=\"button\" class=\"link-btn\" style=\"font-size:12px;\" data-tip=\"The studio plays the holder without the phrase. That is possible only because this demo relation can be solved by anyone.\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', true)\">Simulate holder</button>
         </span>"
     | .reveal k t =>
         let title := statementTitle s.zkConstraints s.pubWitnessEntries (.pubWitness k t)
@@ -1618,13 +1614,13 @@ def renderSecretNextSteps (s : EditorState) (validLits : List SignedLit) (entry 
           let demo := ((findPwEntry? s.pubWitnessEntries k t).map (·.demoSecret)).getD ""
           let hint := if demo.isEmpty then s!"code for {title}" else s!"demo: {demo}"
           some s!"<span class=\"step-group\">
-            <input id=\"{escapeHtml inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml hint}\" title=\"The claim code that opens {escapeHtml title}\" style=\"{fieldStyle}\"/>
+            <input id=\"{escapeHtml inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"{escapeHtml hint}\" data-tip=\"The claim code that opens {escapeHtml title}\" style=\"{fieldStyle}\"/>
             <button type=\"button\" class=\"btn btn-amber\" style=\"{btnStyle}\" onclick=\"submitSecretStep('{bidJs}', {i}, '{inputJs}', false)\">Reveal {escapeHtml title}</button>
           </span>"
         else
           some s!"<button type=\"button\" class=\"btn btn-amber\" style=\"{btnStyle}\" onclick=\"{act}\">Solve {escapeHtml title}</button>"
     | .advance minutes =>
-        some s!"<button type=\"button\" class=\"btn btn-indigo\" style=\"{btnStyle}\" onclick=\"{act}\" title=\"Move the clock forward by exactly the time this secret still has to wait\">Advance {formatDurationLong minutes}</button>"
+        some s!"<button type=\"button\" class=\"btn btn-indigo\" style=\"{btnStyle}\" onclick=\"{act}\" data-tip=\"Move the clock forward by exactly the time this secret still has to wait\">Advance {formatDurationLong minutes}</button>"
     | .done | .dead | .none => none
   if controls.isEmpty then ""
   else
@@ -1646,7 +1642,7 @@ def renderLedgerPage (s : EditorState) : String :=
         s!"<div class=\"world-ticker\">{escapeHtml latest}</div>" ++
           String.join (older.map fun ln ↦ s!"<div class=\"world-ticker older\">{escapeHtml ln}</div>")
   let stepBtn := fun (label : String) (steps : Nat) ↦
-    s!"<button type=\"button\" class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" title=\"Move the clock forward. Nothing else happens by itself.\" onclick=\"sendAction(\{kind:'stepWorld', steps:{steps}})\">{label}</button>"
+    s!"<button type=\"button\" class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" data-tip=\"Move the clock forward. Nothing else happens by itself.\" onclick=\"sendAction(\{kind:'stepWorld', steps:{steps}})\">{label}</button>"
   let timeBar :=
     s!"<div class=\"time-arrow-bar\">
       <div>
@@ -1662,9 +1658,9 @@ def renderLedgerPage (s : EditorState) : String :=
         {stepBtn "+1 hour" 60}
         {stepBtn "+1 day" 1440}
         {stepBtn "+1 week" 10080}
-        <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" title=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
-        <button type=\"button\" class=\"btn\" title=\"Put the clock back to the start and lock every secret again. Entries and secrets stay.\" onclick=\"sendAction(\{kind:'replayWorld'})\">Rewind</button>
-        <button type=\"button\" class=\"btn\" title=\"Start over: fresh commitments, starter entries only, no secrets.\" onclick=\"sendAction(\{kind:'resetWorld'})\">New world</button>
+        <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" data-tip=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
+        <button type=\"button\" class=\"btn\" data-tip=\"Put the clock back to the start and lock every secret again. Entries and secrets stay.\" onclick=\"sendAction(\{kind:'replayWorld'})\">Rewind</button>
+        <button type=\"button\" class=\"btn\" data-tip=\"Start over: fresh commitments, starter entries only, no secrets.\" onclick=\"sendAction(\{kind:'resetWorld'})\">New world</button>
       </div>
     </div>"
   let unlockedCount := (s.ledger.filter (fun e ↦ e.unlockedProof?.isSome)).length
@@ -1750,7 +1746,7 @@ def renderLedgerPage (s : EditorState) : String :=
         let polBtnCls := if isExpanded then "policy-toggle-btn open" else "policy-toggle-btn"
         let caret := if isExpanded then "▾" else "▸"
         let polBtn :=
-          s!"<button class=\"{polBtnCls}\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\" title=\"Show or hide the policy diagram\">{caret} Policy: {escapeHtml entry.policyName}</button>"
+          s!"<button class=\"{polBtnCls}\" onclick=\"sendAction(\{kind:'toggleLedgerPolicy', blobId:'{bidJs}'})\" data-tip=\"Show or hide the policy diagram\">{caret} Policy: {escapeHtml entry.policyName}</button>"
         let treeDrawer :=
           if !isExpanded then ""
           else
@@ -1769,7 +1765,7 @@ def renderLedgerPage (s : EditorState) : String :=
           s!"<div class=\"{cardCls}\">
           <div class=\"chain-secret-head\">
             <div style=\"display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;\">
-              <div class=\"{symCls}\" title=\"{symTitle}\">{symChar}</div>
+              <div class=\"{symCls}\" role=\"img\" aria-label=\"{symTitle}\" data-tip=\"{symTitle}\">{symChar}</div>
               <span class=\"chain-idx mono\">#{num}</span>
               <span style=\"font-size:14px;font-weight:800;color:#0f172a;\">{escapeHtml entry.secretName}</span>
               {polBtn}
@@ -1786,7 +1782,7 @@ def renderLedgerPage (s : EditorState) : String :=
     s!"<div class=\"card\">
       <div class=\"card-head\">
         <div>
-          <h2 class=\"chain-heading\" title=\"Secrets posted as locked boxes. Each opens by itself once its conditions are met.\">{chainGlyph}Secrets Chain</h2>
+          <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Secrets posted as locked boxes. Each opens by itself once its conditions are met.\">Secrets Chain</span></h2>
           {mathLine "Threshold and witness encryption over each secret's policy tree"}
         </div>
         <div style=\"display:flex;gap:8px;align-items:center;\">
@@ -1924,7 +1920,7 @@ def renderStudioInner (s : EditorState) : String :=
         Ledger <span class=\"tab-count mono\">{ledgerBadge}</span>
       </button>
     </div>
-    <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" title=\"Show or hide the exact formulas, hex tags and round numbers under each row\">Show math</button>
+    <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas, hex tags and round numbers under each row\">Show math</button>
   </div>
   <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" hidden></span>
   {noticeHtml}

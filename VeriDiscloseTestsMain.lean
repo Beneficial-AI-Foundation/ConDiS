@@ -208,7 +208,7 @@ def main : IO Unit := do
       stZkSealed.activeTab == 2 &&
       zkVaultEntry.unlockedProof?.isSome &&
       zkVaultEntry.verified &&
-      (htmlZkProven.splitOn "Private Proofs Chain</h2>").length ≥ 2 &&
+      (htmlZkProven.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
       (htmlZkProven.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkProven.splitOn "✓ Proven").length ≥ 2)
 
@@ -247,11 +247,11 @@ def main : IO Unit := do
       (htmlPage1.splitOn "Lock Secret").length ≥ 3 &&
       (htmlPage1.splitOn "Slot").length == 1 &&
       (htmlPage2.splitOn "Slot").length == 1 &&
-      (htmlLedger.splitOn "Secrets Chain</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Commitments Chain</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Private Proofs Chain</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Public Witnesses Chain</h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Chain</h2>").length == 5 &&
+      (htmlLedger.splitOn "Secrets Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Commitments Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Public Witnesses Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Chain</span></h2>").length == 5 &&
       (htmlLedger.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlLedger.splitOn "Policy Tree · Oracle + Proof Gate").length ≥ 2)
 
@@ -444,7 +444,7 @@ def main : IO Unit := do
       (htmlSigTrigPol.splitOn "Signs:").length == 1 &&
       (htmlSigTrigPol.splitOn "Custom topic...").length == 1 &&
       (htmlRelPol.splitOn "After Event").length ≥ 2 &&
-      (htmlRelPol.splitOn "title=\"Remove event\"").length == 1 &&
+      (htmlRelPol.splitOn "data-tip=\"Remove event\"").length == 1 &&
       stRelPre.livePolicySummary == "+6h after Security Audit ≠ 0" &&
       stRelR360.currentTime == 360 &&
       entryAtR360.unlockedProof?.isNone &&
@@ -513,7 +513,7 @@ def main : IO Unit := do
   let entryBeta2 := (stAfterBetaSig.ledger.find? (·.secretName == "Vault Beta")).getD default
   assertCond "Single Signature on-the-fly, key-only SIGN → Secret lock box SVG, and per-secret replay isolation"
     ((htmlStructSig.splitOn ">any authority</text>").length ≥ 2 &&
-      (htmlBoardSig.splitOn "<title>Secret</title>").length ≥ 2 &&
+      (htmlBoardSig.splitOn "data-tip=\"Secret\"").length ≥ 2 &&
       (htmlBoardSig.splitOn "inst-preset-").length == 1 &&
       (htmlBoardSig.splitOn "Signs:").length == 1 &&
       (htmlBoardSig.splitOn "marker-end=\"url(#vdArrow)\"").length ≥ 2 &&
@@ -788,10 +788,14 @@ def main : IO Unit := do
       (htmlSeedLedger.splitOn
         "<b>Opens when</b> Security Audit is opened and differs from 0, then 6h pass.").length ≥ 2 &&
       -- Explanations are one phrase per kind, on hover only: no entry carries its own.
-      (htmlSeedLedger.splitOn s!"title=\"{commitmentTip}\"").length == 6 &&
-      (htmlSeedLedger.splitOn s!"title=\"{privateProofTip}\"").length == 4 &&
-      (htmlSeedLedger.splitOn s!"title=\"{publicWitnessTip .hashLock}\"").length == 2 &&
-      (htmlSeedLedger.splitOn s!"title=\"{publicWitnessTip .factor}\"").length == 3 &&
+      (htmlSeedLedger.splitOn s!"data-tip=\"{commitmentTip}\"").length == 6 &&
+      (htmlSeedLedger.splitOn s!"data-tip=\"{privateProofTip}\"").length == 4 &&
+      (htmlSeedLedger.splitOn s!"data-tip=\"{publicWitnessTip .hashLock}\"").length == 2 &&
+      (htmlSeedLedger.splitOn s!"data-tip=\"{publicWitnessTip .factor}\"").length == 3 &&
+      -- Every hover explanation goes through the one tooltip: no native `title` tooltips are left.
+      (htmlSeedLedger.splitOn " title=\"").length == 1 &&
+      (htmlSeedLedger.splitOn "<title>").length == 1 &&
+      ((renderFullStudioPage stSeedLedger).splitOn "condis-tip").length ≥ 3 &&
       (htmlSeedLedger.splitOn "proves they know").length == 1 &&
       (htmlSeedLedger.splitOn "posted sealed for all to see").length == 1 &&
       -- Beside each chain runs a smaller one: a data tile per entry (4 + 5 + 3 + 3), whose
@@ -812,11 +816,15 @@ def main : IO Unit := do
   let recovBlob := seedBlobOf "Emergency Recovery Key"
   let embargoBlob := seedBlobOf "Exploit Embargo Key"
   let offerBlob := seedBlobOf "Asset Transfer Key"
-  -- Commitment, then the waiting period it starts: Open, then Advance by exactly what is left.
-  let stEmbargo1 ← applyClientRequestIO stSeedLedger (actOnLit embargoBlob 0 "")
+  -- A commitment is opened on the Commitments Chain; a secret's row neither offers nor performs
+  -- it. Once it is open, the secret's row offers the waiting period: Advance by what is left.
+  let stOpenRefused ← applyClientRequestIO stSeedLedger (actOnLit offerBlob 0 "")
+  let stEmbargo1 ← applyClientRequestIO stSeedLedger
+    "{\"kind\":\"openCommitment\",\"polyId\":\"audit\"}"
   let htmlEmbargo1 := renderStudioInner stEmbargo1
   let stEmbargo2 ← applyClientRequestIO stEmbargo1 (actOnLit embargoBlob 0 "")
-  let stOffer1 ← applyClientRequestIO stSeedLedger (actOnLit offerBlob 0 "")
+  let stOffer1 ← applyClientRequestIO stSeedLedger
+    "{\"kind\":\"openCommitment\",\"polyId\":\"offer\"}"
   -- Private proof on the secret's own row: a wrong phrase is refused, the phrase or the simulated
   -- holder proves.
   let stRecovBad ← applyClientRequestIO stSeedLedger
@@ -825,9 +833,12 @@ def main : IO Unit := do
     (actOnLit recovBlob 0 ",\"secretText\":\"tulip-harbor-42\"")
   let stRecovSim ← applyClientRequestIO stSeedLedger (actOnLit recovBlob 0 ",\"simulate\":true")
   let htmlPuzzleLedger := renderStudioInner (stAfter2.update (.setTab 2))
-  assertCond "Ledger: a locked secret carries a control for each pending condition, and it works"
-    ((htmlSeedLedger.splitOn ">Open Buyout Offer</button>").length ≥ 2 &&
-      (htmlSeedLedger.splitOn ">Open Security Audit</button>").length ≥ 2 &&
+  assertCond "Ledger: a locked secret carries a control for each pending condition but opening a commitment"
+    ((htmlSeedLedger.splitOn ">Open Buyout Offer</button>").length == 1 &&
+      (htmlSeedLedger.splitOn ">Open Security Audit</button>").length == 1 &&
+      (htmlSeedLedger.splitOn "kind:'openCommitment', polyId:'offer'").length == 2 &&
+      stOpenRefused.noticeIsError && stOpenRefused.bulletin.length == stSeedLedger.bulletin.length &&
+      (secretNamed stOpenRefused "Asset Transfer Key").unlockedProof?.isNone &&
       (htmlSeedLedger.splitOn
         s!"'step-{recovBlob}-0', false)\">Prove Recovery Credential</button>").length ≥ 2 &&
       (htmlSeedLedger.splitOn
@@ -920,7 +931,7 @@ def main : IO Unit := do
   let htmlLost1 := renderStudioInner stLost1
   assertCond "Ledger: a secret that can no longer open says so and offers no step"
     (stLost0.ledger.length == 1 &&
-      (htmlLost0.splitOn ">Open Security Audit</button>").length ≥ 2 &&
+      (htmlLost0.splitOn "kind:'openCommitment', polyId:'audit'").length == 2 &&
       (htmlLost0.splitOn "That can no longer happen.").length == 1 &&
       (secretNamed stLost1 "Lost Embargo").unlockedProof?.isNone &&
       (htmlLost1.splitOn (s!"It needed: Security Audit is opened and differs from {auditValue}, " ++
@@ -929,4 +940,4 @@ def main : IO Unit := do
       (htmlLost1.splitOn "secret-steps").length == 1 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)
 
-  IO.println "=== All 46 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 47 End-to-End VeriDisclose Checks Passed! ==="

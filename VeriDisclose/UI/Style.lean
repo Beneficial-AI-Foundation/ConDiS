@@ -630,9 +630,48 @@ code, .mono {
 .blob-secret { color: #334155; }
 .blob-tile.blob-done { border-color: #34d399; background: #f0fdf4; }
 .blob-tile.blob-dead { border-color: #fca5a5; background: #fffafa; }
-.chain-heading { display: flex; align-items: center; gap: 7px; cursor: help; }
+.chain-heading { display: flex; align-items: center; gap: 7px; }
 /* An entry's name; hovering it says in one phrase what kind of entry it is. */
-.entry-name { font-size: 13px; font-weight: 700; color: #0f172a; cursor: help; }
+.entry-name { font-size: 13px; font-weight: 700; color: #0f172a; width: fit-content; }
+/* Hover explanations. Every element with a data-tip attribute shows its text in one bubble (see
+   the script). Text that explains itself this way is marked with a dotted underline. */
+.tip-text {
+  text-decoration: underline dotted #94a3b8;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+#condis-tip {
+  position: fixed;
+  z-index: 1000;
+  left: 0;
+  top: 0;
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #1e1b4b;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease;
+}
+#condis-tip.on { opacity: 1; visibility: visible; }
+#condis-tip::before {
+  content: '';
+  position: absolute;
+  left: var(--tip-arrow, 50%);
+  top: -4px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+#condis-tip.above::before { top: auto; bottom: -4px; }
 .chain-glyph { width: 20px; height: 9px; flex: none; color: #64748b; }
 .chain-row {
   padding: 10px 13px;
@@ -1423,6 +1462,62 @@ function submitSealSecret() {
   sendAction({ kind: 'sealSecret', secretName: nm, secret: sec },
     ['secret-name-input', 'secret-input']);
 }
+
+// One tooltip for every hover explanation. Any element with a data-tip attribute shows its text in
+// the same bubble: after a short pause on hover, or at once on keyboard focus. The bubble sits
+// under the element (above it when there is no room) and never takes the pointer.
+(function () {
+  let bubble = null;
+  let shownFor = null;
+  let timer = 0;
+  function hideTip() {
+    clearTimeout(timer);
+    shownFor = null;
+    if (bubble) bubble.classList.remove('on');
+  }
+  function showTip(target) {
+    const text = target.getAttribute('data-tip');
+    if (!text || !document.contains(target)) return;
+    if (!bubble) {
+      bubble = document.createElement('div');
+      bubble.id = 'condis-tip';
+      bubble.setAttribute('role', 'tooltip');
+      document.body.appendChild(bubble);
+    }
+    bubble.textContent = text;
+    const box = target.getBoundingClientRect();
+    const w = bubble.offsetWidth;
+    const h = bubble.offsetHeight;
+    const centre = box.left + box.width / 2;
+    const left = Math.max(8, Math.min(centre - w / 2, window.innerWidth - w - 8));
+    const below = box.bottom + 9 + h <= window.innerHeight - 8;
+    bubble.style.left = Math.round(left) + 'px';
+    bubble.style.top = Math.round(below ? box.bottom + 9 : box.top - h - 9) + 'px';
+    bubble.style.setProperty('--tip-arrow', Math.round(Math.max(12, Math.min(w - 12, centre - left))) + 'px');
+    bubble.classList.toggle('above', !below);
+    bubble.classList.add('on');
+    shownFor = target;
+  }
+  function tipTarget(node) {
+    return node && node.closest ? node.closest('[data-tip]') : null;
+  }
+  document.addEventListener('mouseover', e => {
+    const target = tipTarget(e.target);
+    if (target === shownFor) return;
+    hideTip();
+    if (target) timer = setTimeout(() => showTip(target), 220);
+  });
+  document.addEventListener('focusin', e => {
+    const target = tipTarget(e.target);
+    if (!target || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    if (target.matches(':focus-visible')) { hideTip(); showTip(target); }
+  });
+  document.addEventListener('focusout', hideTip);
+  document.addEventListener('mousedown', hideTip);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
+  document.documentElement.addEventListener('mouseleave', hideTip);
+  window.addEventListener('scroll', hideTip, true);
+})();
 "#
 
 end VeriDisclose.UI

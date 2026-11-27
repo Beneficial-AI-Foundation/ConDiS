@@ -523,8 +523,13 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
                   lit.atom with
               | .sign oid tag expected =>
                   return curState.update (.emitWorldEventsNow [.sigEvent oid tag expected])
-              | .openCommitment pid z =>
-                  return curState.update (.openCommitment pid (some z))
+              | .openCommitment pid _ =>
+                  -- The page offers no such control on a secret: commitments are opened on the
+                  -- Commitments Chain.
+                  let name :=
+                    ((curState.kzgEntries.find? (·.id == pid)).map (·.displayName)).getD pid
+                  return withNotice curState
+                    s!"{name} is opened on the Commitments Chain, not from a secret."
               | .prove a2 a1 a0 y =>
                   if simulate then simulateHolderIO curState a2 a1 a0 y
                   else
