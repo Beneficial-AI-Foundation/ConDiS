@@ -1226,7 +1226,8 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
           if proven then
             "<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ Proven</span>"
           else
-            "<span style=\"font-size:11px;color:#64748b;\">waiting</span>"
+            -- This strip is a picker: an entry that is not proven yet carries no status word.
+            ""
         s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml t.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml t.title}</span>
           {statusChip}
@@ -1268,14 +1269,14 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
             s!"sendAction(\{kind:'instActivePubWitness', path:'{pathStr}', pwId:'{escapeJsSingle p.id}'})"
         let revOpt := s.revealedWitnesses.find? (fun (a, _) ↦
           a == EventAtom.pubWitness p.kind p.target)
-        let kindWord := if p.kind == PubPredKind.hashLock then "claim code" else "open puzzle"
         let statusChip :=
           match revOpt with
           | some _ =>
               let done := if p.kind == PubPredKind.hashLock then "Revealed" else "Solved"
               s!"<span class=\"mono\" style=\"font-size:11px;padding:1px 6px;border-radius:5px;background:#dcfce7;color:#065f46;font-weight:700;\">✓ {done}</span>"
           | none =>
-              s!"<span style=\"font-size:11px;color:#64748b;\">{kindWord}</span>"
+              -- This strip is a picker: an entry that is still open carries no status word.
+              ""
         s!"<button type=\"button\" onclick=\"{clickJs}\" title=\"Select {escapeHtml p.title}\" style=\"text-align:left;padding:6px 11px;border-radius:999px;cursor:pointer;{borderStyle}display:inline-flex;align-items:center;gap:7px;\">
           <span style=\"font-size:12px;font-weight:700;color:#0f172a;\">{escapeHtml p.title}</span>
           {statusChip}
