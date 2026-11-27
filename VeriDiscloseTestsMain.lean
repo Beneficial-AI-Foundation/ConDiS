@@ -136,6 +136,39 @@ def main : IO Unit := do
       execVerifyR1csNizk 0 7 3 yLinear zkLinear &&
       !execVerifyR1csNizk 1 97 1337 yRecov zkWrong)
 
+  -- 6b. A curve point as one number
+  let gNat := ss512Gen.toNat
+  let recPoint :=
+    CurvePoint.smulQ (zkStatementY 1 97 1337 (phraseToZkScalar "tulip-harbor-42")) ss512Gen
+  let offSubgroup := CurvePoint.add ss512Gen (.affine 0 0)
+  assertCond "Point encoding: one subgroup point, one number; G and H match an independent computation"
+    (bytesToHex ss512Gen.toBytes ==
+        "0100386f880a5448fc21ba361d207959c4121ed0580bc5eaee2ec7499f7a70b195757770c8e6fa0d" ++
+        "b79ed2026e8a300f747bef84b0f427389284edd94051ee3cbb9700a914e5e875acfcfe76e02566ce" ++
+        "1191f4ed3e9968e7a4b45955ce6c6026ba4afbc80e4a3ede66a9c9d5a5adce7ac8e2ba2a3a6e6be1" ++
+        "9829a9fb751a8275cf169b" &&
+      bytesToHex pedersenH.toBytes ==
+        "0100028b1ff3d42dd4ae6999f46cd39631abe63141a1f18612751f3252fc1b8cfbf603e3b9cfb4f5" ++
+        "cf8fe89a76c94ece85fd2b6f66e641ddd7fe05c724b60b9f1a5100c42dbc30a2aee006e991b5b2cc" ++
+        "2f0cc82d45183ee8531335257acc12f7355107846bb508a3e8380f1e12671febdf12e08065e651f6" ++
+        "d1c906aeb3b3974d7ac95a" &&
+      bytesToHex recPoint.toBytes ==
+        "0100d9c900ca41fc59fe080ea0a28d68d6ab65de1a6ae495fa2d4857775d710f87517efe6ec2930e" ++
+        "226d7d3216f3a4d99e394626c3fa108b6389587f6c0261ba4ea90007816932e51c0c95a109d2116d" ++
+        "65eaba12955752fdd3cd4609572384165a9350ef5abd8bb48ba21da0375d8992bc02151c2c38ed7e" ++
+        "9a6f5e8728be57711d5d08" &&
+      ss512Gen != pedersenH &&
+      [ss512Gen, pedersenH, recPoint].all (fun P ↦
+        CurvePoint.ofNat? P.toNat == some P && P.toNat == bytesToNatBE P.toBytes) &&
+      CurvePoint.inf.toNat == 0 && CurvePoint.ofNat? 0 == none &&
+      CurvePoint.ofNat? (gNat - (1 <<< 1040)) == none &&
+      CurvePoint.ofNat? (gNat + (1 <<< 1040)) == none &&
+      CurvePoint.ofNat? (gNat + ss512P * (1 <<< 520)) == none &&
+      CurvePoint.ofNat? (gNat + ss512P) == none &&
+      CurvePoint.ofNat? (gNat + 1) == none &&
+      (CurvePoint.affine 0 0).onCurveB && CurvePoint.ofNat? (1 <<< 1040) == none &&
+      offSubgroup.onCurveB && CurvePoint.ofNat? offSubgroup.toNat == none)
+
   -- 7. Full Studio Flow: Single-Blob `Commitment Match` & private proofs (ledger-defined instances, 1-click Open & Prove ZK)!
   let stOneBlobPol :=
     ((initialEditorState.update (.selectSavedPolicy "data_check")).update
@@ -1110,4 +1143,4 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 51 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 52 End-to-End VeriDisclose Checks Passed! ==="

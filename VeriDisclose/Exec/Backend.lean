@@ -320,6 +320,20 @@ def toBytes : CurvePoint → ByteArray
   | .inf => ByteArray.mk #[0x00]
   | .affine x y => ByteArray.mk #[0x01] ++ natToBytesBE (x % ss512P) 65 ++ natToBytesBE (y % ss512P) 65
 
+/-- A point as one natural number: `2^1040 + x·2^520 + y` for an affine point (its `toBytes`
+serialization read big-endian) and `0` for the point at infinity. -/
+def toNat : CurvePoint → Nat
+  | .inf => 0
+  | .affine x y => (1 <<< 1040) + ((x % ss512P) <<< 520) + y % ss512P
+
+/-- Decode a number written by `toNat`. A number is accepted only if it is exactly
+`2^1040 + x·2^520 + y` with `x, y < p` and `(x, y)` a point of the order-`q` subgroup. The point
+at infinity and points of any other order are refused, so each accepted number names one subgroup
+point and each such point has one number. -/
+def ofNat? (n : Nat) : Option CurvePoint :=
+  let P := CurvePoint.affine ((n >>> 520) % (1 <<< 520)) (n % (1 <<< 520))
+  if n >>> 1040 == 1 && P.inSubgroupB then some P else none
+
 /-- Compact hex summary of a curve point for UI inspection. -/
 def shortLabel : CurvePoint → String
   | .inf => "𝒪"
