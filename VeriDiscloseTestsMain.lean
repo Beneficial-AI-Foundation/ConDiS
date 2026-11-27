@@ -128,13 +128,16 @@ def main : IO Unit := do
   -- 6. Zero-knowledge proof of a private code statement
   let yRecov := zkStatementNat 1 97 1337 84729
   let yLinear := zkStatementNat 0 7 3 5
-  let zkRecov ← execProveR1csIO 1 97 1337 yRecov 84729
-  let zkLinear ← execProveR1csIO 0 7 3 yLinear 5
+  let some zkRecov ← execProveR1csIO 1 97 1337 yRecov 84729
+    | throw <| IO.userError "No proof for the right w"
+  let some zkLinear ← execProveR1csIO 0 7 3 yLinear 5
+    | throw <| IO.userError "No proof for the right w"
   let zkWrong ← execProveR1csIO 1 97 1337 yRecov 84730
-  assertCond "Zero-knowledge credential verifier accepts valid keys and rejects invalid w"
+  let zkNoStatement ← execProveR1csIO 1 97 1337 0 84729
+  assertCond "Private code prover: proofs for the right w verify, and no proof is made for a wrong w"
     (execVerifyR1csNizk 1 97 1337 yRecov zkRecov &&
       execVerifyR1csNizk 0 7 3 yLinear zkLinear &&
-      !execVerifyR1csNizk 1 97 1337 yRecov zkWrong)
+      zkWrong.isNone && zkNoStatement.isNone)
 
   -- 6b. A curve point as one number
   let gNat := ss512Gen.toNat
@@ -179,7 +182,8 @@ def main : IO Unit := do
   let yPt := pointStmt 1 97 1337 w0
   let yN := yPt.toNat
   let pf := execProveR1csDet 1 97 1337 yPt w0 11 22 33 44
-  let pfIO ← execProveR1csIO 1 97 1337 yN w0
+  let some pfIO ← execProveR1csIO 1 97 1337 yN w0
+    | throw <| IO.userError "No proof for the right w"
   let wConj := (q - 97 - w0) % q
   let yMax := pointStmt (q - 1) (q - 1) (q - 1) w0
   let yLin := pointStmt 0 7 3 5
@@ -307,7 +311,8 @@ def main : IO Unit := do
   let htmlZkLock := renderFullStudioPage stZkPol
   let cZkCustom ← sampleDepositCoinsIO stZkPol.canvas.toPolicy.toNNF
   let stZkSealed := stZkPol.update (.sealSecret cZkCustom)
-  let zkCustomProof ← execProveR1csIO 1 97 1337 customTargetY customSecretW
+  let some zkCustomProof ← execProveR1csIO 1 97 1337 customTargetY customSecretW
+    | throw <| IO.userError "No proof for the right w"
   let stZkProven := stZkSealed.update (.emitWorldEventsNow [.snarkPos 1 97 1337 customTargetY zkCustomProof])
   let htmlZkProven := renderFullStudioPage stZkProven
   let zkVaultEntry := (stZkProven.ledger.find? (·.secretName == "FounderZK Vault")).getD default
@@ -912,7 +917,8 @@ def main : IO Unit := do
   -- The math view keeps the exact data: full statement, full lock, commitment, round number.
   let htmlBusy := renderStudioInner stBusy5
   assertCond "Math view: the exact statement, lock, commitment and round number are all in the page"
-    ((htmlBusy.splitOn s!"<b>Public:</b> the point Y = {recPoint.shortLabel}</span>").length ≥ 2 &&
+    ((htmlBusy.splitOn (s!"<b>Public:</b> the point Y = <span style=\"white-space:nowrap;\">" ++
+        s!"{recPoint.shortLabel}</span></span>")).length ≥ 2 &&
       zkPointShort recoveryRef == recPoint.shortLabel &&
       (htmlBusy.splitOn recFull).length ≥ 2 &&
       (htmlBusy.splitOn "roughly 80-bit security").length ≥ 2 &&

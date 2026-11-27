@@ -782,15 +782,43 @@ def execProveR1csDet (a2 a1 a0 : Nat) (Y : CurvePoint) (w rW kW kR kAlpha : Nat)
     zR := modAdd kr0 (modMul e r0 ss512Q) ss512Q
     zAlpha := modAdd ka0 (modMul e negAlpha ss512Q) ss512Q }
 
-/-- Randomized prover for the point statement encoded by `y` (see `CurvePoint.toNat`), drawing
-blinding scalars from the OS CSPRNG. When `y` does not decode, the proof is made against the
-point at infinity and no verifier accepts it. -/
-def execProveR1csIO (a2 a1 a0 y w : Nat) : IO ExecR1csZkProof := do
-  let rW ← sampleUniformScalarIO
-  let kW ← sampleUniformScalarIO
-  let kR ← sampleUniformScalarIO
-  let kAlpha ← sampleUniformScalarIO
-  return execProveR1csDet a2 a1 a0 ((CurvePoint.ofNat? y).getD .inf) w rW kW kR kAlpha
+/-- The number `P(w) = a₂·w² + a₁·w + a₀ (mod q)` for the holder's number `w`. It is private:
+whoever sees it can solve the quadratic for `w`. Only the point `P(w)·G` is published
+(`zkStatementNat`). -/
+def zkPolyValue (a2 a1 a0 w : Nat) : Nat :=
+  evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
+
+/-- Public statement of a private code for the holder's number `w`: the point
+`Y = (a₂·w² + a₁·w + a₀)·G`, as the one number (`CurvePoint.toNat`) stored in the policy atom
+`EventAtom.snark a2 a1 a0 y`. Finding `w` from `Y` means finding the discrete logarithm of `Y`.
+Everything that creates or checks a statement goes through this function.
+
+In the negligible case `P(w) ≡ 0 (mod q)` the result is `0`, a statement no proof satisfies. -/
+def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
+  (CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen).toNat
+
+/-- The holder's number `w ∈ 1 .. q - 1` for a private code: SHA-256 (MGF1, 48 bytes) over a
+domain prefix, the entry's coefficients and the code. The coefficients act as a salt: the same
+code under different coefficients gives unrelated numbers, so reuse of a code does not show and a
+table of guesses serves one entry only. The code is never stored. A short or common code can
+still be found by trying candidates against the public point. -/
+def codeToZkScalar (a2 a1 a0 : Nat) (code : String) : Nat :=
+  1 + bytesToNatBE (Sha256.mgf1 s!"ConDiS.PrivateCode.v2|{a2}|{a1}|{a0}|{code}".toUTF8 48) %
+    (ss512Q - 1)
+
+/-- Prove the point statement encoded by `y` with the holder's number `w`, drawing blinding
+scalars from the OS CSPRNG. `none` when `w` does not satisfy the statement: no proof is made for
+a wrong code. -/
+def execProveR1csIO (a2 a1 a0 y w : Nat) : IO (Option ExecR1csZkProof) := do
+  let Y := CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen
+  if Y == .inf || Y.toNat != y then
+    return none
+  else
+    let rW ← sampleUniformScalarIO
+    let kW ← sampleUniformScalarIO
+    let kR ← sampleUniformScalarIO
+    let kAlpha ← sampleUniformScalarIO
+    return some (execProveR1csDet a2 a1 a0 Y w rW kW kR kAlpha)
 
 /-- Verifier for the point statement. With `Y` the point encoded by `y`, it accepts `π` only as a
 proof of knowledge of `w` and `β` with `Y = (a₂·w² + a₁·w + a₀)·G + β·H`. For a `Y` that was
@@ -821,30 +849,6 @@ def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
             CurvePoint.add (CurvePoint.smulQ π.zW scaledCw) (CurvePoint.smulQ π.zAlpha pedersenH)
           let rhs2 := CurvePoint.add π.ann2 (CurvePoint.smulQ e rhsTarget)
           lhs1 == rhs1 && lhs2 == rhs2
-
-/-- The number `P(w) = a₂·w² + a₁·w + a₀ (mod q)` for the holder's number `w`. It is private:
-whoever sees it can solve the quadratic for `w`. Only the point `P(w)·G` is published
-(`zkStatementNat`). -/
-def zkPolyValue (a2 a1 a0 w : Nat) : Nat :=
-  evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
-
-/-- Public statement of a private code for the holder's number `w`: the point
-`Y = (a₂·w² + a₁·w + a₀)·G`, as the one number (`CurvePoint.toNat`) stored in the policy atom
-`EventAtom.snark a2 a1 a0 y`. Finding `w` from `Y` means finding the discrete logarithm of `Y`.
-Everything that creates or checks a statement goes through this function.
-
-In the negligible case `P(w) ≡ 0 (mod q)` the result is `0`, a statement no proof satisfies. -/
-def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
-  (CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen).toNat
-
-/-- The holder's number `w ∈ 1 .. q - 1` for a private code: SHA-256 (MGF1, 48 bytes) over a
-domain prefix, the entry's coefficients and the code. The coefficients act as a salt: the same
-code under different coefficients gives unrelated numbers, so reuse of a code does not show and a
-table of guesses serves one entry only. The code is never stored. A short or common code can
-still be found by trying candidates against the public point. -/
-def codeToZkScalar (a2 a1 a0 : Nat) (code : String) : Nat :=
-  1 + bytesToNatBE (Sha256.mgf1 s!"ConDiS.PrivateCode.v2|{a2}|{a1}|{a0}|{code}".toUTF8 48) %
-    (ss512Q - 1)
 
 /-! ## Public-Witness Cryptographic Predicates (Factoring, SHA-256 Preimage, Discrete Log, PoW) -/
 

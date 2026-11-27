@@ -71,8 +71,9 @@ def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
           match findZkEntry? st.zkConstraints a2 a1 a0 y with
           | some t =>
               if !t.demoSecret.isEmpty then
-                let zkProof ← execProveR1csIO a2 a1 a0 y (codeToZkScalar a2 a1 a0 t.demoSecret)
-                evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
+                let proof? ← execProveR1csIO a2 a1 a0 y (codeToZkScalar a2 a1 a0 t.demoSecret)
+                if let some zkProof := proof? then
+                  evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
           | none => pure ()
     | .pubWitness kind target =>
         let rb ← IO.getRandomBytes 2
@@ -211,12 +212,9 @@ def proveWithPhraseIO (st : EditorState) (title demoCode : String) (a2 a1 a0 y :
   if code.isEmpty then
     return withNotice st s!"Type the code for {title}. Only its holder can prove."
   else
-    let w := codeToZkScalar a2 a1 a0 code
-    if zkStatementNat a2 a1 a0 w == y then
-      let zkProof ← execProveR1csIO a2 a1 a0 y w
-      return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
-    else
-      return withNotice st s!"That code does not match {title}. Nothing was proved."
+    match ← execProveR1csIO a2 a1 a0 y (codeToZkScalar a2 a1 a0 code) with
+    | some zkProof => return st.update (.emitWorldEventsNow [.snarkPos a2 a1 a0 y zkProof])
+    | none => return withNotice st s!"That code does not match {title}. Nothing was proved."
 
 /-- What `pol` waits to see proved wrong although nothing can ever do that (`cannotBeDisproved`): a
 claim code or a private code. Such a policy could never open through that branch. `none` when the
