@@ -68,14 +68,19 @@ def mathParts (publicHtml witnessHtml : String) : String :=
   s!"<span class=\"math-part\"><b>Public:</b> {publicHtml}</span>" ++
     s!"<span class=\"math-part\"><b>Witness:</b> {witnessHtml}</span>"
 
-/-- Exact statement of a `Private Code` for the math view, as HTML: the public value, and the
-witness, which is never published. -/
-def zkMathText (a2 a1 a0 y : Nat) : String :=
-  mathParts s!"y = {y}"
+/-- Exact statement of a `Private Code` for the math view, as HTML: the public point, and the
+witness, which is never published. Rows show a short label of the point; `full` (Details) prints
+both coordinates. The coordinates are read off the number by arithmetic: the point is never
+decoded here. -/
+def zkMathText (a2 a1 a0 y : Nat) (full : Bool := false) : String :=
+  let coord := fun (c : Nat) ↦ "0x" ++ bytesToHex (natToBytesBE (c % (1 <<< 520)) 65)
+  let pointHtml :=
+    if full then s!"the point Y = (x, y) with x = {coord (y >>> 520)} and y = {coord y}"
+    else s!"the point Y = {zkPointShort y}"
+  mathParts pointHtml
     (s!"the number w made from the private code, with " ++
-      s!"{escapeHtml (formatQuadPoly "w" a2 a1 a0)} = y (mod q). It is never " ++
-      "published: a zero-knowledge proof shows that its holder knows it. " ++
-      "Demo relation: anyone can solve it for a valid w.")
+      s!"({escapeHtml (formatQuadPoly "w" a2 a1 a0)})·G = Y. It is never " ++
+      "published: a zero-knowledge proof shows that its holder knows it.")
 
 /-- What is public about a `Public Witness` statement, for the math view (HTML). -/
 def pwPublicMath (k : PubPredKind) (t : Nat) : String :=
@@ -149,13 +154,11 @@ def cardLabel (shortTitle title : String) : String :=
   else (title.take 11).toString ++ "…"
 
 /-- Format a `Private Code` statement compactly for `184px` SVG pills: the chain entry's card
-label when it is listed, otherwise the equation if it is short enough. -/
+label when it is listed. -/
 def compactZkLabel (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
   match findZkEntry? zks a2 a1 a0 y with
   | some t => cardLabel t.shortTitle t.title
-  | none =>
-      let eqStr := s!"{formatQuadPoly "w" a2 a1 a0}={y}"
-      if eqStr.length ≤ 13 then eqStr else "Unlisted proof"
+  | none => "Unlisted code"
 
 /-- Format a `Public Witness` statement compactly for `184px` SVG pills (using its named title
 on the `Witness Relations Chain` when registered, or falling back to `k.describe t`). -/
@@ -1533,8 +1536,8 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Private Codes Chain` card on `Ledger` (public polynomial relations `P(w) = y`; `Prove`
-takes the phrase and publishes a zero-knowledge proof while keeping `w` hidden). -/
+/-- Render the `Private Codes Chain` card on `Ledger` (public points `Y = P(w)·G`; `Prove` takes
+the code and publishes a zero-knowledge proof while keeping `w` hidden). -/
 def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   let tiles := s.zkConstraints.map fun t ↦
     blobTile "blob-zk" (blobStateOf s (.snark t.a2 t.a1 t.a0 t.sampleY))
@@ -1573,7 +1576,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks made from private codes. Prove needs the code and never shows it.\">Private Codes Chain</span></h2>
-        {mathLine "Public polynomial relations <code>P(w) = y</code> · a NIZK is verified, <code>w</code> is never revealed"}
+        {mathLine "Public points <code>Y = P(w)·G</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
       <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
     </div>
@@ -1711,7 +1714,7 @@ def renderLedgerSignaturesChain (s : EditorState) : String :=
 
 /-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
 the secrets (each shows its policy on demand: the diagram, and what it waits for in words, with
-links to the entries it depends on), then the four event chains: signatures, commitments, private proofs,
+links to the entries it depends on), then the four event chains: signatures, commitments, private codes,
 public witnesses. Events happen on their own chains, never on a secret's row. Each list is drawn
 beside its descriptions as a small chain of data tiles, one per entry. -/
 def renderLedgerPage (s : EditorState) : String :=
@@ -1741,7 +1744,7 @@ def renderLedgerPage (s : EditorState) : String :=
         {stepBtn "+1 hour" 60}
         {stepBtn "+1 day" 1440}
         {stepBtn "+1 week" 10080}
-        <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" data-tip=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
+        <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" data-tip=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle, the holder of a starter code may prove it. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
         <button type=\"button\" class=\"btn\" data-tip=\"Put the clock back to the start and lock every secret again. Entries and secrets stay.\" onclick=\"sendAction(\{kind:'replayWorld'})\">Rewind</button>
         <button type=\"button\" class=\"btn\" data-tip=\"Start over: fresh commitments, starter entries only, no secrets.\" onclick=\"sendAction(\{kind:'resetWorld'})\">New world</button>
       </div>
@@ -1893,7 +1896,7 @@ def renderDetailsDrawer (s : EditorState) : String :=
   let commRows := String.intercalate "" <| s.kzgEntries.map fun e ↦
     s!"<tr><td style=\"{cell}\">{escapeHtml e.displayName}</td><td class=\"mono\" style=\"{wide}\">Com {escapeHtml e.commitment.shortLabel} · {e.tableEntries.length} value(s), blinded</td></tr>"
   let zkRows := String.intercalate "" <| s.zkConstraints.map fun t ↦
-    s!"<tr><td style=\"{cell}\">{escapeHtml t.title}</td><td class=\"mono\" style=\"{wide}\">{zkMathText t.a2 t.a1 t.a0 t.sampleY}</td></tr>"
+    s!"<tr><td style=\"{cell}\">{escapeHtml t.title}</td><td class=\"mono\" style=\"{wide}\">{zkMathText t.a2 t.a1 t.a0 t.sampleY true}</td></tr>"
   let pwRows := String.intercalate "" <| s.pubWitnessEntries.map fun p ↦
     s!"<tr><td style=\"{cell}\">{escapeHtml p.title}</td><td class=\"mono\" style=\"{wide}\">{pwMathText p.kind p.target}</td></tr>"
   let logLines :=
@@ -1916,7 +1919,7 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon round <code>T = Now + Δ</code>.</div>
           <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, r₀)</code> + beacon <code>σ(r₁)</code> with <code>r₁ ≥ r₀ + Δ</code>).</div>
           <div><b>Commitment Match</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
-          <div><b>Private Code</b> — Zero-knowledge proof of knowledge of hidden <code>w</code> satisfying <code>P(w) = y</code>; <code>w</code> is never revealed on-chain. The code becomes <code>w</code> through SHA-256. The demo relation is a quadratic that anyone could solve for a valid <code>w</code>; the studio itself no longer does.</div>
+          <div><b>Private Code</b> — Zero-knowledge proof that its holder knows a number <code>w</code> with <code>P(w)·G = Y</code>: <code>P</code> is the entry's quadratic, <code>G</code> the curve's base point, <code>Y</code> the entry's public point. <code>w</code> is never shown; it is made from the code and the entry's coefficients through SHA-256. Only a curve point computed from the code is published. Recovering the code means guessing it (guesses can be tested offline, so a short or common code is not protected) or solving a discrete logarithm on this demo's 512-bit pairing curve, which gives roughly 80-bit security at best, below today's 128-bit standard. Exactly, the proof shows knowledge of <code>w</code> and <code>β</code> with <code>Y = P(w)·G + β·H</code>; nobody knows how <code>H</code> relates to <code>G</code>, so for a <code>Y</code> the studio computed <code>β = 0</code> and <code>w</code> is the code's number or the other root of the same quadratic. Proving runs on this demo's server, which sees the code when it is typed, and its arithmetic is not constant-time. One proof opens every secret that names the entry.</div>
           <div><b>Public Witness</b> — The Witness Relations Chain holds relations <code>R(x, w)</code> by their public part <code>x</code>; publishing a witness <code>w</code> that satisfies one meets the condition. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code can be found by trying candidates against the public statement.</div>
           <div><b>The four chains</b> — the Ledger's public lists: secrets (as locked boxes), commitments, private-proof locks and public-witness locks. Each is an ordered list that only grows while a world lasts. This demo does not hash-link the entries.</div>
         </div>

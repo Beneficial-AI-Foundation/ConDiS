@@ -15,9 +15,11 @@ public import VeriDisclose.Policy.ShareTree
 Provides a self-contained executable cryptographic backend implementing all four `VeriDisclose`
 disclosure regimes over supersingular curve `E(𝔽_p) : y² = x³ + x` (`q = 2²⁵⁵ + 95`):
 1. **PK Signers (`.sig`) & Time Entity (`.time`)**: BLS signatures & Boneh–Franklin IBE.
-2. **Regime C — Stateless zkSNARK Verifier Bridge (`.snark`)**: Real Fiat–Shamir Pedersen R1CS
-   Zero-Knowledge Proofs of a quadratic statement, verified without seeing `w` or `ServerBlob`.
-   There is no certificate that a statement has no witness, so a negated statement is never met.
+2. **Regime C — Stateless zero-knowledge verifier bridge (`.snark`)**: Fiat–Shamir proofs over
+   Pedersen commitments that the prover knows `w` with `(a₂·w² + a₁·w + a₀)·G = Y` for a public
+   point `Y`, verified without seeing `w` or `ServerBlob`. Getting `w` from `Y` is a discrete
+   logarithm problem. Nothing certifies that a statement has no witness, so a negated statement
+   is never met.
 3. **Regime A — Signer-Free KZG Linear Witness Encryption (`.kzg`)**: Multi-term linear pairing
    Witness Encryption over public KZG SRS `(G, τG, …, τ⁴G; τG)` and commitment `C₂ = f(τ)G`
    (both 1-element positive quotient openings and 2-element Bézout disequality openings) with
@@ -975,7 +977,7 @@ def execBlsVerify (pk : CurvePoint) (lit : SignedLit) (sig : CurvePoint) : Bool 
   sig != .inf && sig.inSubgroupB && pk.onCurveB &&
     tatePairing sig ss512Gen == tatePairing (hashToG1 lit) pk
 
-/-- Resolve any `SignedLit` across Signers, Time, Private Proof (`zk_verifier`), Public Witness
+/-- Resolve any `SignedLit` across Signers, Time, Private Code (`zk_verifier`), Public Witness
 (`pub_witness_verifier`), and Record Match (KZG Linear WE) into its public `ExecLinearStmt`. -/
 def execResolveLinearStmt (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
@@ -1051,7 +1053,7 @@ def hashInclusionReceiptToG1 (lit : SignedLit) (r0 : Nat) : CurvePoint :=
 
 /-- Append-only Ledger Inclusion Receipt `(lit, r₀, sig)` issued when a valid witness for `lit`
 is verified and published on the bulletin at beacon round `r₀` (prevents backdating across ALL
-event classes: `Sign`, `Sealed Commitment`, `Private Proof`, and `Public Witness`). -/
+event classes: `Sign`, `Sealed Commitment`, `Private Code`, and `Public Witness`). -/
 structure ExecInclusionReceipt where
   lit : SignedLit
   round : Nat

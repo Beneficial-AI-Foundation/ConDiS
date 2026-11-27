@@ -781,6 +781,11 @@ def main : IO Unit := do
   -- Starter entries come from public demo codes. `recPoint` is pinned above to a value computed
   -- outside Lean.
   let recoveryRef : Nat := recPoint.toNat
+  let (recX, recYc) := match recPoint with
+    | .affine x y => (x, y)
+    | .inf => (0, 0)
+  let recFull :=
+    s!"x = 0x{bytesToHex (natToBytesBE recX 65)} and y = 0x{bytesToHex (natToBytesBE recYc 65)}"
   let provenLit := fun (t : WitnessPolyTemplate) ↦
     ({ atom := .snark t.a2 t.a1 t.a0 t.sampleY, expected := true } : SignedLit)
   let stDemo0 := initialEditorState.update (.setTab 2)
@@ -873,7 +878,7 @@ def main : IO Unit := do
       match part.splitOn "<!--/math-->" with
       | _ :: rest@(_ :: _) => String.intercalate "<!--/math-->" rest
       | other => String.join other
-  let jargon := ["w²", "SHA-256(", "mod 65537", "0x", "P(w)", "R(x, w)", "KZG", "NIZK",
+  let jargon := ["w²", "·G", "SHA-256(", "mod 65537", "0x", "P(w)", "R(x, w)", "KZG", "NIZK",
     "Bézout", "Round #", "r#", "σ_", "Δ", "≡", "∧", "(mod q)"]
   let offenders := fun (text : String) ↦ jargon.filter fun j ↦ (text.splitOn j).length != 1
   let lockPages := starterPolicies.map fun sp ↦
@@ -907,8 +912,14 @@ def main : IO Unit := do
   -- The math view keeps the exact data: full statement, full lock, commitment, round number.
   let htmlBusy := renderStudioInner stBusy5
   assertCond "Math view: the exact statement, lock, commitment and round number are all in the page"
-    ((htmlBusy.splitOn s!"<b>Public:</b> y = {recoveryRef}</span>").length ≥ 2 &&
-      (htmlBusy.splitOn "<b>Witness:</b> the number w made from the private code, with w²+97w+1337 = y (mod q).").length ≥ 2 &&
+    ((htmlBusy.splitOn s!"<b>Public:</b> the point Y = {recPoint.shortLabel}</span>").length ≥ 2 &&
+      zkPointShort recoveryRef == recPoint.shortLabel &&
+      (htmlBusy.splitOn recFull).length ≥ 2 &&
+      (htmlBusy.splitOn "roughly 80-bit security").length ≥ 2 &&
+      (htmlBusy.splitOn "sees the code when it is typed").length ≥ 2 &&
+      (htmlBusy.splitOn "anyone can solve").length == 1 &&
+      (htmlBusy.splitOn "anyone could solve").length == 1 &&
+      (htmlBusy.splitOn "<b>Witness:</b> the number w made from the private code, with (w²+97w+1337)·G = Y.").length ≥ 2 &&
       (htmlBusy.splitOn ("<b>Public:</b> the lock y = " ++
         "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2</span>")).length ≥ 2 &&
       (htmlBusy.splitOn ("<b>Witness:</b> a code (text) with " ++

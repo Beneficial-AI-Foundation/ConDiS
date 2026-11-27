@@ -125,8 +125,8 @@ inductive UIAction where
   | setCommitmentMatch (onSecretTab : Bool) (pid : String) (y : Nat) (negated : Bool)
   /-- Open commitment `pid` on the Ledger (all variables if `varIdx? = none`, or just `varIdx?`). -/
   | openCommitment (pid : String) (varIdx? : Option Nat)
-  /-- Register a new public polynomial statement `a₂·w² + a₁·w + a₀ ≡ y (mod q)` on the
-  `Private Codes Chain` from secret witness `secretW` (`secretW` is discarded). -/
+  /-- Register a new public statement `(a₂·w² + a₁·w + a₀)·G = Y` on the `Private Codes Chain`
+  from the holder's number `secretW` (`secretW` is discarded; only the point `Y` is kept). -/
   | registerZkConstraint (title : String) (a2 a1 a0 secretW : Nat)
   /-- Register a new public mathematical statement `R(target, w)` on the `Witness Relations Chain`
   computed automatically from `secretW` (`secretW` is discarded). -/
@@ -478,7 +478,7 @@ def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEnt
         match zkConstraints.find? (fun t ↦
           t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
         | some t => t.title
-        | none => s!"{formatQuadPoly "w" a2 a1 a0} = {shortNat y}"
+        | none => s!"({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
     | _ => tplTitle
   else if tplId == "pub_witness" then
     match pol with

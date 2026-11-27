@@ -549,13 +549,13 @@ structure WitnessPolyTemplate where
   sampleY : Nat
   /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
   shortTitle : String := ""
-  /-- Public demo phrase of a starter entry. Empty for entries registered by a user: their phrase
+  /-- Public demo code of a starter entry. Empty for entries registered by a user: their code
   is never stored. -/
   demoSecret : String := ""
   deriving DecidableEq, Inhabited
 
-/-- Starter `Private Code` entry whose statement is derived from the public demo phrase `demo`,
-exactly as a user-registered phrase would be. -/
+/-- Starter `Private Code` entry whose statement is derived from the public demo code `demo`,
+exactly as a user-registered code would be. -/
 def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) :
     WitnessPolyTemplate :=
   { id := id, title := title, formula := formatQuadPoly "w" a2 a1 a0, a2 := a2, a1 := a1, a0 := a0,
@@ -566,7 +566,7 @@ def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) 
 def recoveryCredential : WitnessPolyTemplate :=
   mkStarterZk "salted_cred" "Recovery Credential" "Recovery" 1 97 1337 "tulip-harbor-42"
 
-/-- Catalog of public polynomial statements `P(w) ≡ y (mod q)` on the `Private Codes Chain`. -/
+/-- Catalog of public statements `P(w)·G = Y` on the `Private Codes Chain`. -/
 def witnessPolyTemplates : List WitnessPolyTemplate := [
   recoveryCredential,
   mkStarterZk "rabin_pass" "Beneficiary Passcode" "Beneficiary" 1 1 0 "maple-quartz-7",
@@ -1046,7 +1046,7 @@ structure EditorState where
   kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1
   /-- Published KZG-committed blobs on the `Commitments Chain`. -/
   kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2
-  /-- Public polynomial statements `P(w) ≡ y (mod q)` on the `Private Codes Chain`. -/
+  /-- Public statements `P(w)·G = Y` on the `Private Codes Chain`. -/
   zkConstraints : List WitnessPolyTemplate := witnessPolyTemplates
   /-- Public mathematical statements `R(target, w)` on the `Witness Relations Chain`. -/
   pubWitnessEntries : List PublicWitnessTemplate := pubWitnessTemplates
