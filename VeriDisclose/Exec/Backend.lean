@@ -805,6 +805,82 @@ def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
     let rhs2 := CurvePoint.add π.ann2 (CurvePoint.smulQ e rhsTarget)
     lhs1 == rhs1 && lhs2 == rhs2
 
+/-- Fiat–Shamir challenge `e ∈ 0 .. q - 1` of the point-statement proof: SHA-256 (MGF1, 48 bytes)
+over the domain string, the coefficients in decimal, and the serializations of `Y`, `C_w`, `A₁`
+and `A₂`. Callers pass coefficients below `q`. -/
+def r1csFiatShamirChallengeV3 (a2 a1 a0 : Nat) (Y commW ann1 ann2 : CurvePoint) : Nat :=
+  let tr :=
+    s!"VeriDisclose.FS.PolyWitness.v3|{a2}|{a1}|{a0}|".toUTF8 ++
+      Y.toBytes ++ commW.toBytes ++ ann1.toBytes ++ ann2.toBytes
+  bytesToNatBE (Sha256.mgf1 tr 48) % ss512Q
+
+/-- Deterministic prover for the point statement `Y = (a₂·w² + a₁·w + a₀)·G`, given the number `w`
+and blinding scalars `(rW, kW, kR, kAlpha)`. `Y` only enters the challenge: a proof made with a
+`w` that does not satisfy the statement fails the verifier's second equation. -/
+def execProveR1csDetV3 (a2 a1 a0 : Nat) (Y : CurvePoint) (w rW kW kR kAlpha : Nat) :
+    ExecR1csZkProof :=
+  let a2q := a2 % ss512Q
+  let a1q := a1 % ss512Q
+  let a0q := a0 % ss512Q
+  let w0 := w % ss512Q
+  let r0 := rW % ss512Q
+  let kw0 := kW % ss512Q
+  let kr0 := kR % ss512Q
+  let ka0 := kAlpha % ss512Q
+  let commW := CurvePoint.add (CurvePoint.smulQ w0 ss512Gen) (CurvePoint.smulQ r0 pedersenH)
+  let scaledCw := CurvePoint.smulQ a2q commW
+  let ann1 := CurvePoint.add (CurvePoint.smulQ kw0 ss512Gen) (CurvePoint.smulQ kr0 pedersenH)
+  let ann2 := CurvePoint.add (CurvePoint.smulQ kw0 scaledCw) (CurvePoint.smulQ ka0 pedersenH)
+  let e := r1csFiatShamirChallengeV3 a2q a1q a0q Y commW ann1 ann2
+  let linFactor := modAdd (modMul a2q w0 ss512Q) a1q ss512Q
+  let negAlpha := modSub 0 (modMul r0 linFactor ss512Q) ss512Q
+  { commW := commW
+    ann1 := ann1
+    ann2 := ann2
+    zW := modAdd kw0 (modMul e w0 ss512Q) ss512Q
+    zR := modAdd kr0 (modMul e r0 ss512Q) ss512Q
+    zAlpha := modAdd ka0 (modMul e negAlpha ss512Q) ss512Q }
+
+/-- Randomized prover for the point statement encoded by `y` (see `CurvePoint.toNat`), drawing
+blinding scalars from the OS CSPRNG. When `y` does not decode, the proof is made against the
+point at infinity and no verifier accepts it. -/
+def execProveR1csV3IO (a2 a1 a0 y w : Nat) : IO ExecR1csZkProof := do
+  let rW ← sampleUniformScalarIO
+  let kW ← sampleUniformScalarIO
+  let kR ← sampleUniformScalarIO
+  let kAlpha ← sampleUniformScalarIO
+  return execProveR1csDetV3 a2 a1 a0 ((CurvePoint.ofNat? y).getD .inf) w rW kW kR kAlpha
+
+/-- Verifier for the point statement. With `Y` the point encoded by `y`, it accepts `π` only as a
+proof of knowledge of `w` and `β` with `Y = (a₂·w² + a₁·w + a₀)·G + β·H`. For a `Y` that was
+computed as `P(w₀)·G`, a prover who does not know `log_G H` can only have `β = 0`, so `w` is a
+root of `P(w) = P(w₀)`: `w₀` itself or the other root of that quadratic.
+
+Checks, cheapest first: coefficients and responses are below `q`; the polynomial is not constant
+(`a₂ = a₁ = 0` would hold for every `w`); `y` decodes to a point of the order-`q` subgroup (a
+`Y` with a small-order component would let a false statement pass for some challenges); the
+three commitments are in the subgroup; and the two equations
+`z_w·G + z_r·H = A₁ + e·C_w` and `z_w·(a₂·C_w) + z_α·H = A₂ + e·(Y − a₀·G − a₁·C_w)`. -/
+def execVerifyR1csNizkV3 (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
+  a2 < ss512Q && a1 < ss512Q && a0 < ss512Q && !(a2 == 0 && a1 == 0) &&
+    π.zW < ss512Q && π.zR < ss512Q && π.zAlpha < ss512Q &&
+    match CurvePoint.ofNat? y with
+    | none => false
+    | some Y =>
+        π.commW.inSubgroupB && π.ann1.inSubgroupB && π.ann2.inSubgroupB &&
+          let e := r1csFiatShamirChallengeV3 a2 a1 a0 Y π.commW π.ann1 π.ann2
+          let lhs1 :=
+            CurvePoint.add (CurvePoint.smulQ π.zW ss512Gen) (CurvePoint.smulQ π.zR pedersenH)
+          let rhs1 := CurvePoint.add π.ann1 (CurvePoint.smulQ e π.commW)
+          let scaledCw := CurvePoint.smulQ a2 π.commW
+          let rhsTarget := CurvePoint.sub
+            (CurvePoint.sub Y (CurvePoint.smulQ a0 ss512Gen))
+            (CurvePoint.smulQ a1 π.commW)
+          let lhs2 :=
+            CurvePoint.add (CurvePoint.smulQ π.zW scaledCw) (CurvePoint.smulQ π.zAlpha pedersenH)
+          let rhs2 := CurvePoint.add π.ann2 (CurvePoint.smulQ e rhsTarget)
+          lhs1 == rhs1 && lhs2 == rhs2
+
 /-- Public value `y = a₂·w² + a₁·w + a₀ (mod q)` of the `Private Proof` statement that witness `w`
 satisfies. -/
 def zkStatementY (a2 a1 a0 w : Nat) : Nat :=

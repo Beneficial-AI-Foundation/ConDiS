@@ -169,6 +169,76 @@ def main : IO Unit := do
       (CurvePoint.affine 0 0).onCurveB && CurvePoint.ofNat? (1 <<< 1040) == none &&
       offSubgroup.onCurveB && CurvePoint.ofNat? offSubgroup.toNat == none)
 
+  -- 6c. The proof for a point statement `Y = P(w)·G` (not used by the studio yet)
+  let pointStmt := fun (a2 a1 a0 w : Nat) ↦
+    CurvePoint.smulQ (zkStatementY a2 a1 a0 w) ss512Gen
+  let q := ss512Q
+  let w0 := 84729
+  let yPt := pointStmt 1 97 1337 w0
+  let yN := yPt.toNat
+  let pf := execProveR1csDetV3 1 97 1337 yPt w0 11 22 33 44
+  let pfIO ← execProveR1csV3IO 1 97 1337 yN w0
+  let wConj := (q - 97 - w0) % q
+  let yMax := pointStmt (q - 1) (q - 1) (q - 1) w0
+  let yLin := pointStmt 0 7 3 5
+  let yNoLin := pointStmt 3 0 5 w0
+  assertCond "Point proof: agrees with an independent computation and accepts honest proofs"
+    (bytesToHex yPt.toBytes ==
+        "0100f441a0d335c8ebab0dfa54fe72cec3d63989a79ba333f4296089d3033bf5be3c23e8c932d2e9" ++
+        "0b5cbce3cede672b2840c214b5df5922b5094f6587c4de86232e00fd755f0f88114af52cb89ab017" ++
+        "190ee9d066d16125b86eb66e45748a8128c454c1f4eb5960a7f9638503da67c13ccccc20ef193b1d" ++
+        "3754e0e1b9075beab8d840" &&
+      bytesToHex pf.commW.toBytes ==
+        "010050d6bad45ca0437fd88ca5e11adfbff23687993f6868c4fb5cb05d51a079a088fd26721c52a3" ++
+        "81195c09ed0f73b6d5b9ce82a6f7da6972fd12076b0ad5e60bb8001a78adda6d91898ce5700c65c9" ++
+        "6615a6d50d3ea3668fde4a3615af670e0d3b8f11095b9c2ee3a85a546d10de94d19d804dafe31f42" ++
+        "3d83481dcd87bc7459295e" &&
+      pf.zW == 28458149780581086744371938206485707023164495802100167800441457771436540467763 &&
+      pf.zR == 46916238630711540208863801994665409713443805639906048270489266615528611923537 &&
+      pf.zAlpha == 57248997820526951053886749115348564305115747395735443634632423144230707980360 &&
+      execVerifyR1csNizkV3 1 97 1337 yN pf &&
+      execVerifyR1csNizkV3 1 97 1337 yN pfIO &&
+      wConj != w0 && zkStatementY 1 97 1337 wConj == zkStatementY 1 97 1337 w0 &&
+      execVerifyR1csNizkV3 1 97 1337 yN (execProveR1csDetV3 1 97 1337 yPt wConj 11 22 33 44) &&
+      execVerifyR1csNizkV3 (q - 1) (q - 1) (q - 1) yMax.toNat
+        (execProveR1csDetV3 (q - 1) (q - 1) (q - 1) yMax w0 11 22 33 44) &&
+      execVerifyR1csNizkV3 0 7 3 yLin.toNat (execProveR1csDetV3 0 7 3 yLin 5 11 22 33 44) &&
+      execVerifyR1csNizkV3 3 0 5 yNoLin.toNat (execProveR1csDetV3 3 0 5 yNoLin w0 11 22 33 44))
+  let yConst := CurvePoint.smulQ 1337 ss512Gen
+  let yTwisted := CurvePoint.add yPt (.affine 0 0)
+  let pointRejects : List (String × Nat × Nat × Nat × Nat × ExecR1csZkProof) := [
+    ("a2 + 1", 2, 97, 1337, yN, pf),
+    ("a1 + 1", 1, 98, 1337, yN, pf),
+    ("a0 + 1", 1, 97, 1338, yN, pf),
+    ("a2 + q", 1 + q, 97, 1337, yN, pf),
+    ("a1 + q", 1, 97 + q, 1337, yN, pf),
+    ("a0 + q", 1, 97, 1337 + q, yN, pf),
+    ("another Y", 1, 97, 1337, (pointStmt 1 97 1337 (w0 + 1)).toNat, pf),
+    ("shifted statement (a0 + 1, Y + G)", 1, 97, 1338, (CurvePoint.add yPt ss512Gen).toNat, pf),
+    ("Y = 0", 1, 97, 1337, 0, pf),
+    ("Y off the curve", 1, 97, 1337, yN + 1, pf),
+    ("the number P(w) in place of the point", 1, 97, 1337, zkStatementY 1 97 1337 w0, pf),
+    ("-Y", 1, 97, 1337, yPt.neg.toNat, pf),
+    ("Y + a point of order 2", 1, 97, 1337, yTwisted.toNat, pf),
+    ("zW + 1", 1, 97, 1337, yN, { pf with zW := (pf.zW + 1) % q }),
+    ("zR + 1", 1, 97, 1337, yN, { pf with zR := (pf.zR + 1) % q }),
+    ("zAlpha + 1", 1, 97, 1337, yN, { pf with zAlpha := (pf.zAlpha + 1) % q }),
+    ("zW + q", 1, 97, 1337, yN, { pf with zW := pf.zW + q }),
+    ("zR + q", 1, 97, 1337, yN, { pf with zR := pf.zR + q }),
+    ("zAlpha + q", 1, 97, 1337, yN, { pf with zAlpha := pf.zAlpha + q }),
+    ("commW + G", 1, 97, 1337, yN, { pf with commW := CurvePoint.add pf.commW ss512Gen }),
+    ("ann1 + G", 1, 97, 1337, yN, { pf with ann1 := CurvePoint.add pf.ann1 ss512Gen }),
+    ("ann2 + G", 1, 97, 1337, yN, { pf with ann2 := CurvePoint.add pf.ann2 ss512Gen }),
+    ("a proof made with w + 1", 1, 97, 1337, yN,
+      execProveR1csDetV3 1 97 1337 yPt (w0 + 1) 11 22 33 44),
+    ("a constant polynomial", 0, 0, 1337, yConst.toNat,
+      execProveR1csDetV3 0 0 1337 yConst 5 11 22 33 44)
+  ]
+  let wronglyAccepted := pointRejects.filterMap fun (label, a2, a1, a0, y, π) ↦
+    if execVerifyR1csNizkV3 a2 a1 a0 y π then some label else none
+  assertCond s!"Point proof: every one-change mutation of an honest proof is rejected {wronglyAccepted}"
+    (wronglyAccepted.isEmpty && pointRejects.length == 24 && yTwisted.onCurveB)
+
   -- 7. Full Studio Flow: Single-Blob `Commitment Match` & private proofs (ledger-defined instances, 1-click Open & Prove ZK)!
   let stOneBlobPol :=
     ((initialEditorState.update (.selectSavedPolicy "data_check")).update
@@ -1143,4 +1213,4 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 52 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 54 End-to-End VeriDisclose Checks Passed! ==="
