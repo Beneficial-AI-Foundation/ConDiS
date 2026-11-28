@@ -129,6 +129,7 @@ inductive UIAction where
   | commitNamedValues (name : String) (vars : List (String × Nat)) (blindingScalar : Nat)
   /-- Configure a single-blob `Commitment Match` (`=` or `≠`) on `1. Lock Secret`. -/
   | setCommitmentMatch (onSecretTab : Bool) (pid : String) (y : Nat) (negated : Bool)
+      (hasFeed : Bool := true)
   /-- Open commitment `pid` on the Ledger (all variables if `varIdx? = none`, or just `varIdx?`). -/
   | openCommitment (pid : String) (varIdx? : Option Nat)
   /-- Register a new public statement `(a₂·w² + a₁·w + a₀)·G = Y` on the `Private Proofs Chain`
@@ -140,8 +141,9 @@ inductive UIAction where
   /-- Immediately verify and publish world events (e.g. ZK proof, signature, or public witness)
   at `s.currentTime` without advancing the UTC round clock. -/
   | emitWorldEventsNow (events : List WorldEvent)
-  /-- Switch a leaf's commitment ID or public-witness kind without pre-filling a target number. -/
-  | switchLeafFeed (path : NodePath) (atom : EventAtom)
+  /-- Switch a leaf's commitment ID or trigger kind (`markFeed = true` when a commitment entry was
+  selected; `false` when switching trigger kind under `AFTER`). -/
+  | switchLeafFeed (path : NodePath) (atom : EventAtom) (markFeed : Bool := true)
   /-- Switch the trigger's commitment ID or public-witness kind in `Relative Time` without
   pre-filling a target number. -/
   | switchElapsedTriggerFeed (atom : EventAtom) (negated : Bool)
@@ -456,13 +458,25 @@ def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEnt
     (zkConstraints : List WitnessPolyTemplate)
     (pubWitnesses : List PublicWitnessTemplate)
     (insts : List PolicyInstance)
-    (editedPaths : List NodePath)
+    (selectedFeeds editedPaths : List NodePath)
     (trigInstId tplId tplTitle : String) (pol : Policy) : String :=
-  if tplId == "timelock" || tplId == "relative_time" then
-    let hasTrigVal := editedPaths.contains [0] || editedPaths.contains [0, 0]
-    suggestTimelockName oracles entries insts trigInstId pol hasTrigVal zkConstraints pubWitnesses
+  if tplId == "timelock" then
+    if selectedFeeds.contains [] then
+      suggestTimelockName oracles entries insts trigInstId pol false zkConstraints pubWitnesses
+    else
+      tplTitle
+  else if tplId == "relative_time" then
+    let hasDur := selectedFeeds.contains []
+    let hasTrig := selectedFeeds.contains [0] || selectedFeeds.contains [0, 0]
+    if hasDur && hasTrig then
+      let hasTrigVal := editedPaths.contains [0] || editedPaths.contains [0, 0]
+      suggestTimelockName oracles entries insts trigInstId pol hasTrigVal zkConstraints pubWitnesses
+    else
+      tplTitle
   else if tplId == "data_check" then
-    if editedPaths.contains [] || editedPaths.contains [0] then
+    if !(selectedFeeds.contains [] || selectedFeeds.contains [0]) then
+      tplTitle
+    else if editedPaths.contains [] || editedPaths.contains [0] then
       describeCommitmentPolicy entries pol
     else
       match pol with
@@ -474,32 +488,42 @@ def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEnt
           s!"{nm} ≠ ?"
       | _ => tplTitle
   else if tplId == "single_sig" then
-    match pol with
-    | .atom (.sig oid _) =>
-        (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
-    | _ => tplTitle
+    if !(selectedFeeds.contains [] || selectedFeeds.contains [0]) then
+      tplTitle
+    else
+      match pol with
+      | .atom (.sig oid _) =>
+          (oracles.find? (·.id == oid)).map ExecOracleKey.displayName |>.getD oid
+      | _ => tplTitle
   else if tplId == "secret_proof" then
-    match pol with
-    | .atom (.snark a2 a1 a0 y) =>
-        match zkConstraints.find? (fun t ↦
-          t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
-        | some t => t.title
-        | none => s!"({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
-    | _ => tplTitle
+    if !selectedFeeds.contains [] then
+      tplTitle
+    else
+      match pol with
+      | .atom (.snark a2 a1 a0 y) =>
+          match zkConstraints.find? (fun t ↦
+            t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y) with
+          | some t => t.title
+          | none => s!"({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
+      | _ => tplTitle
   else if tplId == "pub_witness" then
-    match pol with
-    | .atom (.pubWitness k t) =>
-        match pubWitnesses.find? (fun p ↦ p.kind == k && p.target == t) with
-        | some p => p.title
-        | none => k.describe t
-    | _ => tplTitle
+    if !selectedFeeds.contains [] then
+      tplTitle
+    else
+      match pol with
+      | .atom (.pubWitness k t) =>
+          match pubWitnesses.find? (fun p ↦ p.kind == k && p.target == t) with
+          | some p => p.title
+          | none => k.describe t
+      | _ => tplTitle
   else
     tplTitle
 
 /-- Summary label for the live policy currently edited on `Lock Secret`. -/
 def livePolicySummary (s : EditorState) : String :=
   describeLivePolicy s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.policyInstances
-    s.editedValuePaths s.elapsedTriggerInstId s.activePolicyId s.policyNameDraft s.canvas.toPolicy
+    s.selectedFeedPaths s.editedValuePaths s.elapsedTriggerInstId s.activePolicyId s.policyNameDraft
+    s.canvas.toPolicy
 
 /-- Active `Elapsed Time` / `Relative Time` canvas being edited on `1. Lock Secret`. -/
 def curTimelockCanvas (s : EditorState) : CanvasNode :=
@@ -541,6 +565,7 @@ def applyDesignerCanvas (s : EditorState) (c' : CanvasNode) (selHint : NodePath)
     activeInstanceId := ""
     draftDirty := false
     canvas := c'
+    selectedFeedPaths := []
     editedValuePaths := []
     selectedPath := normalizeSelection c' selHint
     savedPolicies := saved' }
@@ -852,6 +877,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
             policyNameDraft := sp.title
             structureMode := false
             draftDirty := false
+            selectedFeedPaths := []
             editedValuePaths := []
             elapsedTriggerInstId := ""
             lockInstanceId := ""
@@ -883,6 +909,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         policyNameDraft := cleanTitle
         structureMode := true
         draftDirty := false
+        selectedFeedPaths := []
         editedValuePaths := []
         elapsedTriggerInstId := ""
         lockInstanceId := ""
@@ -910,6 +937,8 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
               activeInstanceId := ""
               structureMode := true
               draftDirty := false
+              selectedFeedPaths := []
+              editedValuePaths := []
               canvas := CanvasNode.ofPolicy sp.policy
               selectedPath := []
               editingOpen := true }
@@ -918,6 +947,8 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
               activeInstanceId := ""
               structureMode := true
               draftDirty := false
+              selectedFeedPaths := []
+              editedValuePaths := []
               selectedPath := []
               editingOpen := true }
   | .selectPolicyInstance iid =>
@@ -1024,6 +1055,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         if s.lockInstanceId.isEmpty ||
             (!s.activeInstanceId.isEmpty && s.lockInstanceId == s.activeInstanceId) then c'
         else s.lockCanvas
+      let feeds' := addEditedPath path s.selectedFeedPaths
       let edited' :=
         match atom with
         | .kzg _ _ _ | .pubWitness _ _ => addEditedPath path s.editedValuePaths
@@ -1031,6 +1063,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       { s with
         canvas := c'
         draftDirty := true
+        selectedFeedPaths := feeds'
         editedValuePaths := edited'
         selectedPath := normalizeSelection c' path
         policyInstances := insts'
@@ -1048,16 +1081,19 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       { s with
         canvas := c'
         draftDirty := true
+        selectedFeedPaths := addEditedPath path s.selectedFeedPaths
         selectedPath := normalizeSelection c' path
         policyInstances := insts'
         lockCanvas := lockC' }
   | .setElapsedDuration deltaMinutes =>
       let cleanD := max 1 deltaMinutes
       let c' := setCanvasElapsedDuration cleanD s.curTimelockCanvas
-      applyTimelockCanvasUpdate s c' s.elapsedTriggerInstId
+      let sMarked := { s with selectedFeedPaths := addEditedPath [] s.selectedFeedPaths }
+      applyTimelockCanvasUpdate sMarked c' s.elapsedTriggerInstId
   | .setElapsedTriggerType tplId =>
       let d := extractCanvasElapsedMinutes s.curTimelockCanvas
-      let sClean := { s with editedValuePaths := [] }
+      let kept := if s.selectedFeedPaths.contains [] then [[]] else []
+      let sClean := { s with selectedFeedPaths := kept, editedValuePaths := [] }
       if tplId.isEmpty || tplId == "timelock" then
         if s.activePolicyId == "relative_time" then
           applyTimelockCanvasUpdate sClean (.gate (.afterGate d) [.leaf (.sig "pk1" blobScopeTag)]) ""
@@ -1103,11 +1139,15 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       let useNeg := negated && match atom with | .time _ => false | _ => true
       let evNode : CanvasNode :=
         if useNeg then .gate .notGate [.leaf atom] else .leaf atom
+      let feeds' := addEditedPath [0, 0] (addEditedPath [0] s.selectedFeedPaths)
       let sEdited :=
         match atom with
         | .kzg _ _ _ | .pubWitness _ _ =>
-            { s with editedValuePaths := addEditedPath [0, 0] (addEditedPath [0] s.editedValuePaths) }
-        | _ => s
+            { s with
+              selectedFeedPaths := feeds'
+              editedValuePaths := addEditedPath [0, 0] (addEditedPath [0] s.editedValuePaths) }
+        | _ =>
+            { s with selectedFeedPaths := feeds' }
       applyTimelockCanvasUpdate sEdited (.gate (.afterGate d) [evNode]) ""
   | .usePolicyToLock =>
       match s.policyInstances.find? (fun i ↦ i.id == s.activeInstanceId) with
@@ -1250,7 +1290,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         if useExplicitInst then s.lockPolicyName
         else
           describeLivePolicy s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries
-            s.policyInstances [[], [0], [0, 0]]
+            s.policyInstances [[], [0], [0, 0]] [[], [0], [0, 0]]
             s.elapsedTriggerInstId s.activePolicyId s.policyNameDraft activeCanvas.toPolicy
       let lockedPol := activeCanvas.toPolicy.resolveNow s.currentTime
       match execDepositWithCoins s.oracles s.kzgParams s.kzgEntries
@@ -1374,28 +1414,33 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       let newEntry :=
         mkCommittedRecord s.kzgParams.srsG1Powers pid cleanName vals blindingScalar vNames
       { s with kzgEntries := s.kzgEntries ++ [newEntry] }
-  | .setCommitmentMatch markEdited pid y negated =>
+  | .setCommitmentMatch markEdited pid y negated hasFeed =>
       let (curPid, curY) :=
         match s.canvas with
         | .leaf (.kzg oldPid _ oldY) => (oldPid, oldY)
         | .gate .notGate [.leaf (.kzg oldPid _ oldY)] => (oldPid, oldY)
         | _ => ("", 0)
+      let effPid := if pid.isEmpty then (if curPid.isEmpty then "trial" else curPid) else pid
       let yUsed :=
         if markEdited then y
-        else if pid == curPid then curY
+        else if effPid == curPid then curY
         else 0
       let cNew : CanvasNode :=
-        if negated then .gate .notGate [.leaf (.kzg pid 0 yUsed)]
-        else .leaf (.kzg pid 0 yUsed)
+        if negated then .gate .notGate [.leaf (.kzg effPid 0 yUsed)]
+        else .leaf (.kzg effPid 0 yUsed)
       let lockName := describeCommitmentPolicy s.kzgEntries cNew.toPolicy
+      let feeds' :=
+        if hasFeed && !pid.isEmpty then addEditedPath [0] (addEditedPath [] s.selectedFeedPaths)
+        else s.selectedFeedPaths
       let edited' :=
         if markEdited then addEditedPath [0] (addEditedPath [] s.editedValuePaths)
-        else if pid == curPid then s.editedValuePaths
+        else if hasFeed && effPid == curPid then s.editedValuePaths
         else []
       { s with
         activeInstanceId := ""
         structureMode := false
         draftDirty := true
+        selectedFeedPaths := feeds'
         editedValuePaths := edited'
         canvas := cNew
         selectedPath := []
@@ -1518,7 +1563,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
             inclusionLog := inc'
             worldLog := log'
             ledger := entries' }
-  | .switchLeafFeed path atom =>
+  | .switchLeafFeed path atom markFeed =>
       let c' := s.canvas.modifyAtPath (CanvasNode.editLeafAtomOp atom) path
       let pol' := c'.toPolicy
       let insts' :=
@@ -1528,10 +1573,14 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         if s.lockInstanceId.isEmpty ||
             (!s.activeInstanceId.isEmpty && s.lockInstanceId == s.activeInstanceId) then c'
         else s.lockCanvas
+      let feeds' :=
+        if markFeed then addEditedPath path s.selectedFeedPaths
+        else s.selectedFeedPaths.filter (· != path)
       let edited' := s.editedValuePaths.filter (· != path)
       { s with
         canvas := c'
         draftDirty := true
+        selectedFeedPaths := feeds'
         editedValuePaths := edited'
         selectedPath := normalizeSelection c' path
         policyInstances := insts'
@@ -1543,17 +1592,20 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         | .gate (.afterGate _) [.leaf (.kzg p _ y0)] => (p, y0)
         | .gate (.afterGate _) [.gate .notGate [.leaf (.kzg p _ y0)]] => (p, y0)
         | _ => ("", 0)
+      let hadTrig := s.selectedFeedPaths.contains [0] || s.selectedFeedPaths.contains [0, 0]
       let (atomUsed, keepEdited) :=
         match atom with
         | .kzg pid z _ =>
-            if pid == oldPid then (EventAtom.kzg pid z oldY, true)
+            if hadTrig && pid == oldPid then (EventAtom.kzg pid z oldY, true)
             else (EventAtom.kzg pid z 0, false)
         | _ => (atom, false)
       let useNeg := negated && match atomUsed with | .time _ => false | _ => true
       let evNode : CanvasNode :=
         if useNeg then .gate .notGate [.leaf atomUsed] else .leaf atomUsed
+      let feeds' := addEditedPath [0, 0] (addEditedPath [0] s.selectedFeedPaths)
       let sClean :=
-        if keepEdited then s else { s with editedValuePaths := [] }
+        if keepEdited then { s with selectedFeedPaths := feeds' }
+        else { s with selectedFeedPaths := feeds', editedValuePaths := [] }
       applyTimelockCanvasUpdate sClean (.gate (.afterGate d) [evNode]) ""
 
 end EditorState

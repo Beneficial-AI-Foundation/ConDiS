@@ -153,6 +153,13 @@ code, .mono {
   font-weight: 700;
   letter-spacing: -0.2px;
 }
+.policy-head-desc {
+  flex-basis: 100%;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+  padding-top: 2px;
+}
 .card-body { padding: 18px; }
 
 /* Policy List (Atomic vs Composed) */
@@ -1028,7 +1035,8 @@ function submitSaveAsNewInstance() {
 }
 
 function onInstSigAuthChange(pathStr, idx) {
-  const oid = document.getElementById('inst-oid-' + idx)?.value || 'pk1';
+  const oid = document.getElementById('inst-oid-' + idx)?.value || '';
+  if (!oid) return;
   sendAction({ kind: 'instActiveSigAuth', path: pathStr, oracleId: oid });
 }
 
@@ -1044,6 +1052,8 @@ function durationMinsFromInputs(amtId, unitId, fallbackSecs) {
 }
 
 function submitElapsedDuration(suffix) {
+  const inp = document.getElementById('elapsed-amt-' + suffix);
+  if (!inp || inp.value.trim() === '') return;
   const secs = durationMinsFromInputs('elapsed-amt-' + suffix, 'elapsed-unit-' + suffix, 86400);
   sendAction({ kind: 'setElapsedDuration', delta: secs });
 }
@@ -1059,15 +1069,16 @@ function onElapsedTrigInstChange(suffix) {
 }
 
 function onElapsedSigAuthChange(suffix) {
-  const oid = document.getElementById('elapsed-sig-' + suffix + '-oid')?.value || 'pk1';
+  const oid = document.getElementById('elapsed-sig-' + suffix + '-oid')?.value || '';
+  if (!oid) return;
   sendAction({ kind: 'elapsedTrigSigAuth', oracleId: oid });
 }
 
 function onElapsedKzgFeedChange(suffix) {
   const sel = document.getElementById('elapsed-kpid-' + suffix);
-  const pid = sel?.value || 'trial';
+  const pid = sel?.value || '';
   if (pid === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('elapsed-newkzg-box-' + suffix);
     if (box) box.open = true;
     const inp = document.getElementById('elapsed-newkzg-' + suffix + '-cname');
@@ -1075,6 +1086,7 @@ function onElapsedKzgFeedChange(suffix) {
     return;
   }
   const neg = (document.getElementById('elapsed-krel-' + suffix)?.value || 'eq') === 'neq';
+  if (!pid) return;
   sendAction({ kind: 'switchElapsedTriggerFeed', polyId: pid, z: 0, negated: neg });
 }
 
@@ -1095,7 +1107,7 @@ function submitElapsedNewCommitment(suffix) {
 function submitElapsedKzg(suffix) {
   const inp = document.getElementById('elapsed-ky-' + suffix);
   if (!inp || inp.value.trim() === '') return;
-  const pid = document.getElementById('elapsed-kpid-' + suffix)?.value || 'trial';
+  const pid = document.getElementById('elapsed-kpid-' + suffix)?.value || '';
   const neg = (document.getElementById('elapsed-krel-' + suffix)?.value || 'eq') === 'neq';
   sendAction({ kind: 'elapsedTrigKzg', polyId: pid, z: 0, yText: inp.value.trim(), negated: neg });
 }
@@ -1155,26 +1167,22 @@ function submitElapsedNewPubWitness(suffix) {
 }
 
 function submitInstTimeOffset(pathStr, idx) {
+  const inp = document.getElementById('inst-tamt-' + idx);
+  if (!inp || inp.value.trim() === '') return;
   const secs = durationMinsFromInputs('inst-tamt-' + idx, 'inst-tunit-' + idx, 86400);
   sendAction({ kind: 'instActiveTime', path: pathStr, epoch: secs });
 }
 
 function submitInstAfter(pathStr, idx) {
+  const inp = document.getElementById('inst-after-amt-' + idx);
+  if (!inp || inp.value.trim() === '') return;
   const delta = durationMinsFromInputs('inst-after-amt-' + idx, 'inst-after-unit-' + idx, 21600);
   sendAction({ kind: 'instActiveAfter', path: pathStr, delta: delta });
 }
 
 function onInstTriggerKindChange(pathStr, idx) {
   const kind = document.getElementById('inst-trigkind-' + idx)?.value || 'sig';
-  if (kind === 'kzg') {
-    sendAction({ kind: 'switchLeafFeed', path: pathStr, polyId: 'trial', z: 0 });
-  } else if (kind === 'snark') {
-    sendAction({ kind: 'instActiveSnark', path: pathStr, zkId: '__first__' });
-  } else if (kind === 'pub') {
-    sendAction({ kind: 'instActivePubWitness', path: pathStr, pwId: '__first__' });
-  } else {
-    sendAction({ kind: 'instActiveSig', path: pathStr, oracleId: 'pk1', topic: '@blob' });
-  }
+  sendAction({ kind: 'switchTriggerKind', path: pathStr, trigKind: kind });
 }
 
 function onInstSnarkPresetChange(pathStr, idx) {
@@ -1278,7 +1286,7 @@ function showEntry(id) {
 function submitInstKzg(pathStr, idx) {
   const inp = document.getElementById('inst-ky-' + idx);
   if (!inp || inp.value.trim() === '') return;
-  const pid = document.getElementById('inst-kpid-' + idx)?.value || 'trial';
+  const pid = document.getElementById('inst-kpid-' + idx)?.value || '';
   const z = parseNatOr('inst-kz-' + idx, 0);
   // The value goes as typed: the server refuses anything that is not a whole number, with a
   // notice, instead of this page quietly turning it into 0.
@@ -1293,15 +1301,16 @@ function submitInstKzg(pathStr, idx) {
 
 function onInstKzgFeedChange(pathStr, idx) {
   const sel = document.getElementById('inst-kpid-' + idx);
-  const pid = sel?.value || 'trial';
+  const pid = sel?.value || '';
   if (pid === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('inst-newkzg-box-' + idx);
     if (box) box.open = true;
     const inp = document.getElementById('inst-newkzg-' + idx + '-cname');
     if (inp) inp.focus();
     return;
   }
+  if (!pid) return;
   const zSel = document.getElementById('inst-kz-' + idx);
   const z = zSel ? (parseInt(zSel.value, 10) || 0) : 0;
   sendAction({
@@ -1314,34 +1323,36 @@ function onInstKzgFeedChange(pathStr, idx) {
 
 function onAtomicCommFeedChange(onSecretTab, idx) {
   const sel = document.getElementById('inst-kpid-' + idx);
-  const pid = sel?.value || 'trial';
+  const pid = sel?.value || '';
   if (pid === '__new__') {
-    if (sel && sel.dataset.prev) sel.value = sel.dataset.prev;
+    if (sel) sel.value = sel.dataset.prev || '';
     const box = document.getElementById('inst-newkzg-box-' + idx);
     if (box) box.open = true;
     const inp = document.getElementById('inst-newkzg-' + idx + '-cname');
     if (inp) inp.focus();
     return;
   }
+  if (!pid) return;
   const neg = (document.getElementById('inst-krel-' + idx)?.value || 'eq') === 'neq';
   sendAction({
     kind: 'setCommitmentMatchAuto',
     onSecretTab: false,
     polyId: pid,
+    hasFeed: true,
     negated: neg
   });
 }
 
 function onAtomicCommRelChange(idx) {
-  const pid = document.getElementById('inst-kpid-' + idx)?.value || 'trial';
+  const pid = document.getElementById('inst-kpid-' + idx)?.value || '';
   const neg = (document.getElementById('inst-krel-' + idx)?.value || 'eq') === 'neq';
   const inp = document.getElementById('inst-ky-' + idx);
-  if (inp && inp.value.trim() !== '') {
+  if (pid && inp && inp.value.trim() !== '') {
     sendAction({
       kind: 'setCommitmentMatch',
       onSecretTab: true,
       polyId: pid,
-      y: parseNatOr('inst-ky-' + idx, 0),
+      yText: inp.value.trim(),
       negated: neg
     });
   } else {
@@ -1349,6 +1360,7 @@ function onAtomicCommRelChange(idx) {
       kind: 'setCommitmentMatchAuto',
       onSecretTab: false,
       polyId: pid,
+      hasFeed: pid !== '',
       negated: neg
     });
   }
@@ -1357,7 +1369,7 @@ function onAtomicCommRelChange(idx) {
 function submitAtomicCommMatch(markEdited, idx) {
   const inp = document.getElementById('inst-ky-' + idx);
   if (!inp || inp.value.trim() === '') return;
-  const pid = document.getElementById('inst-kpid-' + idx)?.value || 'trial';
+  const pid = document.getElementById('inst-kpid-' + idx)?.value || '';
   const neg = (document.getElementById('inst-krel-' + idx)?.value || 'eq') === 'neq';
   sendAction({
     kind: 'setCommitmentMatch',

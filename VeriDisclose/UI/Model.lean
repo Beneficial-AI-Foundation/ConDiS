@@ -1027,6 +1027,8 @@ structure EditorState where
   editingOpen : Bool := true
   /-- Whether the live draft has concrete parameter edits (`true`). -/
   draftDirty : Bool := false
+  /-- `NodePath`s on `canvas` whose entity/entry/duration parameter has been chosen by the user. -/
+  selectedFeedPaths : List NodePath := []
   /-- Leaf `NodePath`s whose numeric target (`y` or `N`) has been explicitly entered by the user. -/
   editedValuePaths : List NodePath := []
   /-- Optional saved `PolicyInstance.id` currently selected in `After Event`. -/
@@ -1094,6 +1096,7 @@ def initialEditorState : EditorState :=
     selectedPath := []
     editingOpen := true
     draftDirty := false
+    selectedFeedPaths := []
     editedValuePaths := []
     elapsedTriggerInstId := ""
     lockInstanceId := ""

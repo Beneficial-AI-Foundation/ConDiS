@@ -880,13 +880,17 @@ theorem update_preserves_wellFormed (s : EditorState) (act : UIAction)
             s.activeInstanceId hpol' s.policyInstances hinsts
   | setElapsedDuration deltaMinutes =>
       simp only [EditorState.update]
-      have hs0 : WellFormedEditor s := ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
-      have hcur := EditorState.curTimelockCanvas_wellFormed s hs0
-      exact EditorState.applyTimelockCanvasUpdate_preserves s s.elapsedTriggerInstId hs0
+      let sMarked :=
+        { s with selectedFeedPaths := EditorState.addEditedPath [] s.selectedFeedPaths }
+      have hs0 : WellFormedEditor sMarked := ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
+      have hcur := EditorState.curTimelockCanvas_wellFormed s ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
+      exact EditorState.applyTimelockCanvasUpdate_preserves sMarked s.elapsedTriggerInstId hs0
         (EditorState.setCanvasElapsedDuration_preserves (max 1 deltaMinutes) _ hcur)
   | setElapsedTriggerType tplId =>
       simp only [EditorState.update]
-      let hs0 : WellFormedEditor { s with editedValuePaths := [] } :=
+      generalize
+        (if s.selectedFeedPaths.contains [] = true then ([[]] : List NodePath) else []) = kept
+      let hs0 : WellFormedEditor { s with selectedFeedPaths := kept, editedValuePaths := [] } :=
         ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
       split_ifs
       · exact EditorState.applyTimelockCanvasUpdate_preserves _ "" hs0 rfl
@@ -1092,7 +1096,7 @@ theorem update_preserves_wellFormed (s : EditorState) (act : UIAction)
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | commitNamedValues _ _ _ =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
-  | setCommitmentMatch _ _ _ negated =>
+  | setCommitmentMatch _ _ _ negated _ =>
       simp only [EditorState.update]
       cases negated <;> exact ⟨rfl, rfl, rfl, hsaved, hinsts⟩
   | openCommitment pid _ =>
@@ -1105,7 +1109,7 @@ theorem update_preserves_wellFormed (s : EditorState) (act : UIAction)
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | emitWorldEventsNow _ =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
-  | switchLeafFeed path atom =>
+  | switchLeafFeed path atom _ =>
       simp only [EditorState.update]
       let cEdited := s.canvas.modifyAtPath (CanvasNode.editLeafAtomOp atom) path
       have hc' : cEdited.WellFormed :=
@@ -1125,7 +1129,12 @@ theorem update_preserves_wellFormed (s : EditorState) (act : UIAction)
   | switchElapsedTriggerFeed atom negated =>
       simp only [EditorState.update]
       have hsClean :
-          ∀ b : Bool, WellFormedEditor (if b then s else { s with editedValuePaths := [] }) := by
+          ∀ b : Bool,
+            WellFormedEditor
+              (let feeds := EditorState.addEditedPath [0, 0]
+                (EditorState.addEditedPath [0] s.selectedFeedPaths)
+              if b then { s with selectedFeedPaths := feeds }
+              else { s with selectedFeedPaths := feeds, editedValuePaths := [] }) := by
         intro b; cases b <;> exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
       refine EditorState.applyTimelockCanvasUpdate_preserves _ "" (hsClean _) ?_
       split_ifs <;> rfl

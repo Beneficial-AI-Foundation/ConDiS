@@ -184,11 +184,13 @@ def pwEntryId (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) : S
   | some p => p.id
   | none => ""
 
-/-- `<option>` list for picking a `Private Proof` chain entry by id. A statement that is not on the
-chain (`curId = ""`) keeps a disabled placeholder, so the picker never shows a wrong selection. -/
-def renderZkOptions (zks : List WitnessPolyTemplate) (curId : String) : String :=
+/-- `<option>` list for picking a `Private Proof` chain entry by id. When `curId = ""`, keeps a
+disabled placeholder (`placeholder`), so the picker never shows a wrong or pre-filled selection. -/
+def renderZkOptions (zks : List WitnessPolyTemplate) (curId : String)
+    (placeholder : String := "Choose private proof...") : String :=
   let unlisted :=
-    if curId.isEmpty then "<option value=\"\" selected disabled>(unlisted statement)</option>"
+    if curId.isEmpty then
+      s!"<option value=\"\" selected disabled>{escapeHtml placeholder}</option>"
     else ""
   let opts := String.intercalate "" <| zks.map fun t ↦
     let sel := if t.id == curId then "selected" else ""
@@ -233,13 +235,14 @@ def renderSecretLockBox (leftX cy : Nat) : String :=
 /-- Render a schematic gate or leaf card in SVG. -/
 def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
-    (editedPaths : List NodePath)
+    (selectedFeeds editedPaths : List NodePath)
     (isTemplate canSelect showHalo : Bool)
     (selectedPath : NodePath) (pn : PositionedNode) : String :=
   let isSelected := showHalo && pn.path == selectedPath
+  let hasFeed := selectedFeeds.contains pn.path
   let pathStr := formatNodePath pn.path
   let strokeW := if isSelected then "2.6" else "1.5"
-  let dashLeaf := if isTemplate && !isSelected then "stroke-dasharray=\"5,3\"" else ""
+  let dashLeaf := if (isTemplate || !hasFeed) && !isSelected then "stroke-dasharray=\"5,3\"" else ""
   let clickAttr :=
     if canSelect then s!"onclick=\"sendAction(\{kind:'selectNode', path:'{pathStr}'})\""
     else ""
@@ -262,7 +265,10 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
         | .orGate => ("OR", "#2563eb", 108, 82)
         | .notGate => ("NOT", "#7c3aed", 108, 82)
         | .afterGate d =>
-            let lbl := if isTemplate then "AFTER a delay" else s!"AFTER +{formatDuration d}"
+            let lbl :=
+              if isTemplate then "AFTER a delay"
+              else if !hasFeed then "AFTER +?"
+              else s!"AFTER +{formatDuration d}"
             (lbl, "#4338ca", 128, 104)
         | .thresholdGate k => (s!"{k} of {cs.length}", "#b45309", 108, 82)
       let borderCol :=
@@ -279,7 +285,10 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
   | .leaf atom =>
       match atom with
       | .sig oid _ =>
-          let rhs := if isTemplate then "any authority" else authorityKeyBadge oid
+          let rhs :=
+            if isTemplate then "any authority"
+            else if !hasFeed then "authority ?"
+            else authorityKeyBadge oid
           let borderCol := if isSelected then "#0f766e" else "#94a3b8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -289,7 +298,10 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             <text x=\"{pn.cx + 22}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#0f172a\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.5\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .time delta =>
-          let rhs := if isTemplate then "after a delay" else s!"Now + {formatDuration delta}"
+          let rhs :=
+            if isTemplate then "after a delay"
+            else if !hasFeed then "Now + ?"
+            else s!"Now + {formatDuration delta}"
           let borderCol := if isSelected then "#4338ca" else "#818cf8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -299,7 +311,10 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             <text x=\"{pn.cx + 22}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#1e1b4b\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.4\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .after _ d =>
-          let rhs := if isTemplate then "a delay" else s!"+{formatDuration d}"
+          let rhs :=
+            if isTemplate then "a delay"
+            else if !hasFeed then "+?"
+            else s!"+{formatDuration d}"
           let borderCol := if isSelected then "#4338ca" else "#818cf8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -309,7 +324,10 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             <text x=\"{pn.cx + 23}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#1e1b4b\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.2\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .snark a2 a1 a0 y =>
-          let rhs := if isTemplate then "a private code" else compactZkLabel zks a2 a1 a0 y
+          let rhs :=
+            if isTemplate then "a private code"
+            else if !hasFeed then "proof ?"
+            else compactZkLabel zks a2 a1 a0 y
           let borderCol := if isSelected then "#6542ad" else "#b3a1e0"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -321,6 +339,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
       | .pubWitness k t =>
           let rhs :=
             if isTemplate then "a code or answer"
+            else if !hasFeed then "proof ?"
             else compactPubWitnessLabel pws k t
           let borderCol := if isSelected then "#0e7490" else "#22d3ee"
           s!"<g {clsAttr} {clickAttr}>
@@ -333,6 +352,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
       | .kzg pid z y =>
           let rhs :=
             if isTemplate then "a hidden value"
+            else if !hasFeed then "? = ?"
             else if !editedPaths.contains pn.path then
               let lhs := formatCommLhs entries pid z
               s!"{lhs} = ?"
@@ -352,7 +372,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
 /-- Render a left-to-right schematic SVG circuit tree ending in the `Secret` lock box. -/
 def renderCanvasSvg (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
-    (editedPaths : List NodePath)
+    (selectedFeeds editedPaths : List NodePath)
     (isTemplate editable showHalo : Bool)
     (selectedPath : NodePath) (node : CanvasNode) : String :=
   let layout := computeLayout (fun _ ↦ .unknown) [] node
@@ -362,7 +382,8 @@ def renderCanvasSvg (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
   let nodesSvg :=
     String.intercalate "\n"
       (layout.nodes.map
-        (renderSvgNode oracles entries zks pws editedPaths isTemplate editable showHalo selectedPath))
+        (renderSvgNode oracles entries zks pws selectedFeeds editedPaths isTemplate editable
+          showHalo selectedPath))
   s!"<div class=\"svg-viewport\">
     <svg style=\"width:100%;max-width:{layout.width}px;height:auto;display:block;margin:0 auto;\" viewBox=\"0 0 {layout.width} {layout.height}\" xmlns=\"http://www.w3.org/2000/svg\">
       <defs>
@@ -769,15 +790,19 @@ def renderDurationUnitOptions (curUnit : String) : String :=
     let sel := if u == curUnit then "selected" else ""
     s!"<option value=\"{u}\" {sel}>{lbl}</option>"
 
-/-- Render Registered Authority (`pk₁..pk₃`) selector (signatures always sign the secret blob). -/
+/-- Render Registered Authority (`pk₁..pk₃`) selector (signatures always sign the secret blob).
+When `oid` is empty, shows a disabled placeholder so no authority is pre-selected by default. -/
 def renderAuthoritySigControls (oracles : List ExecOracleKey)
     (oidId onAuthJs oid : String) : String :=
   let signers := signerOracles oracles
+  let unchosen :=
+    if oid.isEmpty then "<option value=\"\" selected disabled>Choose authority...</option>"
+    else ""
   let authOpts := String.intercalate "" <| signers.map fun (o : ExecOracleKey) ↦
     let sel := if o.id == oid then "selected" else ""
     s!"<option value=\"{escapeHtml o.id}\" {sel}>{escapeHtml o.displayName}</option>"
   s!"<span style=\"font-size:12px;color:#64748b;font-weight:600;\">Authority:</span>
-     <select aria-label=\"Authority\" id=\"{oidId}\" class=\"select-sm\" onchange=\"{onAuthJs}\">{authOpts}</select>"
+     <select aria-label=\"Authority\" id=\"{oidId}\" class=\"select-sm\" onchange=\"{onAuthJs}\">{unchosen}{authOpts}</select>"
 
 /-- Composer for `Elapsed Time` (atomic `Now + Δ`) and `Relative Time` (composed `AFTER +Δ (Event)`). -/
 def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suffix : String)
@@ -786,6 +811,9 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
   let (dAmt, dUnit) := splitDurationForInput cleanD
   let unitOpts := renderDurationUnitOptions dUnit
   let isAtomicTimelock := s.activePolicyId == "timelock"
+  let hasDur := s.selectedFeedPaths.contains []
+  let durValAttr :=
+    if hasDur then s!"value=\"{dAmt}\"" else "value=\"\" placeholder=\"amount\""
   let savedNonTimeInsts := s.policyInstances.filter (fun i ↦ i.templateId != "timelock")
   let durPill := if isAtomicTimelock then "Elapsed Time" else "Relative Time"
   let durPrefix := if isAtomicTimelock then "Now +" else "After event +"
@@ -797,7 +825,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
           <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
             <span class=\"pill pill-info\">{durPill}</span>
             <span style=\"font-size:12.5px;font-weight:700;color:#4338ca;\">{durPrefix}</span>
-            <input aria-label=\"Waiting time\" id=\"elapsed-amt-{suffix}\" class=\"input-sm mono\" type=\"number\" min=\"1\" value=\"{dAmt}\" style=\"width:64px;\" onchange=\"submitElapsedDuration('{suffix}')\"/>
+            <input aria-label=\"Waiting time\" id=\"elapsed-amt-{suffix}\" class=\"input-sm mono\" type=\"number\" min=\"1\" {durValAttr} style=\"width:82px;\" onchange=\"submitElapsedDuration('{suffix}')\"/>
             <select aria-label=\"Unit of the waiting time\" id=\"elapsed-unit-{suffix}\" class=\"select-sm\" onchange=\"submitElapsedDuration('{suffix}')\">{unitOpts}</select>
           </div>
         </div>
@@ -805,6 +833,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
   if isAtomicTimelock then
     durationRowHtml
   else
+  let hasTrigFeed := s.selectedFeedPaths.contains [0] || s.selectedFeedPaths.contains [0, 0]
   let hasTrigVal := s.editedValuePaths.contains [0] || s.editedValuePaths.contains [0, 0]
   let eventRowHtml :=
     match targetCanvas with
@@ -829,50 +858,67 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                   renderAuthoritySigControls s.oracles
                     s!"elapsed-sig-{suffix}-oid"
                     s!"onElapsedSigAuthChange('{suffix}')"
-                    oid)
+                    (if hasTrigFeed then oid else ""))
             | .leaf (.kzg pid _ y) =>
+                let selPid := if hasTrigFeed then pid else ""
+                let unchosen :=
+                  if selPid.isEmpty then
+                    "<option value=\"\" selected disabled>Choose commitment...</option>"
+                  else ""
                 let polyOpts := String.intercalate "" <| s.kzgEntries.map fun e ↦
-                  let sel := if e.id == pid then "selected" else ""
+                  let sel := if e.id == selPid then "selected" else ""
                   s!"<option value=\"{escapeHtml e.id}\" {sel}>{escapeHtml e.displayName}</option>"
                 let valAttr :=
                   if hasTrigVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"type a value\""
                 ("data_check",
-                  s!"<select aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
+                  s!"<select aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                      <select aria-label=\"Comparison\" id=\"elapsed-krel-{suffix}\" class=\"select-sm mono\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">
                        <option value=\"eq\" selected>=</option>
                        <option value=\"neq\">≠</option>
                      </select>
                      <input aria-label=\"Value to compare with\" id=\"elapsed-ky-{suffix}\" class=\"input-sm mono\" type=\"text\" {valAttr} style=\"width:86px;\" onchange=\"submitElapsedKzg('{suffix}')\"/>")
             | .gate .notGate [.leaf (.kzg pid _ y)] =>
+                let selPid := if hasTrigFeed then pid else ""
+                let unchosen :=
+                  if selPid.isEmpty then
+                    "<option value=\"\" selected disabled>Choose commitment...</option>"
+                  else ""
                 let polyOpts := String.intercalate "" <| s.kzgEntries.map fun e ↦
-                  let sel := if e.id == pid then "selected" else ""
+                  let sel := if e.id == selPid then "selected" else ""
                   s!"<option value=\"{escapeHtml e.id}\" {sel}>{escapeHtml e.displayName}</option>"
                 let valAttr :=
                   if hasTrigVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"type a value\""
                 ("data_check",
-                  s!"<select aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
+                  s!"<select aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                      <select aria-label=\"Comparison\" id=\"elapsed-krel-{suffix}\" class=\"select-sm mono\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">
                        <option value=\"eq\">=</option>
                        <option value=\"neq\" selected>≠</option>
                      </select>
                      <input aria-label=\"Value to compare with\" id=\"elapsed-ky-{suffix}\" class=\"input-sm mono\" type=\"text\" {valAttr} style=\"width:86px;\" onchange=\"submitElapsedKzg('{suffix}')\"/>")
             | .leaf (.snark a2 a1 a0 y) =>
-                let curId := zkEntryId s.zkConstraints a2 a1 a0 y
+                let curId := if hasTrigFeed then zkEntryId s.zkConstraints a2 a1 a0 y else ""
+                let pl := if hasTrigFeed then "(unlisted statement)" else "Choose private proof..."
+                let mathHtml := if hasTrigFeed then mathInline (zkMathText a2 a1 a0 y) else ""
                 ("secret_proof",
-                  s!"<select aria-label=\"Private proof\" id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId}</select>
-                     {mathInline (zkMathText a2 a1 a0 y)}")
+                  s!"<select aria-label=\"Private proof\" id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId pl}</select>
+                     {mathHtml}")
             | .leaf (.pubWitness k t) =>
-                let curId := pwEntryId s.pubWitnessEntries k t
+                let curId := if hasTrigFeed then pwEntryId s.pubWitnessEntries k t else ""
+                let pl := if hasTrigFeed then k.describe t else "Choose public proof..."
+                let whatTxt :=
+                  if hasTrigFeed then pwPlainObject k t
+                  else "claim code or puzzle · met when its answer is published"
+                let mathHtml := if hasTrigFeed then mathInline (pwMathText k t) else ""
                 ("pub_witness",
-                  s!"<select aria-label=\"Public proof\" id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
-                     <span class=\"cond-what\">{escapeHtml (pwPlainObject k t)}</span>
-                     {mathInline (pwMathText k t)}")
+                  s!"<select aria-label=\"Public proof\" id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId pl}</select>
+                     <span class=\"cond-what\">{escapeHtml whatTxt}</span>
+                     {mathHtml}")
             | _ =>
                 ("single_sig",
                   renderAuthoritySigControls s.oracles
                     s!"elapsed-sig-{suffix}-oid"
                     s!"onElapsedSigAuthChange('{suffix}')"
-                    "pk1")
+                    "")
         let sSig := if curKind == "single_sig" then "selected" else ""
         let sKzg := if curKind == "data_check" then "selected" else ""
         let sZk := if curKind == "secret_proof" then "selected" else ""
@@ -922,12 +968,15 @@ def renderInstanceLeafRows (s : EditorState) : String :=
     let aPathStr := formatNodePath aPath
     let (aAmt, aUnit) := splitDurationForInput delta
     let aUnitOpts := renderDurationUnitOptions aUnit
+    let hasAfterDur := s.selectedFeedPaths.contains aPath
+    let aValAttr :=
+      if hasAfterDur then s!"value=\"{aAmt}\"" else "value=\"\" placeholder=\"amount\""
     s!"<div class=\"param-row\">
       <div class=\"param-row-top\">
         <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
           <span class=\"pill pill-info\">Relative Time</span>
           <span style=\"font-size:12.5px;font-weight:600;color:#4338ca;\">After event +</span>
-          <input aria-label=\"Waiting time\" id=\"inst-after-amt-{aIdx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" value=\"{aAmt}\" style=\"width:64px;\" onchange=\"submitInstAfter('{aPathStr}', {aIdx})\"/>
+          <input aria-label=\"Waiting time\" id=\"inst-after-amt-{aIdx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" {aValAttr} style=\"width:82px;\" onchange=\"submitInstAfter('{aPathStr}', {aIdx})\"/>
           <select aria-label=\"Unit of the waiting time\" id=\"inst-after-unit-{aIdx}\" class=\"select-sm\" onchange=\"submitInstAfter('{aPathStr}', {aIdx})\">{aUnitOpts}</select>
         </div>
       </div>
@@ -935,6 +984,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
   let leafPaths := s.canvas.collectLeafPaths
   let leafRows := List.zipIdx leafPaths |>.map fun ((path, atom), idx) ↦
     let pathStr := formatNodePath path
+    let hasFeed := s.selectedFeedPaths.contains path
     let underAfter := s.canvas.isUnderAfterGate path
     let underNot :=
       match if !path.isEmpty then s.canvas.nodeAt? path.dropLast else none with
@@ -953,7 +1003,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           renderAuthoritySigControls s.oracles
             s!"inst-oid-{idx}"
             s!"onInstSigAuthChange('{pathStr}', {idx})"
-            oid
+            (if hasFeed then oid else "")
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
@@ -967,12 +1017,14 @@ def renderInstanceLeafRows (s : EditorState) : String :=
     | .time delta =>
         let (tAmt, tUnit) := splitDurationForInput delta
         let unitOpts := renderDurationUnitOptions tUnit
+        let tValAttr :=
+          if hasFeed then s!"value=\"{tAmt}\"" else "value=\"\" placeholder=\"amount\""
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               <span class=\"pill pill-info\" data-tip=\"Met when the clock reaches this time, counted from the moment of locking\">Elapsed Time</span>
               <span style=\"font-size:12.5px;font-weight:600;color:#334155;\">Now +</span>
-              <input aria-label=\"Time from now\" id=\"inst-tamt-{idx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" value=\"{tAmt}\" style=\"width:64px;\" onchange=\"submitInstTimeOffset('{pathStr}', {idx})\"/>
+              <input aria-label=\"Time from now\" id=\"inst-tamt-{idx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" {tValAttr} style=\"width:82px;\" onchange=\"submitInstTimeOffset('{pathStr}', {idx})\"/>
               <select aria-label=\"Unit of time\" id=\"inst-tunit-{idx}\" class=\"select-sm\" onchange=\"submitInstTimeOffset('{pathStr}', {idx})\">{unitOpts}</select>
             </div>
           </div>
@@ -987,11 +1039,16 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         let isNeg := underNot
         let relSym := if isNeg then "≠" else "="
         let hasVal := s.editedValuePaths.contains path
+        let selPid := if hasFeed then pid else ""
+        let unchosen :=
+          if selPid.isEmpty then
+            "<option value=\"\" selected disabled>Choose commitment...</option>"
+          else ""
         let valAttr :=
           if hasVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"type a value\""
         let curEntry := (s.kzgEntries.find? (·.id == pid)).getD (s.kzgEntries.headD default)
         let polyOpts := String.intercalate "" <| s.kzgEntries.map fun (e : ExecKzgEntry) ↦
-          let sel := if e.id == pid then "selected" else ""
+          let sel := if e.id == selPid then "selected" else ""
           s!"<option value=\"{escapeHtml e.id}\" {sel}>{escapeHtml e.displayName}</option>"
         let isAtomicCommRoot :=
           s.activePolicyId == "data_check" &&
@@ -1000,7 +1057,9 @@ def renderInstanceLeafRows (s : EditorState) : String :=
                 match s.canvas with
                 | .gate .notGate [.leaf (.kzg _ _ _)] => true
                 | _ => false))
-        let badge := renderRecordMatchBadge s.kzgEntries s.bulletin pid z y isNeg hasVal
+        let badge :=
+          if hasFeed then renderRecordMatchBadge s.kzgEntries s.bulletin pid z y isNeg hasVal
+          else ""
         if isAtomicCommRoot then
           let eqSel := if !isNeg then "selected" else ""
           let neqSel := if isNeg then "selected" else ""
@@ -1011,7 +1070,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             <div class=\"param-row-top\">
               <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
                 <span class=\"pill pill-com\" data-tip=\"{escapeHtml commitmentTip}\">Commitment Match</span>
-                <select aria-label=\"Commitment\" id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onAtomicCommFeedChange(false, {idx})\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
+                <select aria-label=\"Commitment\" id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onAtomicCommFeedChange(false, {idx})\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                 <select aria-label=\"Comparison\" id=\"inst-krel-{idx}\" class=\"select-sm mono\" onchange=\"onAtomicCommRelChange({idx})\">
                   <option value=\"eq\" {eqSel}>=</option>
                   <option value=\"neq\" {neqSel}>≠</option>
@@ -1024,7 +1083,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           </div>"
         else
           let fieldSelHtml :=
-            if curEntry.tableEntries.length ≤ 1 then
+            if !hasFeed || curEntry.tableEntries.length ≤ 1 then
               s!"<input id=\"inst-kz-{idx}\" type=\"hidden\" value=\"0\"/>"
             else
               let fieldOpts := String.intercalate "" <|
@@ -1041,7 +1100,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
                 <span class=\"pill pill-com\" data-tip=\"{escapeHtml commitmentTip}\">Commitment Match</span>
                 {trigSel}
-                <select aria-label=\"Commitment\" id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onInstKzgFeedChange('{pathStr}', {idx})\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
+                <select aria-label=\"Commitment\" id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onInstKzgFeedChange('{pathStr}', {idx})\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                 {fieldSelHtml}
                 <span class=\"mono\" style=\"font-weight:700;\">{relSym}</span>
                 <input aria-label=\"Value to compare with\" id=\"inst-ky-{idx}\" class=\"input-sm mono\" type=\"text\" {valAttr} style=\"width:92px;\" onchange=\"submitInstKzg('{pathStr}', {idx})\"/>
@@ -1051,8 +1110,10 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             {newCommHtml}
           </div>"
     | .snark a2 a1 a0 y =>
-        let curId := zkEntryId s.zkConstraints a2 a1 a0 y
-        let badge := renderPrivateProofBadge s.bulletin a2 a1 a0 y
+        let curId := if hasFeed then zkEntryId s.zkConstraints a2 a1 a0 y else ""
+        let pl := if hasFeed then "(unlisted statement)" else "Choose private proof..."
+        let badge := if hasFeed then renderPrivateProofBadge s.bulletin a2 a1 a0 y else ""
+        let mathHtml := if hasFeed then mathInline (zkMathText a2 a1 a0 y) else ""
         let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "snark"
         let newZkHtml :=
           renderNewZkConstraintDrawer s!"inst-newzk-box-{idx}" s!"inst-newzk-{idx}"
@@ -1063,16 +1124,22 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               {notTag}
               <span class=\"pill pill-code\" data-tip=\"{escapeHtml privateCodeTip}\">Private Proof</span>
               {trigSel}
-              <select aria-label=\"Private proof\" id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
-              {mathInline (zkMathText a2 a1 a0 y)}
+              <select aria-label=\"Private proof\" id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId pl}</select>
+              {mathHtml}
             </div>
             {badge}
           </div>
           {newZkHtml}
         </div>"
     | .pubWitness k t =>
-        let curId := pwEntryId s.pubWitnessEntries k t
-        let badge := renderPubWitnessBadge s.bulletin s.revealedWitnesses k t
+        let curId := if hasFeed then pwEntryId s.pubWitnessEntries k t else ""
+        let pl := if hasFeed then k.describe t else "Choose public proof..."
+        let badge :=
+          if hasFeed then renderPubWitnessBadge s.bulletin s.revealedWitnesses k t else ""
+        let whatTxt :=
+          if hasFeed then pwPlainObject k t
+          else "claim code or puzzle · met when its answer is published"
+        let mathHtml := if hasFeed then mathInline (pwMathText k t) else ""
         let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "pub"
         let newPwHtml :=
           renderNewPubWitnessDrawer s!"inst-newpw-box-{idx}" s!"inst-newpw-{idx}"
@@ -1083,9 +1150,9 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               {notTag}
               <span class=\"pill pill-wit\" data-tip=\"{escapeHtml (publicWitnessTip k)}\">Public Proof</span>
               {trigSel}
-              <select aria-label=\"Public proof\" id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
-              <span class=\"cond-what\">{escapeHtml (pwPlainObject k t)}</span>
-              {mathInline (pwMathText k t)}
+              <select aria-label=\"Public proof\" id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId pl}</select>
+              <span class=\"cond-what\">{escapeHtml whatTxt}</span>
+              {mathHtml}
             </div>
             {badge}
           </div>
@@ -1112,9 +1179,13 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
     match a with
     | .kzg pid _ _ => some (p, pid)
     | _ => none
-  match kzgLeaves.head? with
+  let targetOpt :=
+    (kzgLeaves.find? (fun (p, _) ↦ !s.selectedFeedPaths.contains p)).orElse
+      (fun () ↦ kzgLeaves.head?)
+  match targetOpt with
   | none => ""
   | some (firstPath, activePid) =>
+      let hasFeed := s.selectedFeedPaths.contains firstPath
       let pathStr := formatNodePath firstPath
       let isElapsed := s.activePolicyId == "relative_time"
       let isAtomicComm :=
@@ -1129,7 +1200,7 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
         | .gate .notGate [.leaf (.kzg _ _ _)] => "true"
         | _ => "false"
       let cards := String.intercalate "\n" <| s.kzgEntries.map fun e ↦
-        let isSel := e.id == activePid
+        let isSel := hasFeed && e.id == activePid
         let borderStyle :=
           if isSel then "border:1.5px solid #0284c7;background:#f0f9ff;"
           else "border:1px solid #cbd5e1;background:#ffffff;"
@@ -1176,14 +1247,18 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
     match a with
     | .snark a2 a1 a0 y => some (p, a2, a1, a0, y)
     | _ => none
-  match zkLeaves.head? with
+  let targetOpt :=
+    (zkLeaves.find? (fun (p, _, _, _, _) ↦ !s.selectedFeedPaths.contains p)).orElse
+      (fun () ↦ zkLeaves.head?)
+  match targetOpt with
   | none => ""
   | some (firstPath, curA2, curA1, curA0, curY) =>
+      let hasFeed := s.selectedFeedPaths.contains firstPath
       let pathStr := formatNodePath firstPath
       let isElapsed := s.activePolicyId == "relative_time"
       let cards := String.intercalate "\n" <| s.zkConstraints.map fun t ↦
         let isSel :=
-          t.a2 == curA2 && t.a1 == curA1 && t.a0 == curA0 && t.sampleY == curY
+          hasFeed && t.a2 == curA2 && t.a1 == curA1 && t.a0 == curA0 && t.sampleY == curY
         let borderStyle :=
           if isSel then "border:1.5px solid #6542ad;background:#f7f5fd;"
           else "border:1px solid #cbd5e1;background:#ffffff;"
@@ -1224,13 +1299,17 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
     match a with
     | .pubWitness k t => some (p, k, t)
     | _ => none
-  match pwLeaves.head? with
+  let targetOpt :=
+    (pwLeaves.find? (fun (p, _, _) ↦ !s.selectedFeedPaths.contains p)).orElse
+      (fun () ↦ pwLeaves.head?)
+  match targetOpt with
   | none => ""
   | some (firstPath, curK, curT) =>
+      let hasFeed := s.selectedFeedPaths.contains firstPath
       let pathStr := formatNodePath firstPath
       let isElapsed := s.activePolicyId == "relative_time"
       let cards := String.intercalate "\n" <| s.pubWitnessEntries.map fun p ↦
-        let isSel := p.kind == curK && p.target == curT
+        let isSel := hasFeed && p.kind == curK && p.target == curT
         let borderStyle :=
           if isSel then "border:1.5px solid #0e7490;background:#ecfeff;"
           else "border:1px solid #cbd5e1;background:#ffffff;"
@@ -1266,6 +1345,297 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
         </div>
       </div>"
 
+/-- Symbolic key name for an authority inside a policy formula (`"pk1"` → `"pk₁"`). -/
+def oracleMathSym : OracleId → String
+  | "pk1" => "pk₁"
+  | "pk2" => "pk₂"
+  | "pk3" => "pk₃"
+  | other => other
+
+/-- Peel a root leaf or unary `NOT` chain down to `(leafPath, negated, atom)` when the canvas
+consists of a single atomic condition. -/
+def peelRootAtom : NodePath → Bool → CanvasNode → Option (NodePath × Bool × EventAtom)
+  | path, neg, .leaf a => some (path, neg, a)
+  | path, neg, .gate .notGate [c] => peelRootAtom (path ++ [0]) (!neg) c
+  | _, _, _ => none
+
+/-- Natural-language clause for a single design-time `EventAtom` at `path` on `Lock Secret`.
+Respects `s.selectedFeedPaths` and `s.editedValuePaths` (printing generic role phrases until an
+entity/entry/duration/value is chosen), treats `.time d` as a relative lock-time duration rather
+than a Unix epoch, and uses role placeholders when `isSchematic` (`Edit Structure`) is active. -/
+def canvasAtomClause (s : EditorState) (isSchematic : Bool) (path : NodePath)
+    (negated : Bool) : EventAtom → String
+  | .sig oid tag =>
+      let unchosen := isSchematic || !s.selectedFeedPaths.contains path
+      if unchosen then
+        if !negated then "a chosen authority signs" else "a chosen authority declines"
+      else
+        let who := plainAuthorityOf s.oracles oid
+        let topic := if tag == blobScopeTag || tag.isEmpty then "" else s!" “{tag}”"
+        if !negated then s!"{who} signs{topic}" else s!"{who} declines{topic}"
+  | .time d =>
+      let unchosen := isSchematic || !s.selectedFeedPaths.contains path
+      if unchosen then
+        if !negated then "a waiting period passes" else "fewer than the waiting period have passed"
+      else
+        if !negated then s!"{formatDuration d} pass"
+        else s!"fewer than {formatDuration d} have passed"
+  | .kzg pid z y =>
+      let unchosenFeed := isSchematic || !s.selectedFeedPaths.contains path
+      if unchosenFeed then
+        if !negated then "a chosen commitment equals a chosen value"
+        else "a chosen commitment differs from a chosen value"
+      else
+        let name := recordDisplayName s.kzgEntries pid
+        let lhs := if z == 0 then name else s!"{name} (value {z + 1})"
+        let valStr := if s.editedValuePaths.contains path then toString y else "a chosen value"
+        if !negated then s!"{lhs} is opened and equals {valStr}"
+        else s!"{lhs} is opened and differs from {valStr}"
+  | .snark a2 a1 a0 y =>
+      let unchosen := isSchematic || !s.selectedFeedPaths.contains path
+      if unchosen then
+        if !negated then "a chosen private code is proven"
+        else "a chosen private code is proved wrong"
+      else
+        let title := statementTitle s.zkConstraints s.pubWitnessEntries (.snark a2 a1 a0 y)
+        if !negated then s!"{title} is proven" else s!"{title} is proved wrong"
+  | .pubWitness k t =>
+      let unchosen := isSchematic || !s.selectedFeedPaths.contains path
+      if unchosen then
+        if !negated then "a chosen public proof is published"
+        else "a chosen puzzle has no answer"
+      else
+        let title := statementTitle s.zkConstraints s.pubWitnessEntries (.pubWitness k t)
+        if negated then s!"{title} is shown to have no answer"
+        else if k == .hashLock then s!"{title} is revealed"
+        else s!"{title} is solved"
+  | .after anchor d =>
+      let inner := canvasAtomClause s isSchematic path negated anchor
+      if isSchematic || !s.selectedFeedPaths.contains path then
+        s!"{inner}, then a waiting period passes"
+      else
+        s!"{inner}, then {formatDuration d} pass"
+
+mutual
+
+/-- Recursive natural-language clause grammar over a design-time `CanvasNode`, propagating `NOT`
+by De Morgan while tracking each leaf's `NodePath` for `selectedFeedPaths` and `editedValuePaths`. -/
+def canvasClause (s : EditorState) (isSchematic : Bool) (path : NodePath)
+    (negated nested : Bool) : CanvasNode → String
+  | .leaf atom => canvasAtomClause s isSchematic path negated atom
+  | .gate .notGate [c] => canvasClause s isSchematic (path ++ [0]) (!negated) nested c
+  | .gate .notGate cs =>
+      plainGroup nested " and " (canvasClauseList s isSchematic path (!negated) 0 cs)
+  | .gate (.afterGate d) [c] =>
+      let inner := canvasClause s isSchematic (path ++ [0]) negated false c
+      let unchosenDur := isSchematic || !s.selectedFeedPaths.contains path
+      let body :=
+        if unchosenDur then s!"{inner}, then a waiting period passes"
+        else s!"{inner}, then {formatDuration d} pass"
+      if nested then s!"({body})" else body
+  | .gate (.afterGate d) cs =>
+      let inner := plainGroup false " and " (canvasClauseList s isSchematic path negated 0 cs)
+      let unchosenDur := isSchematic || !s.selectedFeedPaths.contains path
+      let body :=
+        if unchosenDur then s!"{inner}, then a waiting period passes"
+        else s!"{inner}, then {formatDuration d} pass"
+      if nested then s!"({body})" else body
+  | .gate .andGate cs =>
+      let sep := if negated then " or " else " and "
+      plainGroup nested sep (canvasClauseList s isSchematic path negated 0 cs)
+  | .gate .orGate cs =>
+      let sep := if negated then " and " else " or "
+      plainGroup nested sep (canvasClauseList s isSchematic path negated 0 cs)
+  | .gate (.thresholdGate k) cs =>
+      let kEff := if negated then cs.length + 1 - k else k
+      let body :=
+        s!"at least {kEff} of: " ++
+          String.intercalate "; " (canvasClauseList s isSchematic path negated 0 cs)
+      if nested then s!"({body})" else body
+
+/-- Structural helper mapping `canvasClause` across indexed gate children. -/
+def canvasClauseList (s : EditorState) (isSchematic : Bool) (parentPath : NodePath)
+    (negated : Bool) (idx : Nat) : List CanvasNode → List String
+  | [] => []
+  | c :: cs =>
+      canvasClause s isSchematic (parentPath ++ [idx]) negated true c ::
+        canvasClauseList s isSchematic parentPath negated (idx + 1) cs
+
+end
+
+/-- 1-2 phrase natural-language description of what the active policy on `Lock Secret` asks for:
+generic sentences when parameters are unchosen (or in `Edit Structure`), concrete sentences once
+selected, and the recursive `canvasClause` grammar for composed (`AND` / `OR` / `NOT` / `k-of-n`)
+policies. -/
+def renderPolicyHeadProse (s : EditorState) : String :=
+  let isSchematic := s.structureMode
+  match peelRootAtom [] false s.canvas with
+  | some (leafPath, negated, atom) =>
+      let unchosen := isSchematic || !s.selectedFeedPaths.contains leafPath
+      match atom with
+      | .sig oid tag =>
+          if unchosen then
+            if !negated then "Opens when a chosen authority signs for this secret."
+            else "Opens when a chosen authority declines for this secret."
+          else
+            let who := plainAuthorityOf s.oracles oid
+            let what :=
+              if tag == blobScopeTag || tag.isEmpty then "for this secret" else s!"“{tag}”"
+            if !negated then s!"Opens when {who} signs {what}."
+            else s!"Opens when {who} declines {what}."
+      | .time d =>
+          if unchosen then
+            "Opens once a chosen waiting period has passed since locking."
+          else
+            let span := formatDurationLong d
+            let aux :=
+              if span == "1d" || span == "1h" || span == "1m" || span == "1s" then "has"
+              else "have"
+            s!"Opens once {span} {aux} passed since locking."
+      | .kzg pid z y =>
+          let rel := if !negated then "equals" else "differs from"
+          if unchosen then
+            s!"Opens when a chosen commitment on the Commitments Chain is opened and {rel} a chosen value."
+          else
+            let name := recordDisplayName s.kzgEntries pid
+            let lhs := if z == 0 then name else s!"{name} (value {z + 1})"
+            let valStr :=
+              if s.editedValuePaths.contains leafPath then toString y else "a chosen value"
+            s!"Opens when {lhs} is opened on the Commitments Chain and {rel} {valStr}."
+      | .snark a2 a1 a0 y =>
+          if unchosen then
+            "Opens when a holder proves knowledge of a chosen private code without revealing it."
+          else
+            let title := statementTitle s.zkConstraints s.pubWitnessEntries (.snark a2 a1 a0 y)
+            if !negated then
+              s!"Opens when a holder proves knowledge of {title} without revealing the code."
+            else
+              s!"Opens when {title} is proved wrong."
+      | .pubWitness k t =>
+          if unchosen then
+            "Opens when a chosen claim code or puzzle solution is published on the Public Proofs Chain."
+          else
+            let title := statementTitle s.zkConstraints s.pubWitnessEntries (.pubWitness k t)
+            if negated then s!"Opens when {title} is shown to have no answer."
+            else if k == .hashLock then
+              s!"Opens when the code for {title} is published on the Public Proofs Chain."
+            else
+              s!"Opens when a valid solution for {title} is published on the Public Proofs Chain."
+      | .after anchor d =>
+          if isSchematic then
+            "Opens a chosen waiting period after the trigger condition is met."
+          else
+            let trig := canvasAtomClause s false leafPath negated anchor
+            let span :=
+              if s.selectedFeedPaths.contains leafPath then formatDurationLong d
+              else "a chosen waiting period"
+            s!"Opens {span} after {trig}."
+  | none =>
+      match s.canvas with
+      | .gate (.afterGate d) [c] =>
+          if isSchematic then
+            "Opens a chosen waiting period after the trigger condition is met."
+          else
+            let trig := canvasClause s false [0] false false c
+            let span :=
+              if s.selectedFeedPaths.contains [] then formatDurationLong d
+              else "a chosen waiting period"
+            s!"Opens {span} after {trig}."
+      | _ =>
+          s!"Opens when {canvasClause s isSchematic [] false false s.canvas}."
+
+/-- Symbolic formula for a single design-time `EventAtom` at `path` (shown under `Show math`). -/
+def canvasAtomFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) :
+    EventAtom → String
+  | .sig oid tag =>
+      if isSchematic then "sig(pk, @blob)"
+      else if !s.selectedFeedPaths.contains path then "sig(?, @blob)"
+      else
+        let scope := if tag == blobScopeTag || tag.isEmpty then "@blob" else s!"“{tag}”"
+        s!"sig({oracleMathSym oid}, {scope})"
+  | .time d =>
+      if isSchematic then "time(t₀ + Δ)"
+      else if !s.selectedFeedPaths.contains path then "time(t₀ + ?)"
+      else s!"time(t₀ + {formatDuration d})"
+  | .kzg pid z y =>
+      if isSchematic then "commit(C) = y"
+      else if !s.selectedFeedPaths.contains path then "commit(?) = ?"
+      else
+        let lhs := formatCommLhs s.kzgEntries pid z
+        let rhs := if s.editedValuePaths.contains path then toString y else "?"
+        s!"commit({lhs}) = {rhs}"
+  | .snark a2 a1 a0 _ =>
+      if isSchematic then "zkProof(P(w)·G = Y)"
+      else if !s.selectedFeedPaths.contains path then "zkProof(P(w)·G = ?)"
+      else s!"zkProof(({formatQuadPoly "w" a2 a1 a0})·G = Y)"
+  | .pubWitness k t =>
+      if isSchematic then "pubProof(R, y)"
+      else if !s.selectedFeedPaths.contains path then "pubProof(R, ?)"
+      else
+        match k with
+        | .hashLock => "hashLock(SHA-256(code) = y)"
+        | .factor => s!"factor(w | {t})"
+        | .discreteLog => s!"dlog(5^w ≡ {t % 65537} mod 65537)"
+        | .hashMod => s!"hashTag(SHA-256(w) ≡ {t % 1000} mod 1000)"
+        | .powNonce => s!"pow(SHA-256({t} ‖ w) < 2^247)"
+  | .after anchor d =>
+      let inner := canvasAtomFormula s isSchematic path anchor
+      if isSchematic then s!"AFTER[+Δ]({inner})"
+      else if !s.selectedFeedPaths.contains path then s!"AFTER[+?]({inner})"
+      else s!"AFTER[+{formatDuration d}]({inner})"
+
+mutual
+
+/-- Recursive symbolic logical formula (`¬`, `∧`, `∨`, `AFTER`, `Thresh`) over `CanvasNode`. -/
+def canvasFormulaAux (s : EditorState) (isSchematic : Bool) (path : NodePath)
+    (nested : Bool) : CanvasNode → String
+  | .leaf a => canvasAtomFormula s isSchematic path a
+  | .gate .notGate [.leaf (.kzg pid z y)] =>
+      let cPath := path ++ [0]
+      if isSchematic then "commit(C) ≠ y"
+      else if !s.selectedFeedPaths.contains cPath then "commit(?) ≠ ?"
+      else
+        let lhs := formatCommLhs s.kzgEntries pid z
+        let rhs := if s.editedValuePaths.contains cPath then toString y else "?"
+        s!"commit({lhs}) ≠ {rhs}"
+  | .gate .notGate [.leaf a] =>
+      s!"¬{canvasAtomFormula s isSchematic (path ++ [0]) a}"
+  | .gate .notGate [c] =>
+      s!"¬({canvasFormulaAux s isSchematic (path ++ [0]) false c})"
+  | .gate .notGate cs =>
+      s!"¬({plainGroup false " ∧ " (canvasFormulaList s isSchematic path 0 cs)})"
+  | .gate (.afterGate d) [c] =>
+      let inner := canvasFormulaAux s isSchematic (path ++ [0]) false c
+      if isSchematic then s!"AFTER[+Δ]({inner})"
+      else if !s.selectedFeedPaths.contains path then s!"AFTER[+?]({inner})"
+      else s!"AFTER[+{formatDuration d}]({inner})"
+  | .gate (.afterGate d) cs =>
+      let inner := plainGroup false " ∧ " (canvasFormulaList s isSchematic path 0 cs)
+      if isSchematic then s!"AFTER[+Δ]({inner})"
+      else if !s.selectedFeedPaths.contains path then s!"AFTER[+?]({inner})"
+      else s!"AFTER[+{formatDuration d}]({inner})"
+  | .gate .andGate cs =>
+      plainGroup nested " ∧ " (canvasFormulaList s isSchematic path 0 cs)
+  | .gate .orGate cs =>
+      plainGroup nested " ∨ " (canvasFormulaList s isSchematic path 0 cs)
+  | .gate (.thresholdGate k) cs =>
+      s!"Thresh[{k}/{cs.length}](" ++
+        String.intercalate ", " (canvasFormulaList s isSchematic path 0 cs) ++ ")"
+
+/-- Structural helper mapping `canvasFormulaAux` across indexed gate children. -/
+def canvasFormulaList (s : EditorState) (isSchematic : Bool) (parentPath : NodePath)
+    (idx : Nat) : List CanvasNode → List String
+  | [] => []
+  | c :: cs =>
+      canvasFormulaAux s isSchematic (parentPath ++ [idx]) true c ::
+        canvasFormulaList s isSchematic parentPath (idx + 1) cs
+
+end
+
+/-- Symbolic logical formula for the active policy header on `Lock Secret` (`Show math`). -/
+def renderPolicyHeadFormula (s : EditorState) : String :=
+  canvasFormulaAux s s.structureMode [] false s.canvas
+
 /-- Render Panel 1: `Lock Secret` — merges `Policy Templates` + on-the-fly `Policy` editor on top
 with the `Lock Secret` box directly below (no separate instance list or save-instance clutter). -/
 def renderLockSecretPage (s : EditorState) : String :=
@@ -1291,6 +1661,10 @@ def renderLockSecretPage (s : EditorState) : String :=
       </div>
       <div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
         <button type=\"button\" class=\"{structBtnCls}\" onclick=\"sendAction(\{kind:'toggleStructureMode'})\">{structBtnLbl}</button>
+      </div>
+      <div class=\"policy-head-desc\">
+        <div>{escapeHtml (renderPolicyHeadProse s)}</div>
+        {mathLine (escapeHtml (renderPolicyHeadFormula s))}
       </div>
     </div>"
   -- The chain pickers always sit below the rows they feed.
@@ -1352,7 +1726,7 @@ def renderLockSecretPage (s : EditorState) : String :=
     <div style=\"display:flex;flex-direction:column;gap:16px;\">
       <div class=\"card\">
         {headHtml}
-        {renderCanvasSvg s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.editedValuePaths showSchematic s.structureMode s.structureMode s.selectedPath s.canvas}
+        {renderCanvasSvg s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.selectedFeedPaths s.editedValuePaths showSchematic s.structureMode s.structureMode s.selectedPath s.canvas}
         {renderStructureToolbar s}
         {instPanelHtml}
       </div>

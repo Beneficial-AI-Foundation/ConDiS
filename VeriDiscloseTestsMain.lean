@@ -425,10 +425,14 @@ def main : IO Unit := do
   -- Concrete live template view vs. Edit Structure schematic view + zero pre-reveal KZG leakage + blank target inputs
   let stLiveSwap := initialEditorState.update (.selectSavedPolicy "htlc_swap")
   let htmlLiveSwap := renderFullStudioPage stLiveSwap
+  let htmlLiveSwapPicked :=
+    renderFullStudioPage (stLiveSwap.update (.updateInstanceLeaf [0, 1] defaultPwAtom))
   let stStructSwap := stLiveSwap.update .toggleStructureMode
   let htmlStructSwap := renderFullStudioPage stStructSwap
   let stPureComm := initialEditorState.update (.selectSavedPolicy "data_check")
   let htmlPureComm := renderFullStudioPage stPureComm
+  let htmlPickTrial :=
+    renderFullStudioPage (stPureComm.update (.setCommitmentMatch false "trial" 0 false))
   let stSwitchExam := stPureComm.update (.setCommitmentMatch false "exam" 0 false)
   let htmlSwitchExam := renderFullStudioPage stSwitchExam
   let stTypedExam := stSwitchExam.update (.setCommitmentMatch true "exam" 42 false)
@@ -447,13 +451,17 @@ def main : IO Unit := do
   let htmlPurePw := renderFullStudioPage stPurePw
   let stPureDms := initialEditorState.update (.selectSavedPolicy "dead_man_switch")
   let htmlPureDms := renderFullStudioPage stPureDms
-  assertCond "Lock Secret leaves target inputs blank until edited, derives Public Proofs & Private Proofs cleanly, and leaks zero values"
-    ((htmlLiveSwap.splitOn "Swap code").length ≥ 2 &&
+  let htmlPickedDms := renderFullStudioPage (stPureDms.update (.updateInstanceAfter [0] 21600))
+  assertCond "Lock Secret leaves parameters unselected until chosen, derives Public Proofs & Private Proofs cleanly, and leaks zero values"
+    ((htmlLiveSwap.splitOn ">proof ?</text>").length ≥ 2 &&
+      (htmlLiveSwapPicked.splitOn "Swap code").length ≥ 2 &&
       (htmlLiveSwap.splitOn ">Public Proofs Chain (").length ≥ 2 &&
       (htmlLiveSwap.splitOn "inst-pwtgt-").length == 1 &&
       (htmlStructSwap.splitOn ">a code or answer</text>").length ≥ 2 &&
       (htmlStructSwap.splitOn ">after a delay</text>").length ≥ 2 &&
-      (htmlPureComm.splitOn "Trial = ?").length ≥ 2 &&
+      (htmlPureComm.splitOn ">? = ?</text>").length ≥ 2 &&
+      (htmlPureComm.splitOn "Choose commitment...").length ≥ 2 &&
+      (htmlPickTrial.splitOn "Trial = ?").length ≥ 2 &&
       (htmlSwitchExam.splitOn "Contest = ?").length ≥ 2 &&
       (htmlSwitchExam.splitOn "value=\"42\"").length == 1 &&
       (htmlTypedExam.splitOn "Contest = 42").length ≥ 2 &&
@@ -467,7 +475,8 @@ def main : IO Unit := do
       (htmlPureComm.splitOn "Saved Instances:").length == 1 &&
       (htmlPureComm.splitOn "Elapsed Time").length ≥ 2 &&
       (htmlPureComm.splitOn "Relative Time").length ≥ 2 &&
-      (htmlPureDms.splitOn "AFTER +6h").length ≥ 2 &&
+      (htmlPureDms.splitOn "AFTER +?").length ≥ 2 &&
+      (htmlPickedDms.splitOn "AFTER +6h").length ≥ 2 &&
       (htmlSelBezout.splitOn "[sealed]").length == 1 &&
       (htmlSelBezout.splitOn "Sealed").length == 1 &&
       (htmlSelBezout.splitOn "+ New commitment").length ≥ 2 &&
@@ -602,7 +611,9 @@ def main : IO Unit := do
 
   -- 12. Per-Secret `blobId` Signature Binding (`@blob`) + Key-Only `SIGN` → `Secret` Lock Box!
   let stSigLive := initialEditorState.update (.selectSavedPolicy "single_sig")
-  let htmlBoardSig := renderFullStudioPage stSigLive
+  let htmlUnpickedSig := renderFullStudioPage stSigLive
+  let htmlBoardSig :=
+    renderFullStudioPage (stSigLive.update (.updateInstanceLeaf [] (.sig "pk1" blobScopeTag)))
   let htmlStructSig := renderFullStudioPage (stSigLive.update .toggleStructureMode)
   let stVaultA := ([
     UIAction.selectSavedPolicy "single_sig",
@@ -630,6 +641,8 @@ def main : IO Unit := do
   let entryBeta2 := (stAfterBetaSig.ledger.find? (·.secretName == "Vault Beta")).getD default
   assertCond "Single Signature on-the-fly, key-only SIGN → Secret lock box SVG, and per-secret replay isolation"
     ((htmlStructSig.splitOn ">any authority</text>").length ≥ 2 &&
+      (htmlUnpickedSig.splitOn ">authority ?</text>").length ≥ 2 &&
+      (htmlUnpickedSig.splitOn "Choose authority...").length ≥ 2 &&
       (htmlBoardSig.splitOn "data-tip=\"Secret\"").length ≥ 2 &&
       (htmlBoardSig.splitOn "inst-preset-").length == 1 &&
       (htmlBoardSig.splitOn "Signs:").length == 1 &&
@@ -1030,7 +1043,15 @@ def main : IO Unit := do
   -- Signatures Chain. Signing and declining happen there: one entry per signature that a secret
   -- asks for. Escrow with Timeout needs a decline, then the deadline.
   let stEsc0 := initialEditorState.update (.selectSavedPolicy "escrow_timeout")
-  let stEsc1 ← applyClientRequestIO stEsc0
+  let stEscUnset ← applyClientRequestIO stEsc0
+    "{\"kind\":\"sealSecret\",\"secretName\":\"Escrow Key\",\"secret\":\"ESCROW-PAYLOAD\"}"
+  let stEscReady := ([
+    UIAction.updateInstanceLeaf [0, 0] (.sig "pk1" blobScopeTag),
+    UIAction.updateInstanceLeaf [0, 1] (.sig "pk2" blobScopeTag),
+    UIAction.updateInstanceLeaf [1, 0] (.time 86400),
+    UIAction.updateInstanceLeaf [1, 1, 0] (.sig "pk3" blobScopeTag)
+  ]).foldl EditorState.update stEsc0
+  let stEsc1 ← applyClientRequestIO stEscReady
     "{\"kind\":\"sealSecret\",\"secretName\":\"Escrow Key\",\"secret\":\"ESCROW-PAYLOAD\"}"
   let escBlob := (secretNamed stEsc1 "Escrow Key").blob.blobId
   let signAs := fun (oid : String) (expected : Bool) ↦
@@ -1047,7 +1068,8 @@ def main : IO Unit := do
     "{\"kind\":\"triggerSigNow\",\"oracleId\":\"pk1\",\"tag\":\"no-such-secret\",\"expected\":true}"
   let stEsc3 ← applyClientRequestIO stEsc2 "{\"kind\":\"stepWorld\",\"steps\":86400}"
   assertCond "Signatures Chain: authorities sign or decline there; Escrow with Timeout opens after a decline and a day"
-    (stEsc1.ledger.length == 1 &&
+    (stEscUnset.noticeIsError && stEscUnset.ledger.isEmpty &&
+      stEsc1.ledger.length == 1 &&
       signatureRequests stEsc1 == [("pk1", escBlob), ("pk2", escBlob), ("pk3", escBlob)] &&
       (htmlEsc1.splitOn "Signatures Chain</span></h2>").length == 2 &&
       (htmlEsc1.splitOn s!"class=\"chain-item\" id=\"entry-sig-pk3-{escBlob}\"").length == 2 &&
@@ -1168,16 +1190,20 @@ def main : IO Unit := do
     ((renderStudioInner st).splitOn "<details class=\"tech-drawer\"").headD ""
   let stPw := initialEditorState.update (.selectSavedPolicy "pub_witness")
   let htmlPw := aboveDetails stPw
+  let stPwCode ← applyClientRequestIO stPw
+    "{\"kind\":\"instActivePubWitness\",\"path\":\"root\",\"pwId\":\"pw_code\"}"
+  let htmlPwCode := aboveDetails stPwCode
   let stPwFactor ← applyClientRequestIO stPw
     "{\"kind\":\"instActivePubWitness\",\"path\":\"root\",\"pwId\":\"pw_factor\"}"
   let htmlPwFactor := aboveDetails stPwFactor
-  let beforePicker := (htmlPw.splitOn "Public Proofs Chain (").headD ""
+  let beforePicker := (htmlPwCode.splitOn "Public Proofs Chain (").headD ""
   assertCond "Lock Secret: a public proof names its object, what is public and what the witness is"
-    ((htmlPw.splitOn
+    ((htmlPw.splitOn "Choose public proof...").length == 2 &&
+      (htmlPwCode.splitOn
         "<span class=\"cond-what\">hash lock · met when its code is published</span>").length == 2 &&
-      (htmlPw.splitOn ("<b>Public:</b> the lock y = " ++
+      (htmlPwCode.splitOn ("<b>Public:</b> the lock y = " ++
         "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2</span>")).length == 2 &&
-      (htmlPw.splitOn ("<b>Witness:</b> a code (text) with " ++
+      (htmlPwCode.splitOn ("<b>Witness:</b> a code (text) with " ++
         "SHA-256(“ConDiS.ClaimCode.v1|” ‖ code) = y")).length == 2 &&
       stPwFactor.canvas == .leaf (.pubWitness .factor 2021) &&
       (htmlPwFactor.splitOn
@@ -1195,18 +1221,24 @@ def main : IO Unit := do
       (starterPolicies.find? (·.id == "secret_proof")).map (·.title) == some "Private Proof" &&
       (starterPolicies.find? (·.id == "pub_witness")).map (·.title) == some "Public Proof")
 
-  -- 16b. Status words say what each condition waits for. An opened commitment shows its value,
-  -- and the empty field beside it asks for the value to compare with. The two kinds of proof
-  -- condition are named Private Proof and Public Proof; no page uses the old names.
-  let stCm0 := initialEditorState.update (.selectSavedPolicy "data_check")
+  -- 16b. Status words say what each condition waits for once chosen. An opened commitment shows
+  -- its value, and the empty field beside it asks for the value to compare with. The two kinds of
+  -- proof condition are named Private Proof and Public Proof; no page uses the old names.
+  let stCm0 :=
+    (initialEditorState.update (.selectSavedPolicy "data_check")).update
+      (.setCommitmentMatch false "trial" 0 false)
   let stCm1 := stCm0.update (.openCommitment "trial" none)
   let trialVal := ((initialEditorState.kzgEntries.find? (·.id == "trial")).map
     (fun e ↦ evalPolyModQ e.proverCoeffs 0)).getD 0
   let htmlCm0 := aboveDetails stCm0
   let htmlCm1 := aboveDetails stCm1
-  let htmlZkRow := aboveDetails (initialEditorState.update (.selectSavedPolicy "secret_proof"))
+  let stZkPicked :=
+    (initialEditorState.update (.selectSavedPolicy "secret_proof")).update
+      (.updateInstanceLeaf [] defaultZkAtom)
+  let htmlZkRow := aboveDetails stZkPicked
   let everyPage :=
-    (lockPages ++ structPages ++ ledgerPages ++ [stCm1, stPwFactor]).map renderStudioInner
+    (lockPages ++ structPages ++ ledgerPages ++ [stCm0, stCm1, stZkPicked, stPwCode, stPwFactor]).map
+      renderStudioInner
   let oldWords := ["◌ Waiting", "enter a value", "Public Witness", "Witness Relation",
     "witness relation", "Private Codes Chain", ">Private Code<", "WITNESS<", "Code (the witness)"]
   let oldWordsFound := oldWords.filter fun w ↦ everyPage.any fun h ↦ (h.splitOn w).length != 1
@@ -1215,7 +1247,7 @@ def main : IO Unit := do
       (htmlCm0.splitOn "placeholder=\"type a value\"").length ≥ 2 &&
       (htmlCm1.splitOn s!"<span class=\"pill pill-info\">✓ Opened: {trialVal}</span>").length == 2 &&
       (htmlZkRow.splitOn "<span class=\"pill pill-unknown\">◌ Not proven yet</span>").length == 2 &&
-      (htmlPw.splitOn "<span class=\"pill pill-unknown\">◌ Not revealed yet</span>").length == 2 &&
+      (htmlPwCode.splitOn "<span class=\"pill pill-unknown\">◌ Not revealed yet</span>").length == 2 &&
       (htmlPwFactor.splitOn "<span class=\"pill pill-unknown\">◌ Not solved yet</span>").length == 2 &&
       (htmlZkRow.splitOn ">Private Proof</span>").length ≥ 2 &&
       (htmlPw.splitOn ">Public Proof</span>").length ≥ 2 &&
@@ -1223,9 +1255,9 @@ def main : IO Unit := do
       (htmlBusy.splitOn "Public Proofs Chain</span></h2>").length ≥ 2 &&
       oldWordsFound.isEmpty)
 
-  -- Nothing is filled in silently at lock time: an empty secret, a comparison value nobody typed
-  -- and a value that is not a number are each refused with a notice. A reshaped diagram forgets
-  -- which values were typed.
+  -- Nothing is filled in silently at lock time: an empty secret, an unchosen commitment, a
+  -- comparison value nobody typed, and a value that is not a number are each refused with a
+  -- notice. A reshaped diagram forgets which parameters and values were chosen.
   let stDc0 := initialEditorState.update (.selectSavedPolicy "data_check")
   let sealAs := fun (name secret : String) ↦
     s!"\{\"kind\":\"sealSecret\",\"secretName\":\"{name}\",\"secret\":\"{secret}\"}"
@@ -1233,18 +1265,23 @@ def main : IO Unit := do
     "{\"kind\":\"setCommitmentMatch\",\"onSecretTab\":true,\"polyId\":\"trial\"," ++
       s!"\"yText\":\"{text}\",\"negated\":false}"
   let stDcEmpty ← applyClientRequestIO stDc0 (sealAs "Trial Key" "  ")
-  let stDcUnset ← applyClientRequestIO stDc0 (sealAs "Trial Key" "trial-payload")
-  let stDcBad ← applyClientRequestIO stDc0 (matchWith "abc")
-  let stDcSet ← applyClientRequestIO stDc0 (matchWith " 5 ")
+  let stDcNoComm ← applyClientRequestIO stDc0 (sealAs "Trial Key" "trial-payload")
+  let stDcPicked ← applyClientRequestIO stDc0
+    "{\"kind\":\"setCommitmentMatchAuto\",\"polyId\":\"trial\",\"hasFeed\":true,\"negated\":false}"
+  let stDcUnset ← applyClientRequestIO stDcPicked (sealAs "Trial Key" "trial-payload")
+  let stDcBad ← applyClientRequestIO stDcPicked (matchWith "abc")
+  let stDcSet ← applyClientRequestIO stDcPicked (matchWith " 5 ")
   let stDcLocked ← applyClientRequestIO stDcSet (sealAs "Trial Key" "trial-payload")
-  assertCond "Lock Secret: a missing or invalid value is refused by name, never filled in silently"
+  assertCond "Lock Secret: an unchosen condition or missing/invalid value is refused, never filled in silently"
     (stDcEmpty.noticeIsError && stDcEmpty.ledger.isEmpty &&
+      stDcNoComm.noticeIsError && stDcNoComm.ledger.isEmpty &&
+      (stDcNoComm.notice.splitOn "Choose a commitment").length == 2 &&
       stDcUnset.noticeIsError && stDcUnset.ledger.isEmpty &&
       (stDcUnset.notice.splitOn "Clinical Trial").length == 2 &&
-      stDcBad.noticeIsError && stDcBad.canvas == stDc0.canvas &&
-      stDcBad.editedValuePaths.isEmpty &&
+      stDcBad.noticeIsError && stDcBad.editedValuePaths.isEmpty &&
       stDcSet.notice.isEmpty && stDcSet.canvas == .leaf (.kzg "trial" 0 5) &&
-      !stDcSet.editedValuePaths.isEmpty &&
+      !stDcSet.selectedFeedPaths.isEmpty && !stDcSet.editedValuePaths.isEmpty &&
+      (stDcSet.update (.wrapNode [] .andGate)).selectedFeedPaths.isEmpty &&
       (stDcSet.update (.wrapNode [] .andGate)).editedValuePaths.isEmpty &&
       stDcLocked.ledger.length == 1 && stDcLocked.activeTab == 2 &&
       !stDcLocked.noticeIsError && stDcLocked.notice == "Locked “Trial Key”.")
@@ -1312,4 +1349,130 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 56 End-to-End VeriDisclose Checks Passed! ==="
+  -- 18. Policy header descriptions & symbolic formulas (`.policy-head-desc` + `Show math`):
+  -- default unselected generic variant, parameter-selected concrete variant, and `Edit Structure`.
+  let stHdSig := initialEditorState.update (.selectSavedPolicy "single_sig")
+  let stHdSigPicked := stHdSig.update (.updateInstanceLeaf [] (.sig "pk1" blobScopeTag))
+  let stHdSigStruct := stHdSig.update .toggleStructureMode
+  let stHdTime := initialEditorState.update (.selectSavedPolicy "timelock")
+  let stHdTimePicked := stHdTime.update (.setElapsedDuration 86400)
+  let stHdComm0 := initialEditorState.update (.selectSavedPolicy "data_check")
+  let stHdCommNeg := stHdComm0.update (.setCommitmentMatch true "audit" 0 true)
+  let stHdZk := initialEditorState.update (.selectSavedPolicy "secret_proof")
+  let stHdPw := initialEditorState.update (.selectSavedPolicy "pub_witness")
+  let stHdRel := initialEditorState.update (.selectSavedPolicy "relative_time")
+  let stHdRelPicked :=
+    (stHdRel.update (.setElapsedDuration 21600)).update
+      (.setElapsedTriggerAtom (.sig "pk1" blobScopeTag) false)
+  let stHdSwap := initialEditorState.update (.selectSavedPolicy "htlc_swap")
+  let stHdSwapPicked := ([
+    UIAction.updateInstanceLeaf [0, 0] (.sig "pk1" blobScopeTag),
+    UIAction.updateInstanceLeaf [0, 1] defaultPwAtom,
+    UIAction.updateInstanceLeaf [1] (.time 86400)
+  ]).foldl EditorState.update stHdSwap
+  let stHdSwapStruct := stHdSwap.update .toggleStructureMode
+  let stHdEsc := initialEditorState.update (.selectSavedPolicy "escrow_timeout")
+  let stHdDms := initialEditorState.update (.selectSavedPolicy "dead_man_switch")
+  let stHdDmsPicked := ([
+    UIAction.updateInstanceAfter [0] 21600,
+    UIAction.updateInstanceLeaf [0, 0] (.sig "pk1" blobScopeTag),
+    UIAction.updateInstanceLeaf [1, 0] (.sig "pk2" blobScopeTag)
+  ]).foldl EditorState.update stHdDms
+  let stHdMf := initialEditorState.update (.selectSavedPolicy "multi_factor")
+  let stHdMfPicked := ([
+    UIAction.updateInstanceLeaf [0] (.time 86400),
+    UIAction.switchLeafFeed [1, 0] (.kzg "trial" 0 0) true,
+    UIAction.updateInstanceLeaf [1, 1] defaultZkAtom
+  ]).foldl EditorState.update stHdMf
+  assertCond "Policy header: generic unselected prose/formulas by default, concrete once selected, and Edit Structure"
+    (renderPolicyHeadProse stHdSig == "Opens when a chosen authority signs for this secret." &&
+      renderPolicyHeadFormula stHdSig == "sig(?, @blob)" &&
+      renderPolicyHeadProse stHdSigPicked == "Opens when Governance Board signs for this secret." &&
+      renderPolicyHeadFormula stHdSigPicked == "sig(pk₁, @blob)" &&
+      renderPolicyHeadProse stHdSigStruct ==
+        "Opens when a chosen authority signs for this secret." &&
+      renderPolicyHeadFormula stHdSigStruct == "sig(pk, @blob)" &&
+      renderPolicyHeadProse stHdTime ==
+        "Opens once a chosen waiting period has passed since locking." &&
+      renderPolicyHeadFormula stHdTime == "time(t₀ + ?)" &&
+      renderPolicyHeadProse stHdTimePicked == "Opens once 1d has passed since locking." &&
+      renderPolicyHeadFormula stHdTimePicked == "time(t₀ + 24h)" &&
+      renderPolicyHeadProse stHdComm0 ==
+        ("Opens when a chosen commitment on the Commitments Chain is opened " ++
+          "and equals a chosen value.") &&
+      renderPolicyHeadFormula stHdComm0 == "commit(?) = ?" &&
+      renderPolicyHeadProse stDcPicked ==
+        "Opens when Clinical Trial is opened on the Commitments Chain and equals a chosen value." &&
+      renderPolicyHeadFormula stDcPicked == "commit(Trial) = ?" &&
+      renderPolicyHeadProse stDcSet ==
+        "Opens when Clinical Trial is opened on the Commitments Chain and equals 5." &&
+      renderPolicyHeadFormula stDcSet == "commit(Trial) = 5" &&
+      renderPolicyHeadProse stHdCommNeg ==
+        "Opens when Security Audit is opened on the Commitments Chain and differs from 0." &&
+      renderPolicyHeadFormula stHdCommNeg == "commit(Audit) ≠ 0" &&
+      renderPolicyHeadProse stHdZk ==
+        "Opens when a holder proves knowledge of a chosen private code without revealing it." &&
+      renderPolicyHeadFormula stHdZk == "zkProof(P(w)·G = ?)" &&
+      renderPolicyHeadProse stZkPicked ==
+        "Opens when a holder proves knowledge of Recovery Credential without revealing the code." &&
+      renderPolicyHeadFormula stZkPicked == "zkProof((w²+97w+1337)·G = Y)" &&
+      renderPolicyHeadProse stHdPw ==
+        ("Opens when a chosen claim code or puzzle solution is published " ++
+          "on the Public Proofs Chain.") &&
+      renderPolicyHeadFormula stHdPw == "pubProof(R, ?)" &&
+      renderPolicyHeadProse stPwCode ==
+        "Opens when the code for Swap Claim Code is published on the Public Proofs Chain." &&
+      renderPolicyHeadFormula stPwCode == "hashLock(SHA-256(code) = y)" &&
+      renderPolicyHeadFormula stPwFactor == "factor(w | 2021)" &&
+      renderPolicyHeadProse stHdRel ==
+        "Opens a chosen waiting period after a chosen authority signs." &&
+      renderPolicyHeadFormula stHdRel == "AFTER[+?](sig(?, @blob))" &&
+      renderPolicyHeadProse stHdRelPicked == "Opens 6h after Governance Board signs." &&
+      renderPolicyHeadFormula stHdRelPicked == "AFTER[+6h](sig(pk₁, @blob))" &&
+      renderPolicyHeadProse stHdSwap ==
+        ("Opens when (a chosen authority signs and a chosen public proof is published) " ++
+          "or a waiting period passes.") &&
+      renderPolicyHeadFormula stHdSwap ==
+        "(sig(?, @blob) ∧ pubProof(R, ?)) ∨ time(t₀ + ?)" &&
+      renderPolicyHeadProse stHdSwapPicked ==
+        "Opens when (Governance Board signs and Swap Claim Code is revealed) or 24h pass." &&
+      renderPolicyHeadFormula stHdSwapPicked ==
+        "(sig(pk₁, @blob) ∧ hashLock(SHA-256(code) = y)) ∨ time(t₀ + 24h)" &&
+      renderPolicyHeadProse stHdSwapStruct ==
+        ("Opens when (a chosen authority signs and a chosen public proof is published) " ++
+          "or a waiting period passes.") &&
+      renderPolicyHeadFormula stHdSwapStruct ==
+        "(sig(pk, @blob) ∧ pubProof(R, y)) ∨ time(t₀ + Δ)" &&
+      renderPolicyHeadProse stHdEsc ==
+        ("Opens when (a chosen authority signs and a chosen authority signs) or " ++
+          "(a waiting period passes and a chosen authority declines).") &&
+      renderPolicyHeadFormula stHdEsc ==
+        "(sig(?, @blob) ∧ sig(?, @blob)) ∨ (time(t₀ + ?) ∧ ¬sig(?, @blob))" &&
+      renderPolicyHeadProse stEscReady ==
+        ("Opens when (Governance Board signs and Security Auditor signs) or " ++
+          "(24h pass and Price Oracle declines).") &&
+      renderPolicyHeadFormula stEscReady ==
+        "(sig(pk₁, @blob) ∧ sig(pk₂, @blob)) ∨ (time(t₀ + 24h) ∧ ¬sig(pk₃, @blob))" &&
+      renderPolicyHeadProse stHdDms ==
+        ("Opens when (a chosen authority signs, then a waiting period passes) " ++
+          "and a chosen authority declines.") &&
+      renderPolicyHeadFormula stHdDms ==
+        "AFTER[+?](sig(?, @blob)) ∧ ¬sig(?, @blob)" &&
+      renderPolicyHeadProse stHdDmsPicked ==
+        "Opens when (Governance Board signs, then 6h pass) and Security Auditor declines." &&
+      renderPolicyHeadFormula stHdDmsPicked ==
+        "AFTER[+6h](sig(pk₁, @blob)) ∧ ¬sig(pk₂, @blob)" &&
+      renderPolicyHeadProse stHdMf ==
+        ("Opens when a waiting period passes and (a chosen commitment equals a chosen value " ++
+          "or a chosen private code is proven).") &&
+      renderPolicyHeadFormula stHdMf ==
+        "time(t₀ + ?) ∧ (commit(?) = ? ∨ zkProof(P(w)·G = ?))" &&
+      renderPolicyHeadProse stHdMfPicked ==
+        ("Opens when 24h pass and (Clinical Trial is opened and equals a chosen value " ++
+          "or Recovery Credential is proven).") &&
+      renderPolicyHeadFormula stHdMfPicked ==
+        "time(t₀ + 24h) ∧ (commit(Trial) = ? ∨ zkProof((w²+97w+1337)·G = Y))" &&
+      (lockPages ++ structPages).all fun st ↦
+        ((renderStudioInner st).splitOn "class=\"policy-head-desc\"").length == 2)
+
+  IO.println "=== All 57 End-to-End VeriDisclose Checks Passed! ==="

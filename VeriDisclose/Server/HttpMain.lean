@@ -107,15 +107,37 @@ def commitmentValueOf (j : Lean.Json) (fallback : Nat) : Option Nat :=
 def notWholeNumberNotice : String :=
   "The value to compare with must be a whole number, such as 250."
 
-/-- Name of the first commitment in `st.canvas` whose comparison value has not been typed yet (the
-diagram shows it as `= ?`). Locking then would compare with a value nobody chose. -/
-def unsetCommitmentName? (st : EditorState) : Option String :=
-  st.canvas.collectLeafPaths.findSome? fun (p, a) ↦
-    match a with
-    | .kzg pid _ _ =>
-        if st.editedValuePaths.contains p then none
-        else some (((st.kzgEntries.find? (·.id == pid)).map (·.displayName)).getD pid)
-    | _ => none
+/-- Notice for the first condition on `st.canvas` whose parameter has not been selected or typed
+yet. Locking then would fill in an authority, entry, waiting time, or comparison value nobody
+chose. -/
+def unsetConditionNotice? (st : EditorState) : Option String :=
+  match st.canvas.collectAfterPaths.find? (fun (aPath, _, _) ↦ !st.selectedFeedPaths.contains aPath) with
+  | some _ => some "Enter the waiting time for Relative Time before locking."
+  | none =>
+      st.canvas.collectLeafPaths.findSome? fun (p, a) ↦
+        match a with
+        | .sig _ _ =>
+            if st.selectedFeedPaths.contains p then none
+            else some "Choose the authority for Single Signature before locking."
+        | .time _ =>
+            if st.selectedFeedPaths.contains p then none
+            else some "Enter the waiting time for Elapsed Time before locking."
+        | .kzg pid _ _ =>
+            if !st.selectedFeedPaths.contains p then
+              some "Choose a commitment on the Commitments Chain before locking."
+            else if !st.editedValuePaths.contains p then
+              let nm := ((st.kzgEntries.find? (·.id == pid)).map (·.displayName)).getD pid
+              some s!"Type the value that {nm} is compared with before locking."
+            else none
+        | .snark _ _ _ _ =>
+            if st.selectedFeedPaths.contains p then none
+            else some "Choose a private proof before locking."
+        | .pubWitness _ _ =>
+            if st.selectedFeedPaths.contains p then none
+            else some "Choose a public proof before locking."
+        | .after _ _ =>
+            if st.selectedFeedPaths.contains p then none
+            else some "Enter the waiting time before locking."
 
 /-- Trimmed text of the JSON field `secretText` (`""` when the field is absent). Phrases and claim
 codes travel as text, never as numbers. -/
@@ -250,11 +272,14 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           return curState.update (.setElapsedTriggerAtom (.sig oid topic) false)
       | "elapsedTrigKzg" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
-          let z := (j.getObjValAs? Nat "z").toOption.getD 0
-          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
-          match commitmentValueOf j 1 with
-          | none => return withNotice curState notWholeNumberNotice
-          | some y => return curState.update (.setElapsedTriggerAtom (.kzg pid z y) neg)
+          if pid.isEmpty then
+            return withNotice curState "Choose a commitment on the Commitments Chain first."
+          else
+            let z := (j.getObjValAs? Nat "z").toOption.getD 0
+            let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+            match commitmentValueOf j 1 with
+            | none => return withNotice curState notWholeNumberNotice
+            | some y => return curState.update (.setElapsedTriggerAtom (.kzg pid z y) neg)
       | "elapsedTrigKzgAuto" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
@@ -294,33 +319,48 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
       | "setCommitmentMatch" =>
           let markEdited := (j.getObjValAs? Bool "onSecretTab").toOption.getD true
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
-          let neg := (j.getObjValAs? Bool "negated").toOption.getD false
-          match commitmentValueOf j 0 with
-          | none => return withNotice curState notWholeNumberNotice
-          | some y => return curState.update (.setCommitmentMatch markEdited pid y neg)
+          if pid.isEmpty then
+            return withNotice curState "Choose a commitment on the Commitments Chain first."
+          else
+            let neg := (j.getObjValAs? Bool "negated").toOption.getD false
+            match commitmentValueOf j 0 with
+            | none => return withNotice curState notWholeNumberNotice
+            | some y => return curState.update (.setCommitmentMatch markEdited pid y neg true)
       | "setCommitmentMatchAuto" =>
-          let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
+          let pid := (j.getObjValAs? String "polyId").toOption.getD ""
+          let hasFeed := (j.getObjValAs? Bool "hasFeed").toOption.getD (!pid.isEmpty)
           let neg := (j.getObjValAs? Bool "negated").toOption.getD false
-          return curState.update (.setCommitmentMatch false pid 0 neg)
+          return curState.update (.setCommitmentMatch false pid 0 neg hasFeed)
       | "instActiveKzg" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
-          let z := (j.getObjValAs? Nat "z").toOption.getD 0
-          match commitmentValueOf j 0 with
-          | none => return withNotice curState notWholeNumberNotice
-          | some y => return curState.update (.updateInstanceLeaf path (.kzg pid z y))
+          if pid.isEmpty then
+            return withNotice curState "Choose a commitment on the Commitments Chain first."
+          else
+            let z := (j.getObjValAs? Nat "z").toOption.getD 0
+            match commitmentValueOf j 0 with
+            | none => return withNotice curState notWholeNumberNotice
+            | some y => return curState.update (.updateInstanceLeaf path (.kzg pid z y))
       | "instActiveKzgAuto" =>
           let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
           let z := (j.getObjValAs? Nat "z").toOption.getD 0
-          return curState.update (.switchLeafFeed path (.kzg pid z 0))
+          return curState.update (.switchLeafFeed path (.kzg pid z 0) true)
+      | "switchTriggerKind" =>
+          let tk := (j.getObjValAs? String "trigKind").toOption.getD "sig"
+          let atom : EventAtom :=
+            if tk == "kzg" then .kzg "trial" 0 0
+            else if tk == "snark" then defaultZkAtom
+            else if tk == "pub" then defaultPwAtom
+            else .sig "pk1" blobScopeTag
+          return curState.update (.switchLeafFeed path atom false)
       | "switchLeafFeed" =>
           match (j.getObjValAs? String "predKind").toOption with
           | some pkSlug =>
               let pk := PubPredKind.ofSlug pkSlug
-              return curState.update (.switchLeafFeed path (.pubWitness pk 0))
+              return curState.update (.switchLeafFeed path (.pubWitness pk 0) false)
           | none =>
               let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
               let z := (j.getObjValAs? Nat "z").toOption.getD 0
-              return curState.update (.switchLeafFeed path (.kzg pid z 0))
+              return curState.update (.switchLeafFeed path (.kzg pid z 0) true)
       | "usePolicyToLock" =>
           return curState.update .usePolicyToLock
       | "selectNode" =>
@@ -508,10 +548,10 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let rawSec := (j.getObjValAs? String "secret").toOption.getD ""
           let activeCanvas :=
             if !curState.lockInstanceId.isEmpty then curState.lockCanvas else curState.canvas
-          -- Only the policy being edited can have a value nobody typed; a saved instance is
+          -- Only the policy being edited can have an unchosen condition; a saved instance is
           -- locked as it was saved.
-          let unsetCommitment? :=
-            if curState.lockInstanceId.isEmpty then unsetCommitmentName? curState else none
+          let unsetNotice? :=
+            if curState.lockInstanceId.isEmpty then unsetConditionNotice? curState else none
           if let some what := impossibleNegation? activeCanvas.toPolicy then
             return withNotice curState
               (s!"This policy waits for {what} to be proved wrong, which can never happen. " ++
@@ -519,10 +559,9 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           else if rawSec.trimAscii.isEmpty then
             return withNotice curState "Type the secret value to lock."
           else
-            match unsetCommitment? with
-            | some name =>
-                return withNotice curState
-                  s!"Type the value that {name} is compared with before locking."
+            match unsetNotice? with
+            | some msg =>
+                return withNotice curState msg
             | none =>
                 let coins ← sampleDepositCoinsIO activeCanvas.toPolicy.toNNF
                 let next :=
