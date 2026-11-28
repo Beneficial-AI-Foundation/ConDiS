@@ -16,7 +16,7 @@ public import VeriDisclose.UI.RenderSVG
 Serves:
 1. Interactive application (`GET /`, `GET /studio`, `POST /api/ui/action`);
 2. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
-3. Real cryptographic commitment, signature, zero-knowledge proof, witness relation, and live UTC
+3. Real cryptographic commitment, signature, zero-knowledge proof, public proof, and live UTC
    clock handlers over `EditorState`.
 -/
 
@@ -50,8 +50,8 @@ def mkInitialStudioStateIO : IO EditorState := do
   let now ← nowUnixSecondsIO
   return initialEditorState.update (.resetWorld kp ke now)
 
-/-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Codes Chain`,
-`Witness Relations Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
+/-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Proofs Chain`,
+`Public Proofs Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
 def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let pOffer : Policy := .atom (.kzg "offer" 0 250)
   let pRecov : Policy := .atom defaultZkAtom
@@ -80,7 +80,7 @@ def withNotice (st : EditorState) (msg : String) (isError : Bool := true) : Edit
 def missingEntryNotice : String :=
   "That entry is not on the Ledger any more. Pick another one."
 
-/-- `Private Code` chain entry named by the JSON field `zkId` (`"__first__"` is the first entry).
+/-- `Private Proof` chain entry named by the JSON field `zkId` (`"__first__"` is the first entry).
 Statements are named by entry id so their numbers never pass through the browser. -/
 def resolveZk (st : EditorState) (j : Lean.Json) : Option WitnessPolyTemplate :=
   match (j.getObjValAs? String "zkId").toOption with
@@ -88,7 +88,7 @@ def resolveZk (st : EditorState) (j : Lean.Json) : Option WitnessPolyTemplate :=
   | some zid => st.zkConstraints.find? (·.id == zid)
   | none => none
 
-/-- `Public Witness` chain entry named by the JSON field `pwId` (`"__first__"` is the first entry). -/
+/-- `Public Proof` chain entry named by the JSON field `pwId` (`"__first__"` is the first entry). -/
 def resolvePw (st : EditorState) (j : Lean.Json) : Option PublicWitnessTemplate :=
   match (j.getObjValAs? String "pwId").toOption with
   | some "__first__" => st.pubWitnessEntries.head?
@@ -152,7 +152,7 @@ def revealPubWitness (st : EditorState) (title demoCode : String) (pk : PubPredK
         else
           withNotice st s!"{w} does not solve {title}. Nothing was revealed."
 
-/-- Prove the `Private Code` statement `(a2, a1, a0, y)` with the code the user typed: it must be
+/-- Prove the `Private Proof` statement `(a2, a1, a0, y)` with the code the user typed: it must be
 the code the statement was made from. `title` names the statement in notices; `demoCode` is the
 public demo code of a starter entry (`""` otherwise), used when nothing was typed. -/
 def proveWithPhraseIO (st : EditorState) (title demoCode : String) (a2 a1 a0 y : Nat)
@@ -432,12 +432,12 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
                 return withNotice st2
                   s!"{t.title} is on the Ledger. The code itself was not stored." false
       | "registerPubWitness" =>
-          -- A new witness relation is a hash lock: only the SHA-256 lock of its code is kept.
+          -- A new claim code is a hash lock: only the SHA-256 lock of its code is kept.
           let title := (j.getObjValAs? String "title").toOption.getD ""
           let code := secretTextOf j
           let mode := (j.getObjValAs? String "mode").toOption.getD "ledger"
           if code.isEmpty then
-            return withNotice curState "Type the code that will be the witness of this hash lock."
+            return withNotice curState "Type the claim code this entry will stand for."
           else
             let st1 :=
               curState.update (.registerPubWitness title .hashLock (claimCodeToNat code))

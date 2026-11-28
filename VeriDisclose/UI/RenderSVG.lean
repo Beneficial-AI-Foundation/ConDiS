@@ -19,7 +19,7 @@ public import VeriDisclose.UI.Update
    visualise its concrete circuit, and lock a named secret onto the Ledger.
 3. **`Ledger` (`activeTab = 3`)**: **Time Arrow** world simulation + locked secrets with clickable
    instance pills that unfold live **Evaluated Policy Trees** (displaying revealed `w` for
-   `Public Witness` vs. hidden `w` for `Private Code`).
+   `Public Proof` vs. hidden `w` for `Private Proof`).
 -/
 
 @[expose] public section
@@ -68,7 +68,7 @@ def mathParts (publicHtml witnessHtml : String) : String :=
   s!"<span class=\"math-part\"><b>Public:</b> {publicHtml}</span>" ++
     s!"<span class=\"math-part\"><b>Witness:</b> {witnessHtml}</span>"
 
-/-- Exact statement of a `Private Code` for the math view, as HTML: the public point, and the
+/-- Exact statement of a `Private Proof` for the math view, as HTML: the public point, and the
 witness, which is never published. Rows show a short label of the point; `full` (Details) prints
 both coordinates. The coordinates are read off the number by arithmetic: the point is never
 decoded here. -/
@@ -82,7 +82,7 @@ def zkMathText (a2 a1 a0 y : Nat) (full : Bool := false) : String :=
       s!"({escapeHtml (formatQuadPoly "w" a2 a1 a0)})·G = Y. It is never " ++
       "published: a zero-knowledge proof shows that its holder knows it.")
 
-/-- What is public about a `Public Witness` statement, for the math view (HTML). -/
+/-- What is public about a `Public Proof` statement, for the math view (HTML). -/
 def pwPublicMath (k : PubPredKind) (t : Nat) : String :=
   match k with
   | .hashLock => s!"the lock y = 0x{bytesToHex (natToBytesBE t 32)}"
@@ -91,7 +91,7 @@ def pwPublicMath (k : PubPredKind) (t : Nat) : String :=
   | .hashMod => s!"the tag t = {t % 1000}"
   | .discreteLog => s!"the value y = {t % 65537}"
 
-/-- The witness of a `Public Witness` statement, for the math view (HTML): what has to be
+/-- The witness of a `Public Proof` statement, for the math view (HTML): what has to be
 published, and the check it must pass. -/
 def pwWitnessMath (k : PubPredKind) (t : Nat) : String :=
   match k with
@@ -102,12 +102,12 @@ def pwWitnessMath (k : PubPredKind) (t : Nat) : String :=
   | .hashMod => "a number w ≤ 2000 with SHA-256(w) mod 1000 = t"
   | .discreteLog => "a number w ≤ 2000 with 5^w mod 65537 = y"
 
-/-- Exact statement of a `Public Witness` for the math view, as HTML: the public object, and the
+/-- Exact statement of a `Public Proof` for the math view, as HTML: the public object, and the
 witness that meets the condition once it is published. -/
 def pwMathText (k : PubPredKind) (t : Nat) : String :=
   mathParts (pwPublicMath k t) (pwWitnessMath k t ++ ". Publishing it meets the condition.")
 
-/-- The object behind a `Public Witness` condition and what meets it, in a few plain words. Shown
+/-- The object behind a `Public Proof` condition and what meets it, in a few plain words. Shown
 beside the entry on `Lock Secret`; the exact object is in the math view (`pwMathText`). -/
 def pwPlainObject (k : PubPredKind) (t : Nat) : String :=
   match k with
@@ -153,15 +153,15 @@ def cardLabel (shortTitle title : String) : String :=
   else if title.length ≤ 12 then title
   else (title.take 11).toString ++ "…"
 
-/-- Format a `Private Code` statement compactly for `184px` SVG pills: the chain entry's card
+/-- Format a `Private Proof` statement compactly for `184px` SVG pills: the chain entry's card
 label when it is listed. -/
 def compactZkLabel (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
   match findZkEntry? zks a2 a1 a0 y with
   | some t => cardLabel t.shortTitle t.title
   | none => "Unlisted code"
 
-/-- Format a `Public Witness` statement compactly for `184px` SVG pills (using its named title
-on the `Witness Relations Chain` when registered, or falling back to `k.describe t`). -/
+/-- Format a `Public Proof` statement compactly for `184px` SVG pills (using its named title
+on the `Public Proofs Chain` when registered, or falling back to `k.describe t`). -/
 def compactPubWitnessLabel (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) :
     String :=
   match findPwEntry? pws k t with
@@ -170,21 +170,21 @@ def compactPubWitnessLabel (pws : List PublicWitnessTemplate) (k : PubPredKind) 
       let desc := k.describe t
       if desc.length > 13 then (desc.take 11).toString ++ "…" else desc
 
-/-- Chain entry id of the `Private Code` statement `(a2, a1, a0, y)`, or `""` when it is not on the
-`Private Codes Chain`. The page names statements by entry id: their numbers never pass through
+/-- Chain entry id of the `Private Proof` statement `(a2, a1, a0, y)`, or `""` when it is not on the
+`Private Proofs Chain`. The page names statements by entry id: their numbers never pass through
 the browser, where large ones would be rounded. -/
 def zkEntryId (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
   match findZkEntry? zks a2 a1 a0 y with
   | some t => t.id
   | none => ""
 
-/-- Chain entry id of the `Public Witness` statement `(k, t)`, or `""` when it is unlisted. -/
+/-- Chain entry id of the `Public Proof` statement `(k, t)`, or `""` when it is unlisted. -/
 def pwEntryId (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) : String :=
   match findPwEntry? pws k t with
   | some p => p.id
   | none => ""
 
-/-- `<option>` list for picking a `Private Code` chain entry by id. A statement that is not on the
+/-- `<option>` list for picking a `Private Proof` chain entry by id. A statement that is not on the
 chain (`curId = ""`) keeps a disabled placeholder, so the picker never shows a wrong selection. -/
 def renderZkOptions (zks : List WitnessPolyTemplate) (curId : String) : String :=
   let unlisted :=
@@ -195,7 +195,7 @@ def renderZkOptions (zks : List WitnessPolyTemplate) (curId : String) : String :
     s!"<option value=\"{escapeHtml t.id}\" {sel}>{escapeHtml t.title}</option>"
   unlisted ++ opts ++ "<option value=\"__new__\">+ New private code...</option>"
 
-/-- `<option>` list for picking a `Public Witness` chain entry by id (`unlistedLabel` names a
+/-- `<option>` list for picking a `Public Proof` chain entry by id (`unlistedLabel` names a
 statement that is not on the chain). -/
 def renderPwOptions (pws : List PublicWitnessTemplate) (curId unlistedLabel : String) : String :=
   let unlisted :=
@@ -205,7 +205,7 @@ def renderPwOptions (pws : List PublicWitnessTemplate) (curId unlistedLabel : St
   let opts := String.intercalate "" <| pws.map fun p ↦
     let sel := if p.id == curId then "selected" else ""
     s!"<option value=\"{escapeHtml p.id}\" {sel}>{escapeHtml p.title}</option>"
-  unlisted ++ opts ++ "<option value=\"__new__\">+ New witness relation...</option>"
+  unlisted ++ opts ++ "<option value=\"__new__\">+ New claim code...</option>"
 
 /-- What a policy waits for, as one plain phrase ("Governance Board (pk₁) signs and …"), built over
 its normal form with the names of the authorities and chain entries known to `s`. -/
@@ -327,7 +327,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
             {selHalo}
             <rect x=\"{pn.cx - 92}\" y=\"{pn.cy - 22}\" width=\"184\" height=\"44\" rx=\"10\" fill=\"#ecfeff\" stroke=\"{borderCol}\" stroke-width=\"{strokeW}\" {dashLeaf}/>
             <rect x=\"{pn.cx - 84}\" y=\"{pn.cy - 11}\" width=\"54\" height=\"22\" rx=\"5\" fill=\"#0e7490\"/>
-            <text x=\"{pn.cx - 57}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#ffffff\" font-size=\"9.5\" font-weight=\"700\">WITNESS</text>
+            <text x=\"{pn.cx - 57}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#ffffff\" font-size=\"9.5\" font-weight=\"700\">PUBLIC</text>
             <text x=\"{pn.cx + 29}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#164e63\" font-family=\"JetBrains Mono, monospace\" font-size=\"10.2\" font-weight=\"700\">{escapeHtml rhs}</text>
           </g>"
       | .kzg pid z y =>
@@ -548,8 +548,8 @@ def renderStructureToolbar (s : EditorState) : String :=
                  <button type=\"button\" class=\"btn btn-primary\" onclick=\"sendAction(\{kind:'addChildLeaf', path:'{pathStr}'})\">+ Single Signature</button>
                  <button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'addTimeChild', path:'{pathStr}'})\">+ Elapsed Time</button>
                  <button type=\"button\" class=\"btn btn-sky\" onclick=\"sendAction(\{kind:'addKzgChild', path:'{pathStr}'})\">+ Commitment Match</button>
-                 <button type=\"button\" class=\"btn btn-purple\" onclick=\"sendAction(\{kind:'addSnarkChild', path:'{pathStr}'})\">+ Private Code</button>
-                 <button type=\"button\" class=\"btn btn-cyan\" onclick=\"sendAction(\{kind:'addPubWitnessChild', path:'{pathStr}'})\">+ Public Witness</button>"
+                 <button type=\"button\" class=\"btn btn-purple\" onclick=\"sendAction(\{kind:'addSnarkChild', path:'{pathStr}'})\">+ Private Proof</button>
+                 <button type=\"button\" class=\"btn btn-cyan\" onclick=\"sendAction(\{kind:'addPubWitnessChild', path:'{pathStr}'})\">+ Public Proof</button>"
         let threshControls :=
           match kind with
           | .thresholdGate k =>
@@ -618,8 +618,8 @@ def renderStructureToolbar (s : EditorState) : String :=
               <button type=\"button\" class=\"{clsSig}\" onclick=\"sendAction(\{kind:'updateLeafSig', path:'{pathStr}', oracleId:'pk1', topic:'@blob'})\">Single Signature</button>
               {timeTabBtn}
               <button type=\"button\" class=\"{clsKzg}\" onclick=\"sendAction(\{kind:'updateLeafKzg', path:'{pathStr}', polyId:'trial', z:0, y:1})\">Commitment Match</button>
-              <button type=\"button\" class=\"{clsZk}\" onclick=\"sendAction(\{kind:'updateLeafSnark', path:'{pathStr}', zkId:'__first__'})\">Private Code</button>
-              <button type=\"button\" class=\"{clsPub}\" onclick=\"sendAction(\{kind:'updateLeafPubWitness', path:'{pathStr}', pwId:'__first__'})\">Public Witness</button>
+              <button type=\"button\" class=\"{clsZk}\" onclick=\"sendAction(\{kind:'updateLeafSnark', path:'{pathStr}', zkId:'__first__'})\">Private Proof</button>
+              <button type=\"button\" class=\"{clsPub}\" onclick=\"sendAction(\{kind:'updateLeafPubWitness', path:'{pathStr}', pwId:'__first__'})\">Public Proof</button>
             </div>
           </div>
           <div class=\"toolbar-row\">
@@ -633,14 +633,14 @@ def renderStructureToolbar (s : EditorState) : String :=
           </div>
         </div>"
 
-/-- Live status badge for a `Private Code`, read from the Ledger alone: proven, or still waiting.
+/-- Live status badge for a `Private Proof`, read from the Ledger alone: proven, or not yet.
 Nothing can prove a private code wrong, so there is no third state. -/
 def renderPrivateProofBadge (bulletin : List ExecAttestation) (a2 a1 a0 y : Nat) : String :=
   let atom : EventAtom := .snark a2 a1 a0 y
   if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := true }) then
     "<span class=\"pill pill-true\">✓ Proven</span>"
   else
-    "<span class=\"pill pill-unknown\">◌ Waiting</span>"
+    "<span class=\"pill pill-unknown\">◌ Not proven yet</span>"
 
 /-- What a revealed public witness reads like: `Revealed “code”` for a claim code, `Solved: 43`
 for a puzzle. HTML-escaped, because a claim code is text typed by a user. -/
@@ -648,7 +648,7 @@ def revealedLabel (kind : PubPredKind) (w : Nat) : String :=
   let verb := if kind == .hashLock then "Revealed" else "Solved:"
   s!"{verb} {escapeHtml (revealedText kind w)}"
 
-/-- Live status badge for a `Public Witness`, read from the Ledger alone. "Cannot be met" needs a
+/-- Live status badge for a `Public Proof`, read from the Ledger alone. "Cannot be met" needs a
 certificate on the Ledger that no answer exists; an empty search proves nothing, and for a claim
 code there is no search at all. -/
 def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (EventAtom × Nat))
@@ -660,11 +660,14 @@ def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (Ev
   | none =>
       if bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then
         "<span class=\"pill pill-false\">✗ Cannot be met</span>"
+      else if kind == .hashLock then
+        "<span class=\"pill pill-unknown\">◌ Not revealed yet</span>"
       else
-        "<span class=\"pill pill-unknown\">◌ Waiting</span>"
+        "<span class=\"pill pill-unknown\">◌ Not solved yet</span>"
 
-/-- Status badge of a `Commitment Match` condition `(pid, z, y)`: waiting until index `z` is opened
-on the Ledger, then the opened value and whether it meets the condition. The commitment itself and
+/-- Status badge of a `Commitment Match` condition `(pid, z, y)`: "Not opened yet" until index `z` is
+opened on the Ledger, then the opened value and, once a value is typed, whether it meets the
+condition (the empty field itself asks for the value). The commitment itself and
 the proof mode (1-pt KZG, or 2-pt Bézout for "differs from") go to the math view. -/
 def renderRecordMatchBadge (entries : List ExecKzgEntry) (bulletin : List ExecAttestation)
     (pid : String) (z y : Nat) (isNeg hasVal : Bool) : String :=
@@ -678,11 +681,11 @@ def renderRecordMatchBadge (entries : List ExecKzgEntry) (bulletin : List ExecAt
         | _ => false)
       let math := mathInline s!"Com {escapeHtml entry.commitment.shortLabel} · {modeHint}"
       if !openedOnLedger then
-        s!"<span class=\"pill pill-unknown\">◌ Waiting</span>{math}"
+        s!"<span class=\"pill pill-unknown\">◌ Not opened yet</span>{math}"
       else
         let actual := evalPolyModQ entry.proverCoeffs z
         if !hasVal then
-          s!"<span class=\"pill pill-info\">✓ Opened: {actual} · enter a value</span>{math}"
+          s!"<span class=\"pill pill-info\">✓ Opened: {actual}</span>{math}"
         else
           let holds := if isNeg then actual != y else actual == y
           if holds then
@@ -704,8 +707,8 @@ def renderTriggerKindSelector (underAfter : Bool) (pathStr : String) (idx : Nat)
        <select aria-label=\"Kind of event\" id=\"inst-trigkind-{idx}\" class=\"select-sm\" onchange=\"onInstTriggerKindChange('{pathStr}', {idx})\">
          <option value=\"sig\" {sSig}>Single Signature</option>
          <option value=\"kzg\" {sKzg}>Commitment Match</option>
-         <option value=\"snark\" {sZk}>Private Code</option>
-         <option value=\"pub\" {sPub}>Public Witness</option>
+         <option value=\"snark\" {sZk}>Private Proof</option>
+         <option value=\"pub\" {sPub}>Public Proof</option>
        </select>"
 
 /-- Reusable single-blob `+ New commitment` composer (`Name` + `Committed value` → posts blinded
@@ -739,22 +742,22 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
     </div>
   </details>"
 
-/-- Reusable `+ New witness relation` composer. It creates one kind of relation and says which: a
-hash lock, from `Name` + a code. The server keeps only the SHA-256 lock of the code; the code is the
+/-- Reusable `+ New claim code` composer on the `Public Proofs Chain`. It creates one kind of public
+proof and says which: a hash lock, from `Name` + a code. The server keeps only the SHA-256 lock of the code; the code is the
 witness, and whoever knows it can later publish it. -/
 def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
   s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
-    <summary class=\"tip-text\" style=\"cursor:pointer;color:#0e7490;font-weight:600;\" data-tip=\"A relation that is met when a witness for it is published\">+ New witness relation</summary>
+    <summary class=\"tip-text\" style=\"cursor:pointer;color:#0e7490;font-weight:600;\" data-tip=\"A code that meets the condition once it is published\">+ New claim code</summary>
     <div style=\"margin-top:7px;padding:8px 11px;background:#ecfeff;border:1px solid #67e8f9;border-radius:8px;\">
       <div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
         <span class=\"pill pill-wit\" data-tip=\"The relation between a lock and the code that opens it: the hash of the code equals the lock\">Hash lock</span>
         <span style=\"font-weight:600;color:#164e63;\">Name:</span>
-        <input aria-label=\"Witness relation name\" id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
-        <span style=\"font-weight:600;color:#164e63;\">Code (the witness):</span>
-        <input aria-label=\"Code, the witness\" id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
+        <input aria-label=\"Claim code name\" id=\"{prefixId}-pname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Buyer Claim Code\" style=\"width:155px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
+        <span style=\"font-weight:600;color:#164e63;\">Code:</span>
+        <input aria-label=\"Claim code\" id=\"{prefixId}-pw\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"e.g. swap-claim-2026\" style=\"width:170px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
         <button type=\"button\" class=\"btn btn-cyan\" onclick=\"{submitJs}\">Post to Chain</button>
       </div>
-      <div style=\"margin-top:6px;color:#164e63;\">Posts the hash of the code as the lock. The code is the witness: publishing it later meets the condition.</div>
+      <div style=\"margin-top:6px;color:#164e63;\">Posts the hash of the code as the lock. Publishing the code later meets the condition.</div>
       {mathLine s!"Relation: SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = y. Public: y. Witness: code."}
     </div>
   </details>"
@@ -832,7 +835,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                   let sel := if e.id == pid then "selected" else ""
                   s!"<option value=\"{escapeHtml e.id}\" {sel}>{escapeHtml e.displayName}</option>"
                 let valAttr :=
-                  if hasTrigVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"Value...\""
+                  if hasTrigVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"type a value\""
                 ("data_check",
                   s!"<select aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                      <select aria-label=\"Comparison\" id=\"elapsed-krel-{suffix}\" class=\"select-sm mono\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">
@@ -845,7 +848,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                   let sel := if e.id == pid then "selected" else ""
                   s!"<option value=\"{escapeHtml e.id}\" {sel}>{escapeHtml e.displayName}</option>"
                 let valAttr :=
-                  if hasTrigVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"Value...\""
+                  if hasTrigVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"type a value\""
                 ("data_check",
                   s!"<select aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml pid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                      <select aria-label=\"Comparison\" id=\"elapsed-krel-{suffix}\" class=\"select-sm mono\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">
@@ -856,12 +859,12 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
             | .leaf (.snark a2 a1 a0 y) =>
                 let curId := zkEntryId s.zkConstraints a2 a1 a0 y
                 ("secret_proof",
-                  s!"<select aria-label=\"Private code\" id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId}</select>
+                  s!"<select aria-label=\"Private proof\" id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId}</select>
                      {mathInline (zkMathText a2 a1 a0 y)}")
             | .leaf (.pubWitness k t) =>
                 let curId := pwEntryId s.pubWitnessEntries k t
                 ("pub_witness",
-                  s!"<select aria-label=\"Witness relation\" id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
+                  s!"<select aria-label=\"Public proof\" id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
                      <span class=\"cond-what\">{escapeHtml (pwPlainObject k t)}</span>
                      {mathInline (pwMathText k t)}")
             | _ =>
@@ -881,8 +884,8 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
         let tplOpts :=
           s!"<option value=\"single_sig\" {sSig}>Single Signature</option>
              <option value=\"data_check\" {sKzg}>Commitment Match</option>
-             <option value=\"secret_proof\" {sZk}>Private Code</option>
-             <option value=\"pub_witness\" {sPub}>Public Witness</option>
+             <option value=\"secret_proof\" {sZk}>Private Proof</option>
+             <option value=\"pub_witness\" {sPub}>Public Proof</option>
              {savedOpt}"
         let newCommDrawer :=
           if curKind == "data_check" then
@@ -985,7 +988,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         let relSym := if isNeg then "≠" else "="
         let hasVal := s.editedValuePaths.contains path
         let valAttr :=
-          if hasVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"Value...\""
+          if hasVal then s!"value=\"{y}\"" else "value=\"\" placeholder=\"type a value\""
         let curEntry := (s.kzgEntries.find? (·.id == pid)).getD (s.kzgEntries.headD default)
         let polyOpts := String.intercalate "" <| s.kzgEntries.map fun (e : ExecKzgEntry) ↦
           let sel := if e.id == pid then "selected" else ""
@@ -1058,9 +1061,9 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               {notTag}
-              <span class=\"pill pill-code\" data-tip=\"{escapeHtml privateCodeTip}\">Private Code</span>
+              <span class=\"pill pill-code\" data-tip=\"{escapeHtml privateCodeTip}\">Private Proof</span>
               {trigSel}
-              <select aria-label=\"Private code\" id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
+              <select aria-label=\"Private proof\" id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId}</select>
               {mathInline (zkMathText a2 a1 a0 y)}
             </div>
             {badge}
@@ -1078,9 +1081,9 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               {notTag}
-              <span class=\"pill pill-wit\" data-tip=\"{escapeHtml (publicWitnessTip k)}\">Public Witness</span>
+              <span class=\"pill pill-wit\" data-tip=\"{escapeHtml (publicWitnessTip k)}\">Public Proof</span>
               {trigSel}
-              <select aria-label=\"Witness relation\" id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
+              <select aria-label=\"Public proof\" id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId (k.describe t)}</select>
               <span class=\"cond-what\">{escapeHtml (pwPlainObject k t)}</span>
               {mathInline (pwMathText k t)}
             </div>
@@ -1167,7 +1170,7 @@ def renderPoliciesCommitmentsStrip (s : EditorState) (topPosition : Bool) : Stri
       </div>"
 
 /-- Render a live strip of all current `ZK Constraints` on the Ledger whenever the active policy
-references a `Private Code` leaf (symmetrical to `Commitments Chain`). -/
+references a `Private Proof` leaf (symmetrical to `Commitments Chain`). -/
 def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : String :=
   let zkLeaves := s.canvas.collectLeafPaths.filterMap fun (p, a) ↦
     match a with
@@ -1206,7 +1209,7 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#6542ad;\">Private Codes Chain ({s.zkConstraints.length})</span>
+          <span class=\"row-label\" style=\"color:#6542ad;\">Private Proofs Chain ({s.zkConstraints.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Prove on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1214,8 +1217,8 @@ def renderPoliciesZkConstraintsStrip (s : EditorState) (topPosition : Bool) : St
         </div>
       </div>"
 
-/-- Render a live strip of all current `Public Witnesses` on the Ledger whenever the active policy
-references a `Public Witness` leaf (symmetrical to `Commitments Chain` & `Private Codes Chain`). -/
+/-- Render a live strip of all current `Public Proofs` on the Ledger whenever the active policy
+references a `Public Proof` leaf (symmetrical to `Commitments Chain` & `Private Proofs Chain`). -/
 def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : String :=
   let pwLeaves := s.canvas.collectLeafPaths.filterMap fun (p, a) ↦
     match a with
@@ -1255,7 +1258,7 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
         else "margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;"
       s!"<div style=\"{wrapStyle}\">
         <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;\">
-          <span class=\"row-label\" style=\"color:#0e7490;\">Witness Relations Chain ({s.pubWitnessEntries.length})</span>
+          <span class=\"row-label\" style=\"color:#0e7490;\">Public Proofs Chain ({s.pubWitnessEntries.length})</span>
           <button type=\"button\" class=\"link-btn\" style=\"font-size:11.5px;\" onclick=\"sendAction(\{kind:'setTab', tab:2})\">Reveal on Ledger &rarr;</button>
         </div>
         <div style=\"display:flex;gap:7px;flex-wrap:wrap;\">
@@ -1536,7 +1539,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Private Codes Chain` card on `Ledger` (public points `Y = P(w)·G`; `Prove` takes
+/-- Render the `Private Proofs Chain` card on `Ledger` (public points `Y = P(w)·G`; `Prove` takes
 the code and publishes a zero-knowledge proof while keeping `w` hidden). -/
 def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   let tiles := s.zkConstraints.map fun t ↦
@@ -1575,7 +1578,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks made from private codes. Prove needs the code and never shows it.\">Private Codes Chain</span></h2>
+        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks made from private codes. Prove needs the code and never shows it.\">Private Proofs Chain</span></h2>
         {mathLine "Public points <code>Y = P(w)·G</code> · a NIZK is verified, <code>w</code> is never revealed"}
       </div>
       <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
@@ -1588,7 +1591,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Witness Relations Chain` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
+/-- Render the `Public Proofs Chain` card on `Ledger` (public statements `R(x, w)`: `Reveal` or
 `Solve` publishes `w` in plaintext so anyone can check `R(x, w)`). -/
 def renderLedgerPubWitnessChain (s : EditorState) : String :=
   let tiles := s.pubWitnessEntries.map fun p ↦
@@ -1644,7 +1647,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   s!"<div class=\"card\">
     <div class=\"card-head\">
       <div>
-        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Relations with a public part: locks and puzzles. Reveal or Solve publishes a witness.\">Witness Relations Chain</span></h2>
+        <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks and puzzles. Reveal or Solve publishes the code or the answer.\">Public Proofs Chain</span></h2>
         {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.pubWitnessEntries.length}</span>
@@ -1714,8 +1717,8 @@ def renderLedgerSignaturesChain (s : EditorState) : String :=
 
 /-- Render Panel 2: `Ledger`, the shared world. A bar with the clock and the latest activity, then
 the secrets (each shows its policy on demand: the diagram, and what it waits for in words, with
-links to the entries it depends on), then the four event chains: signatures, commitments, private codes,
-public witnesses. Events happen on their own chains, never on a secret's row. Each list is drawn
+links to the entries it depends on), then the four event chains: signatures, commitments, private proofs,
+public proofs. Events happen on their own chains, never on a secret's row. Each list is drawn
 beside its descriptions as a small chain of data tiles, one per entry. -/
 def renderLedgerPage (s : EditorState) : String :=
   let validLits := s.bulletin.map ExecAttestation.lit
@@ -1927,8 +1930,8 @@ def renderDetailsDrawer (s : EditorState) : String :=
           <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon timestamp <code>T = Now + Δ</code>.</div>
           <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, t₀)</code> + beacon <code>σ(t₁)</code> with <code>t₁ ≥ t₀ + Δ</code>).</div>
           <div><b>Commitment Match</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
-          <div><b>Private Code</b> — Zero-knowledge proof that its holder knows a number <code>w</code> with <code>P(w)·G = Y</code>: <code>P</code> is the entry's quadratic, <code>G</code> the curve's base point, <code>Y</code> the entry's public point. <code>w</code> is never shown; it is made from the code and the entry's coefficients through SHA-256. Only a curve point computed from the code is published. Recovering the code means guessing it (guesses can be tested offline, so a short or common code is not protected) or solving a discrete logarithm on this demo's 512-bit pairing curve, which gives roughly 80-bit security at best, below today's 128-bit standard. Exactly, the proof shows knowledge of <code>w</code> and <code>β</code> with <code>Y = P(w)·G + β·H</code>; nobody knows how <code>H</code> relates to <code>G</code>, so for a <code>Y</code> the studio computed, <code>β = 0</code> and <code>w</code> is the code's number or the other root of the same quadratic. Proving runs on this demo's server, which sees the code when it is typed, and its arithmetic is not constant-time. One proof opens every secret that names the entry.</div>
-          <div><b>Public Witness</b> — The Witness Relations Chain holds relations <code>R(x, w)</code> by their public part <code>x</code>; publishing a witness <code>w</code> that satisfies one meets the condition. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code can be found by trying candidates against the public statement.</div>
+          <div><b>Private Proof</b> — Zero-knowledge proof that its holder knows a number <code>w</code> with <code>P(w)·G = Y</code>: <code>P</code> is the entry's quadratic, <code>G</code> the curve's base point, <code>Y</code> the entry's public point. <code>w</code> is never shown; it is made from the code and the entry's coefficients through SHA-256. Only a curve point computed from the code is published. Recovering the code means guessing it (guesses can be tested offline, so a short or common code is not protected) or solving a discrete logarithm on this demo's 512-bit pairing curve, which gives roughly 80-bit security at best, below today's 128-bit standard. Exactly, the proof shows knowledge of <code>w</code> and <code>β</code> with <code>Y = P(w)·G + β·H</code>; nobody knows how <code>H</code> relates to <code>G</code>, so for a <code>Y</code> the studio computed, <code>β = 0</code> and <code>w</code> is the code's number or the other root of the same quadratic. Proving runs on this demo's server, which sees the code when it is typed, and its arithmetic is not constant-time. One proof opens every secret that names the entry.</div>
+          <div><b>Public Proof</b> — The Public Proofs Chain holds relations <code>R(x, w)</code> by their public part <code>x</code>; publishing a witness <code>w</code> that satisfies one meets the condition. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code can be found by trying candidates against the public statement.</div>
           <div><b>The four chains</b> — the Ledger's public lists: secrets (as locked boxes), commitments, private-proof locks and public-witness locks. Each is an ordered list that only grows while a world lasts. This demo does not hash-link the entries.</div>
         </div>
       </div>
@@ -1948,8 +1951,8 @@ def renderDetailsDrawer (s : EditorState) : String :=
         <strong style=\"{head}\">Under the hood</strong>
         <div style=\"color:#475569;margin-top:3px;\">The exact statement or key behind every entry. Arithmetic is modulo the prime <code>q = 2^255 + 95</code>.</div>
         <div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:10px;font-size:11.5px;\">
-          <div><div style=\"{sub}\">Private codes</div><table>{zkRows}</table></div>
-          <div><div style=\"{sub}\">Witness relations</div><table>{pwRows}</table></div>
+          <div><div style=\"{sub}\">Private proofs</div><table>{zkRows}</table></div>
+          <div><div style=\"{sub}\">Public proofs</div><table>{pwRows}</table></div>
           <div><div style=\"{sub}\">Commitments</div><div class=\"mono\" style=\"color:#0369a1;margin-bottom:3px;\">SRS₂ = {escapeHtml s.kzgParams.srsG2.shortLabel}</div><table>{commRows}</table></div>
           <div><div style=\"{sub}\">Authorities and verifiers (public keys)</div><table>{keyRows}</table></div>
         </div>

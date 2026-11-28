@@ -173,7 +173,7 @@ def parseDateYMD (s : String) : Option (Nat × Nat × Nat) :=
       some (yr, mo, dy)
   | _ => none
 
-/-- Realistic computable predicate families for `Public Witness` (where `w : Nat` is publicly
+/-- Realistic computable predicate families for `Public Proof` (where `w : Nat` is publicly
 revealed on-ledger, unlocking non-quadratic trapdoor, hashlock, discrete-log, and PoW checks). -/
 inductive PubPredKind where
   /-- Semiprime factorization bounty: `1 < w ∧ w < target ∧ target % w == 0`. -/
@@ -234,7 +234,7 @@ def formatQuadPoly (v : String) (a2 a1 a0 : Nat) : String :=
     else [toString a0]
   String.intercalate "+" (t2 ++ t1 ++ t0)
 
-/-- Short hex label of the curve point in a `Private Code` statement
+/-- Short hex label of the curve point in a `Private Proof` statement
 `y = 2^1040 + x·2^520 + y'`: the first and last hex digits of the x-coordinate. Plain arithmetic
 on the number, so a `y` of any other form still gets a label. -/
 def zkPointShort (y : Nat) : String :=
@@ -245,10 +245,10 @@ def zkPointShort (y : Nat) : String :=
 /-- Atomic disclosure condition spanning the five base classes plus shifted relative-time leaves:
 - `sig signerId tag`: public-key entity `signerId` signs `(tag, expected)`.
 - `time epoch`: **Absolute Time** — oblivious `drand`/`tlock` beacon (`timeBeaconId`) attests round `t ≥ epoch`.
-- `snark a2 a1 a0 y`: **Private Code** — stateless ZK verifier (`zkVerifierId`) verifies
+- `snark a2 a1 a0 y`: **Private Proof** — stateless ZK verifier (`zkVerifierId`) verifies
   knowledge of a *hidden* `w ∈ 𝔽_q` with `(a₂·w² + a₁·w + a₀)·G = Y`, where `y` holds the curve
   point `Y` as one number.
-- `pubWitness kind target`: **Public Witness** — stateless evaluator (`pubWitnessId`) directly
+- `pubWitness kind target`: **Public Proof** — stateless evaluator (`pubWitnessId`) directly
   checks a *publicly revealed* `w` against an arbitrary computable predicate.
 - `kzg polyId z y`: **Sealed Commitment** — signer-free KZG vector opening `polyId[z] = y`.
 - `after anchor deltaHours`: **Relative Time** — `anchor` was verified and timestamped on the
@@ -330,8 +330,8 @@ def prettyHuman : EventAtom → String
       else s!"Sign · {oid}:\"{tag}\""
   | .time ep => s!"Elapsed Time · {formatBeaconUtc ep}"
   | .snark a2 a1 a0 y =>
-      s!"Private Code · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
-  | .pubWitness k t => s!"Public Witness · {k.describe t}"
+      s!"Private Proof · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
+  | .pubWitness k t => s!"Public Proof · {k.describe t}"
   | .kzg pid z y => s!"Sealed · {pid}[#{z}] = {y}"
   | .after anchor d => s!"Relative Time · +{formatDuration d} after ({prettyHuman anchor})"
 
@@ -354,10 +354,10 @@ def prettyHuman : SignedLit → String
   | { atom := .time ep, expected := true } => s!"Elapsed Time · ≥ {formatBeaconUtc ep}"
   | { atom := .time ep, expected := false } => s!"Unprovable · before {formatBeaconUtc ep}"
   | { atom := .snark a2 a1 a0 y, expected := true } =>
-      s!"Private Code · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
+      s!"Private Proof · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
   | { atom := .snark a2 a1 a0 y, expected := false } =>
-      s!"Never met · ¬Private Code · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
-  | { atom := .pubWitness k t, expected := true } => s!"Public Witness · {k.describe t}"
+      s!"Never met · ¬Private Proof · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
+  | { atom := .pubWitness k t, expected := true } => s!"Public Proof · {k.describe t}"
   | { atom := .pubWitness k t, expected := false } => s!"No w · {k.describe t}"
   | { atom := .kzg pid z y, expected := true } => s!"Sealed · {pid}[#{z}] = {y}"
   | { atom := .kzg pid z y, expected := false } => s!"Sealed · {pid}[#{z}] ≠ {y}"

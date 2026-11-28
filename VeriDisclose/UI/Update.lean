@@ -67,9 +67,9 @@ inductive UIAction where
   | addChildLeaf (path : NodePath)
   /-- Append a new `Time` leaf to the gate at `path`. -/
   | addTimeChild (path : NodePath)
-  /-- Append a new `Private Code` leaf to the gate at `path`. -/
+  /-- Append a new `Private Proof` leaf to the gate at `path`. -/
   | addSnarkChild (path : NodePath)
-  /-- Append a new `Public Witness` leaf to the gate at `path`. -/
+  /-- Append a new `Public Proof` leaf to the gate at `path`. -/
   | addPubWitnessChild (path : NodePath)
   /-- Append a new `Record Match` leaf to the gate at `path`. -/
   | addKzgChild (path : NodePath)
@@ -131,10 +131,10 @@ inductive UIAction where
   | setCommitmentMatch (onSecretTab : Bool) (pid : String) (y : Nat) (negated : Bool)
   /-- Open commitment `pid` on the Ledger (all variables if `varIdx? = none`, or just `varIdx?`). -/
   | openCommitment (pid : String) (varIdx? : Option Nat)
-  /-- Register a new public statement `(a₂·w² + a₁·w + a₀)·G = Y` on the `Private Codes Chain`
+  /-- Register a new public statement `(a₂·w² + a₁·w + a₀)·G = Y` on the `Private Proofs Chain`
   from the holder's number `secretW` (`secretW` is discarded; only the point `Y` is kept). -/
   | registerZkConstraint (title : String) (a2 a1 a0 secretW : Nat)
-  /-- Register a new public mathematical statement `R(target, w)` on the `Witness Relations Chain`
+  /-- Register a new public mathematical statement `R(target, w)` on the `Public Proofs Chain`
   computed automatically from `secretW` (`secretW` is discarded). -/
   | registerPubWitness (title : String) (kind : PubPredKind) (secretW : Nat)
   /-- Immediately verify and publish world events (e.g. ZK proof, signature, or public witness)
@@ -157,11 +157,11 @@ def defaultLeaf : CanvasNode :=
 def defaultTimeLeaf : CanvasNode :=
   .leaf (.time 86400)
 
-/-- Default `Private Code` leaf (`ZK Recovery Key`). -/
+/-- Default `Private Proof` leaf (`ZK Recovery Key`). -/
 def defaultSnarkLeaf : CanvasNode :=
   .leaf defaultZkAtom
 
-/-- Default `Public Witness` leaf (`HTLC Preimage SHA256≡343`). -/
+/-- Default `Public Proof` leaf (`HTLC Preimage SHA256≡343`). -/
 def defaultPubWitnessLeaf : CanvasNode :=
   .leaf defaultPwAtom
 
@@ -1420,7 +1420,8 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
   | .registerPubWitness rawTitle kind secretW =>
       let nextIdx := s.pubWitnessEntries.length + 1
       let cleanTitle :=
-        if rawTitle.trimAscii.isEmpty then s!"Witness Relation #{nextIdx}"
+        if rawTitle.trimAscii.isEmpty then
+          if kind == .hashLock then s!"Claim Code #{nextIdx}" else s!"Public Proof #{nextIdx}"
         else rawTitle.trimAscii.toString
       let target :=
         match kind with

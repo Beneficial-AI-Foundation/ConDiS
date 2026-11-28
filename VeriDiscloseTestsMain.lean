@@ -318,13 +318,13 @@ def main : IO Unit := do
   let zkVaultEntry := (stZkProven.ledger.find? (·.secretName == "FounderZK Vault")).getD default
   assertCond "Private proofs: registering keeps P(w)=y public without storing w, and Prove unlocks the secret"
     (stZkPol.zkConstraints.any (fun t ↦ t.title == "Founder Passcode" && t.sampleY == customTargetY) &&
-      (htmlZkLock.splitOn ">Private Codes Chain (").length ≥ 2 &&
+      (htmlZkLock.splitOn ">Private Proofs Chain (").length ≥ 2 &&
       (htmlZkLock.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkLock.splitOn "Founder Passcode").length ≥ 2 &&
       stZkSealed.activeTab == 2 &&
       zkVaultEntry.unlockedProof?.isSome &&
       zkVaultEntry.verified &&
-      (htmlZkProven.splitOn "Private Codes Chain</span></h2>").length ≥ 2 &&
+      (htmlZkProven.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
       (htmlZkProven.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlZkProven.splitOn "✓ Proven").length ≥ 2)
 
@@ -365,17 +365,17 @@ def main : IO Unit := do
       (htmlPage2.splitOn "Slot").length == 1 &&
       (htmlLedger.splitOn "Secrets Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Commitments Chain</span></h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Private Codes Chain</span></h2>").length ≥ 2 &&
-      (htmlLedger.splitOn "Witness Relations Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
+      (htmlLedger.splitOn "Public Proofs Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Signatures Chain</span></h2>").length ≥ 2 &&
       (htmlLedger.splitOn "Chain</span></h2>").length == 6 &&
       (htmlLedger.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlLedger.splitOn "Policy Tree · Oracle + Proof Gate").length ≥ 2)
 
-  -- 8. Realistic Public Witness Predicates & On-the-Fly Template Editing on `Lock Secret`
+  -- 8. Realistic Public Proof Predicates & On-the-Fly Template Editing on `Lock Secret`
   let hTag42 := sha256TagMod1000 42
   let powSols := solvePubWitnessBounded .powNonce 7
-  assertCond "Public Witness evaluates Factor(2021), SHA256(343), DiscreteLog(48694), and PoW(#7)"
+  assertCond "Public Proof evaluates Factor(2021), SHA256(343), DiscreteLog(48694), and PoW(#7)"
     (hTag42 == 343 &&
       evalPubWitnessPred .factor 2021 43 &&
       !evalPubWitnessPred .factor 2021 2021 &&
@@ -447,9 +447,9 @@ def main : IO Unit := do
   let htmlPurePw := renderFullStudioPage stPurePw
   let stPureDms := initialEditorState.update (.selectSavedPolicy "dead_man_switch")
   let htmlPureDms := renderFullStudioPage stPureDms
-  assertCond "Lock Secret leaves target inputs blank until edited, derives Public Witnesses & Private Proofs cleanly, and leaks zero values"
+  assertCond "Lock Secret leaves target inputs blank until edited, derives Public Proofs & Private Proofs cleanly, and leaks zero values"
     ((htmlLiveSwap.splitOn "Swap code").length ≥ 2 &&
-      (htmlLiveSwap.splitOn ">Witness Relations Chain (").length ≥ 2 &&
+      (htmlLiveSwap.splitOn ">Public Proofs Chain (").length ≥ 2 &&
       (htmlLiveSwap.splitOn "inst-pwtgt-").length == 1 &&
       (htmlStructSwap.splitOn ">a code or answer</text>").length ≥ 2 &&
       (htmlStructSwap.splitOn ">after a delay</text>").length ≥ 2 &&
@@ -459,7 +459,7 @@ def main : IO Unit := do
       (htmlTypedExam.splitOn "Contest = 42").length ≥ 2 &&
       (htmlTypedExam.splitOn "value=\"42\"").length ≥ 2 &&
       (htmlPureZk.splitOn "inst-y-0").length == 1 &&
-      (htmlPurePw.splitOn ">Witness Relations Chain (").length ≥ 2 &&
+      (htmlPurePw.splitOn ">Public Proofs Chain (").length ≥ 2 &&
       (htmlPurePw.splitOn "Alice DLog").length ≥ 2 &&
       evalPubWitnessPred .discreteLog newPwTpl.target 137 &&
       !(newZkTpl.a2 == 1 && newZkTpl.a1 == 97 && newZkTpl.a0 == 1337) &&
@@ -645,7 +645,7 @@ def main : IO Unit := do
       entryBeta2.verified)
 
   -- Wire codec roundtrip check on `pubWitness` + `Policy.after` + `EventAtom.after` blobs & policies
-  assertCond "Wire codec roundtrips Public Witness & Relative Time (`Policy.after`) blobs & policies losslessly"
+  assertCond "Wire codec roundtrips Public Proof & Relative Time (`Policy.after`) blobs & policies losslessly"
     (decodePolicyFrames (encodePolicyFrames stInst2Pre.canvas.toPolicy) ==
         some stInst2Pre.canvas.toPolicy &&
       decodePolicyFrames (encodePolicyFrames stGovPre.canvas.toPolicy) ==
@@ -1161,7 +1161,7 @@ def main : IO Unit := do
       (htmlLost1.splitOn ">Cannot open</span>").length ≥ 2 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)
 
-  -- 16. Lock Secret. A public witness condition names the object behind it in plain words; the
+  -- 16. Lock Secret. A public proof condition names the object behind it in plain words; the
   -- math view says what is public and what the witness is. The chain picker sits below the rows.
   -- (The Details drawer repeats every entry's math, so these checks look at the page above it.)
   let aboveDetails := fun (st : EditorState) ↦
@@ -1171,8 +1171,8 @@ def main : IO Unit := do
   let stPwFactor ← applyClientRequestIO stPw
     "{\"kind\":\"instActivePubWitness\",\"path\":\"root\",\"pwId\":\"pw_factor\"}"
   let htmlPwFactor := aboveDetails stPwFactor
-  let beforePicker := (htmlPw.splitOn "Witness Relations Chain (").headD ""
-  assertCond "Lock Secret: a public witness names its object, what is public and what the witness is"
+  let beforePicker := (htmlPw.splitOn "Public Proofs Chain (").headD ""
+  assertCond "Lock Secret: a public proof names its object, what is public and what the witness is"
     ((htmlPw.splitOn
         "<span class=\"cond-what\">hash lock · met when its code is published</span>").length == 2 &&
       (htmlPw.splitOn ("<b>Public:</b> the lock y = " ++
@@ -1186,15 +1186,42 @@ def main : IO Unit := do
       (htmlPwFactor.splitOn
         "<b>Witness:</b> a number w with 1 &lt; w &lt; N that divides N").length == 2 &&
       (beforePicker.splitOn "class=\"param-list\"").length == 2 &&
-      -- What is created is a relation, and the drawer says which: a hash lock whose witness is
-      -- the code. The other kind of entry is a private code.
-      (htmlPw.splitOn "+ New witness relation</summary>").length == 2 &&
+      -- The drawer creates a claim code and says what it is: a hash lock of the code.
+      (htmlPw.splitOn "+ New claim code</summary>").length == 2 &&
       (htmlPw.splitOn ">Hash lock</span>").length == 2 &&
-      (htmlPw.splitOn "Code (the witness):").length == 2 &&
+      (htmlPw.splitOn "color:#164e63;\">Code:</span>").length == 2 &&
       (htmlPw.splitOn "New public witness").length == 1 &&
       (htmlPw.splitOn "btn-amber").length == 1 &&
-      (starterPolicies.find? (·.id == "secret_proof")).map (·.title) == some "Private Code" &&
-      (starterPolicies.find? (·.id == "pub_witness")).map (·.title) == some "Public Witness")
+      (starterPolicies.find? (·.id == "secret_proof")).map (·.title) == some "Private Proof" &&
+      (starterPolicies.find? (·.id == "pub_witness")).map (·.title) == some "Public Proof")
+
+  -- 16b. Status words say what each condition waits for. An opened commitment shows its value,
+  -- and the empty field beside it asks for the value to compare with. The two kinds of proof
+  -- condition are named Private Proof and Public Proof; no page uses the old names.
+  let stCm0 := initialEditorState.update (.selectSavedPolicy "data_check")
+  let stCm1 := stCm0.update (.openCommitment "trial" none)
+  let trialVal := ((initialEditorState.kzgEntries.find? (·.id == "trial")).map
+    (fun e ↦ evalPolyModQ e.proverCoeffs 0)).getD 0
+  let htmlCm0 := aboveDetails stCm0
+  let htmlCm1 := aboveDetails stCm1
+  let htmlZkRow := aboveDetails (initialEditorState.update (.selectSavedPolicy "secret_proof"))
+  let everyPage :=
+    (lockPages ++ structPages ++ ledgerPages ++ [stCm1, stPwFactor]).map renderStudioInner
+  let oldWords := ["◌ Waiting", "enter a value", "Public Witness", "Witness Relation",
+    "witness relation", "Private Codes Chain", ">Private Code<", "WITNESS<", "Code (the witness)"]
+  let oldWordsFound := oldWords.filter fun w ↦ everyPage.any fun h ↦ (h.splitOn w).length != 1
+  assertCond s!"Lock Secret says what each condition waits for, and the old category names are gone {oldWordsFound}"
+    ((htmlCm0.splitOn "<span class=\"pill pill-unknown\">◌ Not opened yet</span>").length == 2 &&
+      (htmlCm0.splitOn "placeholder=\"type a value\"").length ≥ 2 &&
+      (htmlCm1.splitOn s!"<span class=\"pill pill-info\">✓ Opened: {trialVal}</span>").length == 2 &&
+      (htmlZkRow.splitOn "<span class=\"pill pill-unknown\">◌ Not proven yet</span>").length == 2 &&
+      (htmlPw.splitOn "<span class=\"pill pill-unknown\">◌ Not revealed yet</span>").length == 2 &&
+      (htmlPwFactor.splitOn "<span class=\"pill pill-unknown\">◌ Not solved yet</span>").length == 2 &&
+      (htmlZkRow.splitOn ">Private Proof</span>").length ≥ 2 &&
+      (htmlPw.splitOn ">Public Proof</span>").length ≥ 2 &&
+      (htmlBusy.splitOn "Private Proofs Chain</span></h2>").length ≥ 2 &&
+      (htmlBusy.splitOn "Public Proofs Chain</span></h2>").length ≥ 2 &&
+      oldWordsFound.isEmpty)
 
   -- Nothing is filled in silently at lock time: an empty secret, a comparison value nobody typed
   -- and a value that is not a number are each refused with a notice. A reshaped diagram forgets
@@ -1232,7 +1259,7 @@ def main : IO Unit := do
       (htmlEscLock.splitOn
         "Signed or declined on the Signatures Chain once the secret is locked").length == 4 &&
       (htmlPw.splitOn
-        s!"data-tip=\"{publicWitnessTip .hashLock}\">Public Witness</span>").length == 2 &&
+        s!"data-tip=\"{publicWitnessTip .hashLock}\">Public Proof</span>").length == 2 &&
       (htmlPw.splitOn ("event.key === 'Enter' &amp;&amp; !event.isComposing) " ++
         "{ submitSealSecret(); }")).length == 3 &&
       (htmlPw.splitOn " title=\"").length == 1)
@@ -1268,7 +1295,7 @@ def main : IO Unit := do
   let smallDiagramText := pages5.flatMap fun html ↦
     (sizesAfter html "font-size=\"").filter (· < 95)
   let smallCssText := (sizesAfter studioCss "font-size:").filter (· < 110)
-  -- One green family, one red family, and the calmer violet of Private Code: none of the shades
+  -- One green family, one red family, and the calmer violet of Private Proof: none of the shades
   -- they replaced is left in the pages or the stylesheet.
   let offFamily := ["#10b981", "#6ee7b7", "#047857", "#166534", "#d1fae5", "#b91c1c", "#f87171",
     "#fecaca", "#fff5f5", "#7e22ce", "#9333ea", "#f3e8ff"]
@@ -1285,4 +1312,4 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 55 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 56 End-to-End VeriDisclose Checks Passed! ==="

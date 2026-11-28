@@ -554,7 +554,7 @@ structure WitnessPolyTemplate where
   demoSecret : String := ""
   deriving DecidableEq, Inhabited
 
-/-- Starter `Private Code` entry whose statement is derived from the public demo code `demo`,
+/-- Starter `Private Proof` entry whose statement is derived from the public demo code `demo`,
 exactly as a user-registered code would be. -/
 def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) :
     WitnessPolyTemplate :=
@@ -562,11 +562,11 @@ def mkStarterZk (id title shortTitle : String) (a2 a1 a0 : Nat) (demo : String) 
     sampleY := zkStatementNat a2 a1 a0 (codeToZkScalar a2 a1 a0 demo),
     shortTitle := shortTitle, demoSecret := demo }
 
-/-- Starter entry `Recovery Credential`: the default `Private Code` wherever one is needed. -/
+/-- Starter entry `Recovery Credential`: the default `Private Proof` wherever one is needed. -/
 def recoveryCredential : WitnessPolyTemplate :=
   mkStarterZk "salted_cred" "Recovery Credential" "Recovery" 1 97 1337 "tulip-harbor-42"
 
-/-- Catalog of public statements `P(w)·G = Y` on the `Private Codes Chain`. -/
+/-- Catalog of public statements `P(w)·G = Y` on the `Private Proofs Chain`. -/
 def witnessPolyTemplates : List WitnessPolyTemplate := [
   recoveryCredential,
   mkStarterZk "rabin_pass" "Beneficiary Passcode" "Beneficiary" 1 1 0 "maple-quartz-7",
@@ -586,8 +586,8 @@ def signatureTip : String := "An authority's signature for one secret. Public on
 /-- What a public witness of kind `k` is, in one short phrase. Shown on hover; it depends only on
 whether the entry is a claim code or an open puzzle. -/
 def publicWitnessTip (k : PubPredKind) : String :=
-  if k == .hashLock then "Hash lock. Its witness is a code, public once used."
-  else "Open puzzle. Its witness is an answer anyone can work out."
+  if k == .hashLock then "Hash lock. Its code becomes public when used."
+  else "Open puzzle. Anyone can work out an answer and publish it."
 
 /-- Statement of `recoveryCredential` as a policy atom (new leaves, starter policies, seed demo). -/
 def defaultZkAtom : EventAtom :=
@@ -600,7 +600,7 @@ def shortNat (n : Nat) : String :=
   if s.length ≤ 14 then s
   else (s.take 4).toString ++ "…" ++ (s.drop (s.length - 4)).toString
 
-/-- Clean mathematical statement for a `Public Witness` condition `(kind, target)`. -/
+/-- Clean mathematical statement for a `Public Proof` condition `(kind, target)`. -/
 def formatPubWitnessFormula (kind : PubPredKind) (target : Nat) : String :=
   match kind with
   | .hashMod => s!"SHA-256(w) mod 1000 = {target % 1000}"
@@ -619,7 +619,7 @@ def revealedText (kind : PubPredKind) (w : Nat) : String :=
       | none => s!"#{shortNat w}"
   | _ => toString w
 
-/-- Public mathematical statement `R(target, w)` registered on the `Witness Relations Chain`
+/-- Public mathematical statement `R(target, w)` registered on the `Public Proofs Chain`
 (unlocked when `w` is publicly revealed in plaintext on the Ledger). -/
 structure PublicWitnessTemplate where
   /-- Entry slug (`"pw_hash"`, `"pw_dlog"`, etc.). -/
@@ -643,7 +643,7 @@ structure PublicWitnessTemplate where
 def demoSwapCode : String := "swap-alpha"
 
 /-- Starter entry `Swap Claim Code`: a real hash lock on `demoSwapCode`, and the default
-`Public Witness` wherever one is needed. -/
+`Public Proof` wherever one is needed. -/
 def swapClaimCode : PublicWitnessTemplate :=
   { id := "pw_code"
     title := "Swap Claim Code"
@@ -653,7 +653,7 @@ def swapClaimCode : PublicWitnessTemplate :=
     shortTitle := "Swap code"
     demoSecret := demoSwapCode }
 
-/-- Starter public statements on the `Witness Relations Chain`: one claim code (only its holder can
+/-- Starter public statements on the `Public Proofs Chain`: one claim code (only its holder can
 reveal it) and two open puzzles (anyone can compute the answer). -/
 def pubWitnessTemplates : List PublicWitnessTemplate := [
   swapClaimCode,
@@ -675,11 +675,11 @@ def pubWitnessTemplates : List PublicWitnessTemplate := [
 def defaultPwAtom : EventAtom :=
   .pubWitness swapClaimCode.kind swapClaimCode.target
 
-/-- Chain entry carrying the `Private Code` statement `(a2, a1, a0, y)`, when it is listed. -/
+/-- Chain entry carrying the `Private Proof` statement `(a2, a1, a0, y)`, when it is listed. -/
 def findZkEntry? (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : Option WitnessPolyTemplate :=
   zks.find? (fun t ↦ t.a2 == a2 && t.a1 == a1 && t.a0 == a0 && t.sampleY == y)
 
-/-- Chain entry carrying the `Public Witness` statement `(k, t)`, when it is listed. -/
+/-- Chain entry carrying the `Public Proof` statement `(k, t)`, when it is listed. -/
 def findPwEntry? (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) :
     Option PublicWitnessTemplate :=
   pws.find? (fun p ↦ p.kind == k && p.target == t)
@@ -692,7 +692,7 @@ def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTem
   | .snark a2 a1 a0 y =>
       match findZkEntry? zks a2 a1 a0 y with
       | some t => t.title
-      | none => "Private Code"
+      | none => "Unlisted code"
   | .pubWitness k t =>
       match findPwEntry? pws k t with
       | some p => p.title
@@ -903,8 +903,8 @@ def defaultOracles : List ExecOracleKey := [
   mkDemoOracle "pk2" "Security Auditor (pk₂)",
   mkDemoOracle "pk3" "Price Oracle (pk₃)",
   mkDemoOracle timeBeaconId "Time",
-  mkDemoOracle zkVerifierId "Private Code Verifier",
-  mkDemoOracle pubWitnessId "Public Witness Verifier",
+  mkDemoOracle zkVerifierId "Private Proof Verifier",
+  mkDemoOracle pubWitnessId "Public Proof Verifier",
   mkDemoOracle relTimeId "Relative Time Verifier",
   mkDemoOracle logAuthorityId "Timestamp Log"
 ]
@@ -946,16 +946,16 @@ def starterPolicies : List SavedPolicy := [
     title := "Commitment Match"
     policy := .atom (.kzg "trial" 0 1) },
   { id := "secret_proof"
-    title := "Private Code"
+    title := "Private Proof"
     policy := .atom defaultZkAtom },
   { id := "pub_witness"
-    title := "Public Witness"
+    title := "Public Proof"
     policy := .atom defaultPwAtom },
   { id := "relative_time"
     title := "Relative Time"
     policy := .after 21600 (.atom (.sig "pk1" blobScopeTag)) },
   { id := "htlc_swap"
-    title := "Witness-Locked Swap"
+    title := "Hash-Locked Swap"
     policy := .or [
       .and [
         .atom (.sig "pk1" blobScopeTag),
@@ -1043,15 +1043,15 @@ structure EditorState where
   secretNameDraft : String := ""
   /-- Confidential secret plaintext input on `1. Lock Secret`. -/
   secretDraft : String := ""
-  /-- Registered signer keys + `Time` + `Private Code` + `Public Witness` verifiers. -/
+  /-- Registered signer keys + `Time` + `Private Proof` + `Public Proof` verifiers. -/
   oracles : List ExecOracleKey := defaultOracles
   /-- Public KZG SRS parameters (signer-free Commitment Match WE). -/
   kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1
   /-- Published KZG-committed blobs on the `Commitments Chain`. -/
   kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2
-  /-- Public statements `P(w)·G = Y` on the `Private Codes Chain`. -/
+  /-- Public statements `P(w)·G = Y` on the `Private Proofs Chain`. -/
   zkConstraints : List WitnessPolyTemplate := witnessPolyTemplates
-  /-- Public mathematical statements `R(target, w)` on the `Witness Relations Chain`. -/
+  /-- Public mathematical statements `R(target, w)` on the `Public Proofs Chain`. -/
   pubWitnessEntries : List PublicWitnessTemplate := pubWitnessTemplates
   /-- Unix UTC timestamp (in seconds) when the current world started (`Rewind` returns here). -/
   startTime : Nat := defaultStartUnixSec
@@ -1063,7 +1063,7 @@ structure EditorState where
   bulletin : List ExecAttestation := []
   /-- Append-only Timestamp Log inclusion receipts `(lit, r₀, sig)` across all event classes. -/
   inclusionLog : List ExecInclusionReceipt := []
-  /-- Publicly revealed witness numbers `(atom, w)` published when `Public Witness` conditions fire. -/
+  /-- Publicly revealed witness numbers `(atom, w)` published when `Public Proof` conditions fire. -/
   revealedWitnesses : List (EventAtom × Nat) := []
   /-- Concise log of recent events in the shared world. -/
   worldLog : List String := []
