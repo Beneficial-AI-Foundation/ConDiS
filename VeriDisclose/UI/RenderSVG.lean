@@ -52,7 +52,7 @@ def escapeJsSingle (s : String) : String :=
     | '\n' => acc ++ " "
     | c => acc.push c) ""
 
-/-- A line of exact math (a formula, a hex tag, a round number) under the row it belongs to. It is
+/-- A line of exact math (a formula or a hex tag) under the row it belongs to. It is
 hidden unless the page carries the `math-on` class, which the "Show math" switch in the top bar
 toggles. `html` is inserted as is, so callers escape any text. The comment markers let the test
 suite cut these parts out when it checks that the plain view shows no formula. -/
@@ -558,9 +558,9 @@ def renderStructureToolbar (s : EditorState) : String :=
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'adjustThreshold', path:'{pathStr}', delta:1})\">+</button>"
           | .afterGate d =>
               s!"<span class=\"pill pill-info mono\">AFTER +{formatDuration d}</span>
-                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:1})\">+1m</button>
-                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:360})\">+6h</button>
-                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:1440})\">+24h</button>"
+                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:60})\">+1m</button>
+                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:21600})\">+6h</button>
+                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:86400})\">+24h</button>"
           | _ => ""
         let switchBtns :=
           match kind with
@@ -578,7 +578,7 @@ def renderStructureToolbar (s : EditorState) : String :=
         let gateAfterBtn :=
           match kind with
           | .afterGate _ => ""
-          | _ => s!"<button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:360})\">+ Relative Time (+6h)</button>"
+          | _ => s!"<button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:21600})\">+ Relative Time (+6h)</button>"
         let addRow := if addBtns.isEmpty then "" else s!"<div class=\"toolbar-row\">{addBtns}</div>"
         s!"<div class=\"editor-toolbar\">
           <div class=\"toolbar-row\" style=\"margin-top:0;\">
@@ -602,7 +602,7 @@ def renderStructureToolbar (s : EditorState) : String :=
         let clsPub := match atom with | .pubWitness _ _ => "class-tab active-pubw" | _ => "class-tab"
         let timeTabBtn :=
           if underNot then ""
-          else s!"<button type=\"button\" class=\"{clsTime}\" onclick=\"sendAction(\{kind:'updateLeafTime', path:'{pathStr}', epoch:1440})\">Elapsed Time</button>"
+          else s!"<button type=\"button\" class=\"{clsTime}\" onclick=\"sendAction(\{kind:'updateLeafTime', path:'{pathStr}', epoch:86400})\">Elapsed Time</button>"
         -- NOT is not offered over a private code or a claim code: nothing can prove one wrong.
         let leafNotBtn :=
           if selected.containsTimeAtom || cannotBeDisproved atom then ""
@@ -610,7 +610,7 @@ def renderStructureToolbar (s : EditorState) : String :=
         let leafAfterBtn :=
           match atom with
           | .time _ => ""
-          | _ => s!"<button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:360})\">+ Relative Time (+6h)</button>"
+          | _ => s!"<button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:21600})\">+ Relative Time (+6h)</button>"
         s!"<div class=\"editor-toolbar\">
           <div class=\"toolbar-row\" style=\"margin-top:0;\">
             <span class=\"row-label\">Type:</span>
@@ -761,7 +761,7 @@ def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
 
 /-- `<option>` list of duration units, with `curUnit` selected. -/
 def renderDurationUnitOptions (curUnit : String) : String :=
-  let units := [("m", "minutes"), ("h", "hours"), ("w", "weeks"), ("mo", "months")]
+  let units := [("s", "seconds"), ("m", "minutes"), ("h", "hours"), ("w", "weeks"), ("mo", "months")]
   String.intercalate "" <| units.map fun (u, lbl) ↦
     let sel := if u == curUnit then "selected" else ""
     s!"<option value=\"{u}\" {sel}>{lbl}</option>"
@@ -1729,22 +1729,30 @@ def renderLedgerPage (s : EditorState) : String :=
           String.join (older.map fun ln ↦ s!"<div class=\"world-ticker older\">{escapeHtml ln}</div>")
   let stepBtn := fun (label : String) (steps : Nat) ↦
     s!"<button type=\"button\" class=\"btn btn-primary\" style=\"padding:7px 11px;font-size:12.5px;\" data-tip=\"Move the clock forward. Nothing else happens by itself.\" onclick=\"sendAction(\{kind:'stepWorld', steps:{steps}})\">{label}</button>"
+  let clockPill :=
+    if s.clockPaused then "<span class=\"pill pill-unknown mono\">Paused</span>"
+    else ""
+  let pauseBtn :=
+    if s.clockPaused then
+      "<button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" aria-pressed=\"true\" data-tip=\"Resume the UTC clock.\" onclick=\"sendAction({kind:'toggleClockPause'})\">Resume</button>"
+    else
+      "<button type=\"button\" class=\"btn\" style=\"padding:7px 11px;font-size:12.5px;\" aria-pressed=\"false\" data-tip=\"Pause the UTC clock.\" onclick=\"sendAction({kind:'toggleClockPause'})\">Pause</button>"
   let timeBar :=
     s!"<div class=\"time-arrow-bar\">
       <div>
         <div style=\"display:flex;align-items:center;gap:8px;flex-wrap:wrap;\">
           <span class=\"pill pill-info\">Shared World</span>
           <span class=\"clock-readout mono\" id=\"world-clock\">{formatBeaconFriendly s.currentTime}</span>
-          {mathInline s!"Round #{s.currentTime}"}
+          {clockPill}
         </div>
         {activityHtml}
       </div>
       <div style=\"display:flex;gap:7px;flex-wrap:wrap;align-items:center;\">
-        {stepBtn "+1 min" 1}
-        {stepBtn "+1 hour" 60}
-        {stepBtn "+1 day" 1440}
-        {stepBtn "+1 week" 10080}
-        <button type=\"button\" class=\"btn btn-indigo\" style=\"padding:7px 11px;font-size:12.5px;\" data-tip=\"Let the simulated world act once: an authority may sign or decline, a solver may answer a puzzle, the holder of a starter code may prove it. The outcome is random.\" onclick=\"sendAction(\{kind:'worldActs'})\">Let the world act</button>
+        {pauseBtn}
+        {stepBtn "+1 min" 60}
+        {stepBtn "+1 hour" 3600}
+        {stepBtn "+1 day" 86400}
+        {stepBtn "+1 week" 604800}
         <button type=\"button\" class=\"btn\" data-tip=\"Put the clock back to the start and lock every secret again. Entries and secrets stay.\" onclick=\"sendAction(\{kind:'replayWorld'})\">Rewind</button>
         <button type=\"button\" class=\"btn\" data-tip=\"Start over: fresh commitments, starter entries only, no secrets.\" onclick=\"sendAction(\{kind:'resetWorld'})\">New world</button>
       </div>
@@ -1798,12 +1806,12 @@ def renderLedgerPage (s : EditorState) : String :=
                 some s!"{verb} {revealedText k w}"
             | _ => none
           String.intercalate ", " revs
-        -- The commitment and the unlock round are exact data for the math view.
-        let roundInfo :=
+        -- The commitment and the unlock time are exact data for the math view.
+        let unlockInfo :=
           match entry.unlockedAt? with
-          | some t => s!" · unlocked at round {t}"
+          | some t => s!" · unlocked {formatBeaconFriendly t}"
           | none => ""
-        let comMath := mathInline s!"Com 0x{shortCom}{roundInfo}"
+        let comMath := mathInline s!"Com 0x{shortCom}{unlockInfo}"
         let secretZone :=
           match entry.unlockedProof? with
           | some proof =>
@@ -1916,8 +1924,8 @@ def renderDetailsDrawer (s : EditorState) : String :=
         <strong style=\"{head}\">How each condition works</strong>
         <div style=\"display:flex;flex-direction:column;gap:5px;margin-top:7px;color:#334155;\">
           <div><b>Single Signature</b> — Boneh–Franklin BLS IBE share under registered authority <code>pkᵢ</code>, cryptographically bound to the secret's unique <code>blobId</code>.</div>
-          <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon round <code>T = Now + Δ</code>.</div>
-          <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, r₀)</code> + beacon <code>σ(r₁)</code> with <code>r₁ ≥ r₀ + Δ</code>).</div>
+          <div><b>Elapsed Time (<code>Now + Δ</code>)</b> — Resolves at lock time to an oblivious <code>drand</code>/<code>tlock</code> UTC beacon timestamp <code>T = Now + Δ</code>.</div>
+          <div><b>Relative Time (<code>AFTER +Δ (Event)</code>)</b> — Unlocks <code>+Δ</code> after an event is included on the Ledger (Timestamp Log receipt <code>τ(E, t₀)</code> + beacon <code>σ(t₁)</code> with <code>t₁ ≥ t₀ + Δ</code>).</div>
           <div><b>Commitment Match</b> — Blinded KZG commitments <code>C = F(τ)•G</code>: 1-pt opening for <code>C = v</code>, 2-pt Bézout opening for <code>C ≠ v</code> (0 signers).</div>
           <div><b>Private Code</b> — Zero-knowledge proof that its holder knows a number <code>w</code> with <code>P(w)·G = Y</code>: <code>P</code> is the entry's quadratic, <code>G</code> the curve's base point, <code>Y</code> the entry's public point. <code>w</code> is never shown; it is made from the code and the entry's coefficients through SHA-256. Only a curve point computed from the code is published. Recovering the code means guessing it (guesses can be tested offline, so a short or common code is not protected) or solving a discrete logarithm on this demo's 512-bit pairing curve, which gives roughly 80-bit security at best, below today's 128-bit standard. Exactly, the proof shows knowledge of <code>w</code> and <code>β</code> with <code>Y = P(w)·G + β·H</code>; nobody knows how <code>H</code> relates to <code>G</code>, so for a <code>Y</code> the studio computed, <code>β = 0</code> and <code>w</code> is the code's number or the other root of the same quadratic. Proving runs on this demo's server, which sees the code when it is typed, and its arithmetic is not constant-time. One proof opens every secret that names the entry.</div>
           <div><b>Public Witness</b> — The Witness Relations Chain holds relations <code>R(x, w)</code> by their public part <code>x</code>; publishing a witness <code>w</code> that satisfies one meets the condition. A claim code is locked by its full SHA-256 digest and is revealed as text; the open puzzles (factoring, proof of work) have small domains that anyone can search. A short or guessable code can be found by trying candidates against the public statement.</div>
@@ -1996,6 +2004,7 @@ def renderStudioInner (s : EditorState) : String :=
   -- The browser keeps typed-but-unsent text and open drawers across a redraw only while this
   -- context (page, policy, mode) is unchanged.
   let uiCtx := s!"{s.activeTab}:{s.activePolicyId}:{if s.structureMode then "edit" else "view"}"
+  let clockRun := if !s.clockPaused then "true" else "false"
   s!"<div class=\"topbar\">
     <div class=\"brand-block\">
       {brandLogoSvg}
@@ -2006,9 +2015,9 @@ def renderStudioInner (s : EditorState) : String :=
         Ledger <span class=\"tab-count mono\">{ledgerBadge}</span>
       </button>
     </div>
-    <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas, hex tags and round numbers under each row\">Show math</button>
+    <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas and hex tags under each row\">Show math</button>
   </div>
-  <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" hidden></span>
+  <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" data-clock-run=\"{clockRun}\" hidden></span>
   {noticeHtml}
 
   {pageBody}

@@ -7,17 +7,17 @@ Authors: Beneficial AI Foundation
 module
 
 public import Std.Http
+public import Std.Time
 public import VeriDisclose.UI.RenderSVG
 
 /-!
-# `Std.Http` Server and Randomized World Simulation Driver
+# `Std.Http` Server and Interactive Studio Driver
 
 Serves:
-1. Interactive three-workspace application (`GET /`, `GET /studio`, `POST /api/ui/action`);
+1. Interactive application (`GET /`, `GET /studio`, `POST /api/ui/action`);
 2. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
-3. OS-CSPRNG-driven world simulation (`sampleWorldEventsIO`), generating BLS signatures,
-   signer-free KZG openings, puzzle answers, and zero-knowledge proofs for the starter private
-   codes whose demo codes are public.
+3. Real cryptographic commitment, signature, zero-knowledge proof, witness relation, and live UTC
+   clock handlers over `EditorState`.
 -/
 
 @[expose] public section
@@ -30,76 +30,25 @@ open VeriDisclose.Wire
 open VeriDisclose.UI
 
 /-- Parse a gate slug (`"and"`, `"or"`, `"not"`, `"after"`, `"thresh"`) into a `GateKind`. -/
-def parseGateSlug (g : String) (deltaHours : Nat := 6) : GateKind :=
+def parseGateSlug (g : String) (deltaSecs : Nat := 21600) : GateKind :=
   match g with
   | "or" => .orGate
   | "not" => .notGate
-  | "after" => .afterGate (max 1 deltaHours)
+  | "after" => .afterGate (max 1 deltaSecs)
   | "thresh" => .thresholdGate 2
   | _ => .andGate
 
-/-- Construct the initial studio state with a freshly sampled OS-CSPRNG world record catalog. -/
+/-- Current OS wall-clock UTC timestamp in Unix seconds (`≥ 1`). -/
+def nowUnixSecondsIO : IO Nat := do
+  let ts ← Std.Time.Timestamp.now
+  return max 1 ts.toSecondsSinceUnixEpoch.val.toNat
+
+/-- Construct the initial studio state starting at the current UTC time with a freshly sampled
+OS-CSPRNG world record catalog. -/
 def mkInitialStudioStateIO : IO EditorState := do
   let (kp, ke) ← sampleRandomKzgWorldIO
-  return initialEditorState.update (.resetWorld kp ke)
-
-/-- Sample newly arrived real-world witness events during a **Time Arrow** step (`IO`). -/
-def sampleWorldEventsIO (st : EditorState) : IO (List WorldEvent) := do
-  let lits := EditorState.allLedgerSignedLits st.ledger
-  let pending := (EditorState.allLedgerAtoms st.ledger).filter fun atom ↦
-    (match atom with | .time _ => false | _ => true) &&
-      !(st.bulletin.any (fun a ↦ a.lit.atom == atom))
-  let mut evs : List WorldEvent := []
-  for atom in pending do
-    match atom with
-    | .time _ | .after _ _ => pure ()
-    | .sig oid tag =>
-        let rb ← IO.getRandomBytes 2
-        let onlyNeg :=
-          lits.any (fun l ↦ l.atom == atom && !l.expected) &&
-            !lits.any (fun l ↦ l.atom == atom && l.expected)
-        if rb[0]!.toNat % 100 < 45 then
-          let pTrue := if onlyNeg then 25 else 75
-          let exp := rb[1]!.toNat % 100 < pTrue
-          evs := evs ++ [.sigEvent oid tag exp]
-    | .snark a2 a1 a0 y =>
-        let rb ← IO.getRandomBytes 1
-        if rb[0]!.toNat % 100 < 48 then
-          -- Only the holder of a private code can prove it. The simulated world holds just the
-          -- public demo codes of the starter entries; a code registered by a user is proven by
-          -- that user alone.
-          match findZkEntry? st.zkConstraints a2 a1 a0 y with
-          | some t =>
-              if !t.demoSecret.isEmpty then
-                let proof? ← execProveR1csIO a2 a1 a0 y (codeToZkScalar a2 a1 a0 t.demoSecret)
-                if let some zkProof := proof? then
-                  evs := evs ++ [.snarkPos a2 a1 a0 y zkProof]
-          | none => pure ()
-    | .pubWitness kind target =>
-        let rb ← IO.getRandomBytes 2
-        if rb[0]!.toNat % 100 < 52 then
-          if kind == .hashLock then
-            -- Nobody can search for a claim code. The simulated world only knows the public demo
-            -- code of a starter entry; a code registered by a user is revealed by that user alone.
-            match findPwEntry? st.pubWitnessEntries kind target with
-            | some p =>
-                if !p.demoSecret.isEmpty then
-                  evs := evs ++ [.pubWitnessPos kind target (claimCodeToNat p.demoSecret)]
-            | none => pure ()
-          else
-            match solvePubWitnessBounded kind target with
-            | [] =>
-                if execIsPubWitnessUnsatisfiable kind target then
-                  evs := evs ++ [.pubWitnessNeg kind target]
-            | sols =>
-                let pickIdx := rb[1]!.toNat % sols.length
-                let w := sols[pickIdx]?.getD (sols.headD 1)
-                evs := evs ++ [.pubWitnessPos kind target w]
-    | .kzg pid z y =>
-        let rb ← IO.getRandomBytes 1
-        if rb[0]!.toNat % 100 < 52 then
-          evs := evs ++ [.kzgEvent pid z y]
-  return evs
+  let now ← nowUnixSecondsIO
+  return initialEditorState.update (.resetWorld kp ke now)
 
 /-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Codes Chain`,
 `Witness Relations Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
@@ -107,7 +56,7 @@ def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let pOffer : Policy := .atom (.kzg "offer" 0 250)
   let pRecov : Policy := .atom defaultZkAtom
   let pSwap : Policy := .atom defaultPwAtom
-  let pRelAudit : Policy := .after 360 (.not (.atom (.kzg "audit" 0 0)))
+  let pRelAudit : Policy := .after 21600 (.not (.atom (.kzg "audit" 0 0)))
   let c1 ← sampleDepositCoinsIO pOffer.toNNF
   let c2 ← sampleDepositCoinsIO pRecov.toNNF
   let c3 ← sampleDepositCoinsIO pSwap.toNNF
@@ -228,13 +177,16 @@ def impossibleNegation? (pol : Policy) : Option String :=
       | _ => some "a claim code"
 
 /-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions.
-The notice of the previous action is dropped first; a refused action sets a new one. -/
+The notice of the previous action is dropped first (except on automatic `tickClock` steps); a
+refused action sets a new one. -/
 def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorState := do
-  let curState := clearNotice prevState
   match Lean.Json.parse body with
-  | .error _ => return curState
+  | .error _ => return clearNotice prevState
   | .ok j =>
       let kind := (j.getObjValAs? String "kind").toOption.getD ""
+      if kind == "tickClock" then
+        return if prevState.clockPaused then prevState else prevState.update .tickWorld
+      let curState := clearNotice prevState
       let pathStr := (j.getObjValAs? String "path").toOption.getD "root"
       let path := parseNodePath pathStr
       match kind with
@@ -272,16 +224,16 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let topic := (j.getObjValAs? String "topic").toOption.getD blobScopeTag
           return curState.update (.updateInstanceLeaf path (.sig oid topic))
       | "instActiveTime" =>
-          let ep := max 1 ((j.getObjValAs? Nat "epoch").toOption.getD 1440)
+          let ep := max 1 ((j.getObjValAs? Nat "epoch").toOption.getD 86400)
           return curState.update (.updateInstanceLeaf path (.time ep))
       | "instActiveAfter" =>
-          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 360)
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 21600)
           return curState.update (.updateInstanceAfter path d)
       | "instLockAfter" =>
-          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 360)
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 21600)
           return curState.update (.instantiateLockAfter path d)
       | "setElapsedDuration" =>
-          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 1440)
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 86400)
           return curState.update (.setElapsedDuration d)
       | "setElapsedTriggerType" =>
           let pid := (j.getObjValAs? String "policyId").toOption.getD ""
@@ -387,14 +339,14 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           return curState.update (.addKzgChild path)
       | "setGateKind" =>
           let g := (j.getObjValAs? String "gate").toOption.getD "and"
-          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 6)
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 21600)
           return curState.update (.setGateKind path (parseGateSlug g d))
       | "adjustThreshold" =>
           let d := (j.getObjValAs? Int "delta").toOption.getD 0
           return curState.update (.adjustThreshold path d)
       | "wrapNode" =>
           let g := (j.getObjValAs? String "gate").toOption.getD "and"
-          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 6)
+          let d := max 1 ((j.getObjValAs? Nat "delta").toOption.getD 21600)
           return curState.update (.wrapNode path (parseGateSlug g d))
       | "wrapWithTime" =>
           return curState.update (.wrapWithTime path)
@@ -405,7 +357,7 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let topic := (j.getObjValAs? String "topic").toOption.getD blobScopeTag
           return curState.update (.updateLeaf path (.sig oid topic))
       | "updateLeafTime" =>
-          let ep := (j.getObjValAs? Nat "epoch").toOption.getD 5
+          let ep := (j.getObjValAs? Nat "epoch").toOption.getD 86400
           return curState.update (.updateLeaf path (.time ep))
       | "updateLeafSnark" =>
           match resolveZk curState j with
@@ -588,24 +540,19 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let act ← buildSeedDemoActionIO curState
           return curState.update act
       | "stepWorld" =>
-          -- The clock only moves time. What the simulated world does is a separate action, so a
-          -- clock step never signs, declines or reveals behind the user's back.
+          -- The clock only moves time: it never signs, declines, proves or reveals behind the
+          -- user's back.
           let rawSteps := (j.getObjValAs? Nat "steps").toOption.getD 1
-          let deltaMins := min (max rawSteps 1) 525600
-          return curState.update (.stepWorldBy deltaMins [])
-      | "worldActs" =>
-          -- Let the simulated world act once, at the current time: each pending authority may
-          -- sign or decline, a solver may answer a puzzle, a starter's demo secret may be used.
-          let evs ← sampleWorldEventsIO curState
-          if evs.isEmpty then
-            return withNotice curState "Nobody in the simulated world acted this time." false
-          else
-            return curState.update (.emitWorldEventsNow evs)
+          let deltaSecs := min (max rawSteps 1) 31536000
+          return curState.update (.stepWorldBy deltaSecs [])
+      | "toggleClockPause" =>
+          return curState.update .toggleClockPause
       | "replayWorld" =>
           return curState.update .replayWorld
       | "resetWorld" =>
           let (kp, ke) ← sampleRandomKzgWorldIO
-          return curState.update (.resetWorld kp ke)
+          let now ← nowUnixSecondsIO
+          return curState.update (.resetWorld kp ke now)
       | _ => return curState
 
 /-- Shared HTTP handler holding an `IO.Ref EditorState`. -/

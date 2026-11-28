@@ -56,8 +56,12 @@ def beaconGenesisHour : Nat := 9
 /-- Total hours since `1970-01-01 00:00 UTC` at `round = 0`. -/
 def beaconGenesisTotalHours : Nat := beaconGenesisDays * 24 + beaconGenesisHour
 
-/-- Total minutes since `1970-01-01 00:00 UTC` at `round = 0` (`2026-11-24 09:00 UTC`). -/
+/-- Total minutes since `1970-01-01 00:00 UTC` at deterministic test start (`2026-11-24 09:00 UTC`). -/
 def beaconGenesisTotalMinutes : Nat := beaconGenesisTotalHours * 60
+
+/-- Default deterministic Unix timestamp (`2026-11-24 09:00:00 UTC` = `1795510800` s) used by pure
+`initialEditorState`; the live server initializes from the OS UTC clock. -/
+def defaultStartUnixSec : Nat := beaconGenesisTotalMinutes * 60
 
 /-- Convert days since `1970-01-01` to proleptic Gregorian `(year, month, day)` (Hinnant). -/
 def civilFromDays (daysSince1970 : Nat) : Nat × Nat × Nat :=
@@ -97,63 +101,65 @@ def shortMonthName : Nat → String
   | 9 => "Sep" | 10 => "Oct" | 11 => "Nov" | 12 => "Dec"
   | _ => "UTC"
 
-/-- Decompose 1-minute beacon round `r` into `(year, month, day, hour, minute)`. -/
-def beaconRoundToCivil (r : Nat) : Nat × Nat × Nat × Nat × Nat :=
-  let totalM := beaconGenesisTotalMinutes + r
-  let (yr, mo, dy) := civilFromDays (totalM / 1440)
-  (yr, mo, dy, (totalM / 60) % 24, totalM % 60)
+/-- Decompose Unix timestamp `unixSec` (seconds since `1970-01-01 00:00:00 UTC`) into
+`(year, month, day, hour, minute, second)`. -/
+def beaconRoundToCivil (unixSec : Nat) : Nat × Nat × Nat × Nat × Nat × Nat :=
+  let (yr, mo, dy) := civilFromDays (unixSec / 86400)
+  (yr, mo, dy, (unixSec / 3600) % 24, (unixSec / 60) % 60, unixSec % 60)
 
-/-- Format beacon round `r` as full ISO-like UTC string (`"2026-11-24 09:01 UTC"`). -/
-def formatBeaconUtc (r : Nat) : String :=
-  let (yr, mo, dy, hr, mn) := beaconRoundToCivil r
-  s!"{yr}-{pad2Nat mo}-{pad2Nat dy} {pad2Nat hr}:{pad2Nat mn} UTC"
+/-- Format Unix timestamp `unixSec` as full ISO-like UTC string (`"2026-11-24 09:00:00 UTC"`). -/
+def formatBeaconUtc (unixSec : Nat) : String :=
+  let (yr, mo, dy, hr, mn, sc) := beaconRoundToCivil unixSec
+  s!"{yr}-{pad2Nat mo}-{pad2Nat dy} {pad2Nat hr}:{pad2Nat mn}:{pad2Nat sc} UTC"
 
-/-- Format beacon round `r` as `<input type="date">` value (`"2026-11-24"`). -/
-def formatBeaconDateInput (r : Nat) : String :=
-  let (yr, mo, dy, _, _) := beaconRoundToCivil r
+/-- Format Unix timestamp `unixSec` as `<input type="date">` value (`"2026-11-24"`). -/
+def formatBeaconDateInput (unixSec : Nat) : String :=
+  let (yr, mo, dy, _, _, _) := beaconRoundToCivil unixSec
   s!"{yr}-{pad2Nat mo}-{pad2Nat dy}"
 
-/-- Extract UTC hour (`0..23`) of beacon round `r`. -/
-def beaconHourOf (r : Nat) : Nat :=
-  (beaconRoundToCivil r).2.2.2.1
+/-- Extract UTC hour (`0..23`) of Unix timestamp `unixSec`. -/
+def beaconHourOf (unixSec : Nat) : Nat :=
+  (beaconRoundToCivil unixSec).2.2.2.1
 
-/-- Compact 12-char wall-clock label for SVG leaf pills (`"Nov 24 09:01"`). -/
-def formatBeaconCompact (r : Nat) : String :=
-  let (_, mo, dy, hr, mn) := beaconRoundToCivil r
-  s!"{shortMonthName mo} {pad2Nat dy} {pad2Nat hr}:{pad2Nat mn}"
+/-- Compact wall-clock label for SVG leaf pills (`"Nov 24 09:00:00"`). -/
+def formatBeaconCompact (unixSec : Nat) : String :=
+  let (_, mo, dy, hr, mn, sc) := beaconRoundToCivil unixSec
+  s!"{shortMonthName mo} {pad2Nat dy} {pad2Nat hr}:{pad2Nat mn}:{pad2Nat sc}"
 
-/-- Compile a civil UTC date & time `(yr, mo, dy, hr, mn)` deterministically to a 1-minute
-`drand`/`tlock` beacon round `r ≥ 1`. -/
-def utcToBeaconRound (yr mo dy hr : Nat) (mn : Nat := 0) : Nat :=
-  let targetM := (daysFromCivil yr mo dy * 24 + min hr 23) * 60 + min mn 59
-  if targetM > beaconGenesisTotalMinutes then targetM - beaconGenesisTotalMinutes else 1
+/-- Compile a civil UTC date & time `(yr, mo, dy, hr, mn, sc)` deterministically to a Unix
+timestamp in seconds (`≥ 1`). -/
+def utcToBeaconRound (yr mo dy hr : Nat) (mn : Nat := 0) (sc : Nat := 0) : Nat :=
+  max 1 (((daysFromCivil yr mo dy * 24 + min hr 23) * 60 + min mn 59) * 60 + min sc 59)
 
-/-- Format a minute count cleanly across human timescales (`"1m"`, `"6h"`, `"24h"`, `"1w"`, `"1mo"`). -/
-def formatDuration (mins : Nat) : String :=
-  if mins == 0 then "0m"
-  else if mins == 1440 then "24h"
-  else if mins % 43200 == 0 then s!"{mins / 43200}mo"
-  else if mins % 10080 == 0 then s!"{mins / 10080}w"
-  else if mins % 1440 == 0 then s!"{mins / 1440}d"
-  else if mins % 60 == 0 then s!"{mins / 60}h"
-  else s!"{mins}m"
+/-- Format a second count cleanly across human timescales (`"10s"`, `"1m"`, `"6h"`, `"24h"`, `"1w"`, `"1mo"`). -/
+def formatDuration (secs : Nat) : String :=
+  if secs == 0 then "0s"
+  else if secs == 86400 then "24h"
+  else if secs % 2592000 == 0 then s!"{secs / 2592000}mo"
+  else if secs % 604800 == 0 then s!"{secs / 604800}w"
+  else if secs % 86400 == 0 then s!"{secs / 86400}d"
+  else if secs % 3600 == 0 then s!"{secs / 3600}h"
+  else if secs % 60 == 0 then s!"{secs / 60}m"
+  else s!"{secs}s"
 
-/-- Split `mins` into `(amount, unitSlug)` (`"m"`, `"h"`, `"w"`, `"mo"`) for UI inputs. -/
-def splitDurationForInput (mins : Nat) : Nat × String :=
-  if mins == 1440 then (24, "h")
-  else if mins > 0 && mins % 43200 == 0 then (mins / 43200, "mo")
-  else if mins > 0 && mins % 10080 == 0 then (mins / 10080, "w")
-  else if mins > 0 && mins % 60 == 0 then (mins / 60, "h")
-  else (max 1 mins, "m")
+/-- Split `secs` into `(amount, unitSlug)` (`"s"`, `"m"`, `"h"`, `"w"`, `"mo"`) for UI inputs. -/
+def splitDurationForInput (secs : Nat) : Nat × String :=
+  if secs == 86400 then (24, "h")
+  else if secs > 0 && secs % 2592000 == 0 then (secs / 2592000, "mo")
+  else if secs > 0 && secs % 604800 == 0 then (secs / 604800, "w")
+  else if secs > 0 && secs % 3600 == 0 then (secs / 3600, "h")
+  else if secs > 0 && secs % 60 == 0 then (secs / 60, "m")
+  else (max 1 secs, "s")
 
-/-- Multiply `(amount, unitSlug)` into total minutes (`≥ 1`). -/
+/-- Multiply `(amount, unitSlug)` into total seconds (`≥ 1`). -/
 def durationMinutesOf (amt : Nat) (unit : String) : Nat :=
   let cleanAmt := max 1 amt
   match unit with
-  | "h" => cleanAmt * 60
-  | "d" => cleanAmt * 1440
-  | "w" => cleanAmt * 10080
-  | "mo" => cleanAmt * 43200
+  | "m" => cleanAmt * 60
+  | "h" => cleanAmt * 3600
+  | "d" => cleanAmt * 86400
+  | "w" => cleanAmt * 604800
+  | "mo" => cleanAmt * 2592000
   | _ => cleanAmt
 
 /-- Parse `"YYYY-MM-DD"` into `(year, month, day)`. -/
@@ -322,7 +328,7 @@ def prettyHuman : EventAtom → String
       if tag == blobScopeTag then s!"Sign · {oid}(blob)"
       else if tag.startsWith "blob-" then s!"Sign · {oid}({tag})"
       else s!"Sign · {oid}:\"{tag}\""
-  | .time ep => s!"Absolute Time · {formatBeaconUtc ep} (r#{ep})"
+  | .time ep => s!"Elapsed Time · {formatBeaconUtc ep}"
   | .snark a2 a1 a0 y =>
       s!"Private Code · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"
   | .pubWitness k t => s!"Public Witness · {k.describe t}"
@@ -345,7 +351,7 @@ def pretty (l : SignedLit) : String :=
 def prettyHuman : SignedLit → String
   | { atom := .sig oid tag, expected := true } => s!"Sign · {oid}:\"{tag}\""
   | { atom := .sig oid tag, expected := false } => s!"¬Sign · {oid}:\"{tag}\""
-  | { atom := .time ep, expected := true } => s!"Absolute Time · ≥ {formatBeaconUtc ep} (r#{ep})"
+  | { atom := .time ep, expected := true } => s!"Elapsed Time · ≥ {formatBeaconUtc ep}"
   | { atom := .time ep, expected := false } => s!"Unprovable · before {formatBeaconUtc ep}"
   | { atom := .snark a2 a1 a0 y, expected := true } =>
       s!"Private Code · ({formatQuadPoly "w" a2 a1 a0})·G = {zkPointShort y}"

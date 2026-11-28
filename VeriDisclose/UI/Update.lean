@@ -104,17 +104,23 @@ inductive UIAction where
   | seedDemoSecrets (items : List (String × String × Policy × String × DepositCoins))
   /-- Toggle the inline Policy Tree visualization for `blobId` on `Ledger`. -/
   | toggleLedgerPolicy (blobId : String)
-  /-- Advance the **Time Arrow** (`t → t + 1` min), validate & record newly arisen `WorldEvent`
+  /-- Advance the **Time Arrow** (`t → t + 1` s), validate & record newly arisen `WorldEvent`
   witnesses, and automatically unlock any newly satisfied secrets on the `Ledger`. -/
   | stepWorld (events : List WorldEvent)
-  /-- Advance the **Time Arrow** by `deltaMinutes` (`≥ 1`), emit the oblivious beacon pulse
-  `σ_{t + deltaMinutes}`, and unlock newly satisfied secrets in `O(1)` time. -/
-  | stepWorldBy (deltaMinutes : Nat) (events : List WorldEvent)
-  /-- Reset world clock `t := 0` and clear witnesses while keeping sealed ciphertexts on `Ledger`
-  so the user can replay a fresh random world trajectory. -/
+  /-- Advance the **Time Arrow** by `deltaSeconds` (`≥ 1`), emit the oblivious beacon pulse
+  `σ_{t + deltaSeconds}`, and unlock newly satisfied secrets in `O(1)` time. -/
+  | stepWorldBy (deltaSeconds : Nat) (events : List WorldEvent)
+  /-- Quietly advance the live Ledger clock by `1` second without routine log headlines,
+  pruning unreferenced transient beacon entries. -/
+  | tickWorld
+  /-- Pause or resume the automatic `1 s` Ledger clock. -/
+  | toggleClockPause
+  /-- Reset world clock `t := s.startTime` and clear witnesses while keeping sealed ciphertexts on
+  `Ledger` so the user can replay from the world's start timestamp. -/
   | replayWorld
-  /-- Start a fresh world with new KZG dataset parameters and an empty `Ledger`. -/
+  /-- Start a fresh world at `startUnix` with new KZG dataset parameters and an empty `Ledger`. -/
   | resetWorld (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
+      (startUnix : Nat := defaultStartUnixSec)
   /-- Publish a custom public data record `[v₀, v₁, v₂, v₃]` (committed via KZG interpolation). -/
   | publishCustomRecord (name : String) (v0 v1 v2 v3 : Nat)
   /-- Commit an arbitrary non-empty list of values (`1..8` scalars) under a fresh blinding scalar. -/
@@ -147,9 +153,9 @@ namespace CanvasNode
 def defaultLeaf : CanvasNode :=
   .leaf (.sig "pk1" blobScopeTag)
 
-/-- Default `Time` leaf inserted when adding an `Absolute Time` (`Now + 24h`) condition. -/
+/-- Default `Time` leaf inserted when adding an `Elapsed Time` (`Now + 24h`) condition. -/
 def defaultTimeLeaf : CanvasNode :=
-  .leaf (.time 1440)
+  .leaf (.time 86400)
 
 /-- Default `Private Code` leaf (`ZK Recovery Key`). -/
 def defaultSnarkLeaf : CanvasNode :=
@@ -363,17 +369,17 @@ def renameInstanceList (iid newName : String) :
       if inst.id == iid then { inst with name := newName } :: rest
       else inst :: renameInstanceList iid newName rest
 
-/-- Extract the prescribed elapsed duration (in minutes, `≥ 1`) from an `Elapsed Time` policy. -/
+/-- Extract the prescribed elapsed duration (in seconds, `≥ 1`) from an `Elapsed Time` policy. -/
 def extractElapsedMinutes : Policy → Nat
   | .atom (.time d) => max 1 d
   | .after d _ => max 1 d
-  | _ => 1440
+  | _ => 86400
 
-/-- Extract the prescribed elapsed duration (in minutes, `≥ 1`) from a `CanvasNode`. -/
+/-- Extract the prescribed elapsed duration (in seconds, `≥ 1`) from a `CanvasNode`. -/
 def extractCanvasElapsedMinutes : CanvasNode → Nat
   | .leaf (.time d) => max 1 d
   | .gate (.afterGate d) _ => max 1 d
-  | _ => 1440
+  | _ => 86400
 
 /-- Update the duration `cleanD` of an `Elapsed Time` `CanvasNode`, preserving any attached
 `AFTER` trigger subtree when in Relative mode. -/
@@ -613,10 +619,11 @@ def emitAfterAttestations (oracles : List ExecOracleKey)
     emitAfterAttestationsPass oracles kzgParams kzgEntries b2 i2 targetLits currentRound describe
   (b3, i3, l1 ++ l2 ++ l3)
 
-/-- Collect all concrete `.time ep` rounds referenced across sealed entries on `ledger`. -/
+/-- Collect all concrete `.time ep` timestamps referenced across sealed entries on `ledger`
+(including inside `.after`). -/
 def allLedgerTimeRounds (entries : List LedgerEntry) : List Nat :=
   (allLedgerSignedLits entries).filterMap fun l ↦
-    match l.atom with
+    match l.atom.baseAtom with
     | .time ep => some ep
     | _ => none
 
@@ -760,20 +767,31 @@ def applyWorldEvent (oracles : List ExecOracleKey)
               logs ++ [s!"{slot} opened: {actual}."])
 
 /-- Advance `s` by `deltaMinutes` (`≥ 1`), emitting the oblivious beacon pulse at `t'`, recording
-any new `WorldEvent`s into the Timestamp Log, and reconciling all sealed secrets on `ledger`. -/
-def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List WorldEvent) :
-    EditorState :=
+any new `WorldEvent`s into the Timestamp Log, and reconciling all sealed secrets on `ledger`.
+When `quiet` is `true`, routine clock headlines are omitted and unreferenced transient `.time`
+entries are pruned so long live sessions remain `O(|ledger|)`. -/
+def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List WorldEvent)
+    (quiet : Bool := false) : EditorState :=
   let dt := max 1 deltaMinutes
   let t' := s.currentTime + dt
+  let refTimes := allLedgerTimeRounds s.ledger
+  let keepTimeLit (l : SignedLit) : Bool :=
+    match l.atom with
+    | .time r => r == t' || refTimes.contains r
+    | _ => true
+  let baseBul :=
+    if quiet then s.bulletin.filter (fun a ↦ keepTimeLit a.lit) else s.bulletin
+  let baseInc :=
+    if quiet then s.inclusionLog.filter (fun r ↦ keepTimeLit r.lit) else s.inclusionLog
   let (bulWithEvs, revWits', evLogs) :=
     events.foldl
       (applyWorldEvent s.oracles s.kzgParams s.kzgEntries
         (statementTitle s.zkConstraints s.pubWitnessEntries) (secretNameByBlob s.ledger))
-      (s.bulletin, s.revealedWitnesses, [])
+      (baseBul, s.revealedWitnesses, [])
   let bulAfterBeacon :=
-    emitBeaconArchiveUpTo s.oracles bulWithEvs (allLedgerTimeRounds s.ledger) t'
+    emitBeaconArchiveUpTo s.oracles bulWithEvs refTimes t'
   let incAfterEvs :=
-    syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bulAfterBeacon s.inclusionLog t'
+    syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bulAfterBeacon baseInc t'
   let (bul', inc', afterLogs) :=
     emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bulAfterBeacon incAfterEvs
       (allLedgerSignedLits s.ledger) t'
@@ -781,7 +799,8 @@ def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List World
   let beaconHeadline := s!"Clock advanced {formatDuration dt}, to {formatBeaconFriendly t'}."
   let allEvLogs := afterLogs ++ evLogs
   let tickLogs :=
-    if allEvLogs.isEmpty then [beaconHeadline]
+    if quiet then allEvLogs
+    else if allEvLogs.isEmpty then [beaconHeadline]
     else beaconHeadline :: allEvLogs
   let entries' := reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' t' s.ledger
   let log' := (unlockLogLines s.ledger entries' ++ tickLogs ++ s.worldLog).take worldLogCap
@@ -1292,23 +1311,30 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
       applyWorldStepBy s 1 events
   | .stepWorldBy deltaMinutes events =>
       applyWorldStepBy s deltaMinutes events
+  | .tickWorld =>
+      applyWorldStepBy s 1 [] true
+  | .toggleClockPause =>
+      { s with clockPaused := !s.clockPaused }
   | .replayWorld =>
       let relocked := s.ledger.map fun e ↦
         { e with unlockedProof? := none, verified := false, unlockedAt? := none }
       { s with
-        currentTime := 0
+        currentTime := s.startTime
+        clockPaused := false
         bulletin := []
         inclusionLog := []
         revealedWitnesses := []
-        worldLog := [s!"Clock rewound to the start, {formatBeaconFriendly 0}."]
+        worldLog := [s!"Clock rewound to the start, {formatBeaconFriendly s.startTime}."]
         ledger := relocked }
-  | .resetWorld kp ke =>
+  | .resetWorld kp ke startUnix =>
       { s with
         kzgParams := kp
         kzgEntries := ke
         zkConstraints := witnessPolyTemplates
         pubWitnessEntries := pubWitnessTemplates
-        currentTime := 0
+        startTime := startUnix
+        currentTime := startUnix
+        clockPaused := false
         bulletin := []
         inclusionLog := []
         revealedWitnesses := []

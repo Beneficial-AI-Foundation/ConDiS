@@ -699,19 +699,22 @@ def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTem
       | none => k.describe t
   | other => other.prettyHuman
 
-/-- Wall-clock label for the page and the activity lines (`"24 Nov 2026, 09:01 UTC"`). -/
-def formatBeaconFriendly (r : Nat) : String :=
-  let (yr, mo, dy, hr, mn) := beaconRoundToCivil r
-  s!"{dy} {shortMonthName mo} {yr}, {pad2Nat hr}:{pad2Nat mn} UTC"
+/-- Wall-clock label for the page and the activity lines (`"24 Nov 2026, 09:00:01 UTC"`). -/
+def formatBeaconFriendly (unixSec : Nat) : String :=
+  let (yr, mo, dy, hr, mn, sc) := beaconRoundToCivil unixSec
+  s!"{dy} {shortMonthName mo} {yr}, {pad2Nat hr}:{pad2Nat mn}:{pad2Nat sc} UTC"
 
-/-- A span of minutes in days, hours and minutes (`"1d"`, `"6h"`, `"23h 59m"`). -/
-def formatDurationLong (mins : Nat) : String :=
-  let d := mins / 1440
-  let h := (mins % 1440) / 60
-  let m := mins % 60
+/-- A span of seconds in days, hours, minutes and seconds (`"1d"`, `"6h"`, `"23h 59m"`, `"15s"`). -/
+def formatDurationLong (secs : Nat) : String :=
+  let d := secs / 86400
+  let h := (secs % 86400) / 3600
+  let m := (secs % 3600) / 60
+  let s := secs % 60
   let parts :=
-    (if d > 0 then [s!"{d}d"] else []) ++ (if h > 0 then [s!"{h}h"] else []) ++
-      (if m > 0 || mins == 0 then [s!"{m}m"] else [])
+    (if d > 0 then [s!"{d}d"] else []) ++
+      (if h > 0 then [s!"{h}h"] else []) ++
+      (if m > 0 then [s!"{m}m"] else []) ++
+      (if s > 0 || secs == 0 then [s!"{s}s"] else [])
   String.intercalate " " parts
 
 /-- An authority's name as it reads in a sentence or on a button: the registered name without its
@@ -929,7 +932,7 @@ def signerOracles (oracles : List ExecOracleKey) : List ExecOracleKey :=
 
 /-- Default policy template used when clicking `+ New`. -/
 def defaultNewPolicy : Policy :=
-  .and [.atom (.sig "pk1" blobScopeTag), .atom (.time 1440)]
+  .and [.atom (.sig "pk1" blobScopeTag), .atom (.time 86400)]
 
 /-- Reusable starter **Policies** (templates) in `Lock Secret`. -/
 def starterPolicies : List SavedPolicy := [
@@ -938,7 +941,7 @@ def starterPolicies : List SavedPolicy := [
     policy := .atom (.sig "pk1" blobScopeTag) },
   { id := "timelock"
     title := "Elapsed Time"
-    policy := .atom (.time 1440) },
+    policy := .atom (.time 86400) },
   { id := "data_check"
     title := "Commitment Match"
     policy := .atom (.kzg "trial" 0 1) },
@@ -950,7 +953,7 @@ def starterPolicies : List SavedPolicy := [
     policy := .atom defaultPwAtom },
   { id := "relative_time"
     title := "Relative Time"
-    policy := .after 360 (.atom (.sig "pk1" blobScopeTag)) },
+    policy := .after 21600 (.atom (.sig "pk1" blobScopeTag)) },
   { id := "htlc_swap"
     title := "Witness-Locked Swap"
     policy := .or [
@@ -958,7 +961,7 @@ def starterPolicies : List SavedPolicy := [
         .atom (.sig "pk1" blobScopeTag),
         .atom defaultPwAtom
       ],
-      .atom (.time 1440)
+      .atom (.time 86400)
     ] },
   { id := "escrow_timeout"
     title := "Escrow with Timeout"
@@ -968,20 +971,20 @@ def starterPolicies : List SavedPolicy := [
         .atom (.sig "pk2" blobScopeTag)
       ],
       .and [
-        .atom (.time 1440),
+        .atom (.time 86400),
         .not (.atom (.sig "pk3" blobScopeTag))
       ]
     ] },
   { id := "dead_man_switch"
     title := "Dead-Man Switch"
     policy := .and [
-      .after 360 (.atom (.sig "pk1" blobScopeTag)),
+      .after 21600 (.atom (.sig "pk1" blobScopeTag)),
       .not (.atom (.sig "pk2" blobScopeTag))
     ] },
   { id := "multi_factor"
     title := "Multi-Factor Release"
     policy := .and [
-      .atom (.time 1440),
+      .atom (.time 86400),
       .or [
         .atom (.kzg "trial" 0 1),
         .atom defaultZkAtom
@@ -1050,8 +1053,12 @@ structure EditorState where
   zkConstraints : List WitnessPolyTemplate := witnessPolyTemplates
   /-- Public mathematical statements `R(target, w)` on the `Witness Relations Chain`. -/
   pubWitnessEntries : List PublicWitnessTemplate := pubWitnessTemplates
-  /-- Current world clock `t` driven by the Time Arrow on `Ledger`. -/
-  currentTime : Nat := 0
+  /-- Unix UTC timestamp (in seconds) when the current world started (`Rewind` returns here). -/
+  startTime : Nat := defaultStartUnixSec
+  /-- Current UTC timestamp (in Unix seconds) on `Ledger`. -/
+  currentTime : Nat := defaultStartUnixSec
+  /-- Whether the automatic `1 s` Ledger clock is paused (`false` = running). -/
+  clockPaused : Bool := false
   /-- Public bulletin of verified leaf witnesses/attestations in the world. -/
   bulletin : List ExecAttestation := []
   /-- Append-only Timestamp Log inclusion receipts `(lit, r₀, sig)` across all event classes. -/
@@ -1100,7 +1107,8 @@ def initialEditorState : EditorState :=
     kzgEntries := defaultKzgRegistry.2
     zkConstraints := witnessPolyTemplates
     pubWitnessEntries := pubWitnessTemplates
-    currentTime := 0
+    startTime := defaultStartUnixSec
+    currentTime := defaultStartUnixSec
     bulletin := []
     inclusionLog := []
     revealedWitnesses := []

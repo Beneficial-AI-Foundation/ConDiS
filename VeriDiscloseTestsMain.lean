@@ -474,54 +474,56 @@ def main : IO Unit := do
       (htmlSelBezout.splitOn "2-pt Bézout").length ≥ 2 &&
       (htmlSelBezout.splitOn "(now:").length == 1)
 
-  -- 9. Dynamic Absolute Time (`Now + 1m`, `Now + 24h`, `Now + 1w`, `Now + 1mo` resolved at lock time)
+  -- 9. Dynamic Elapsed Time (`Now + 1s`, `Now + 1m`, `Now + 24h`, `Now + 1w`, `Now + 1mo` resolved at lock time)
+  let t0 := defaultStartUnixSec
   let emptyWorld1 := initialEditorState.update (.stepWorld [])
   let emptyWorld2 := emptyWorld1.update (.stepWorld [])
-  let blockedNotTime := CanvasNode.wrapNodeOp .notGate (.leaf (.time 1440))
+  let blockedNotTime := CanvasNode.wrapNodeOp .notGate (.leaf (.time 86400))
   let blockedNotAfter :=
-    CanvasNode.wrapNodeOp .notGate (.gate (.afterGate 360) [.leaf (.sig "pk1" "ok")])
-  assertCond "1-minute UTC schedule roundtrips & beacon emits rounds 1..2 obliviously (even on empty ledger)"
-    (formatBeaconUtc 0 == "2026-11-24 09:00 UTC" &&
-      formatBeaconUtc 1 == "2026-11-24 09:01 UTC" &&
-      formatBeaconUtc 1440 == "2026-11-25 09:00 UTC" &&
-      formatDuration 1 == "1m" &&
-      formatDuration 1440 == "24h" &&
-      formatDuration 10080 == "1w" &&
-      formatDuration 43200 == "1mo" &&
-      utcToBeaconRound 2026 11 25 9 0 == 1440 &&
+    CanvasNode.wrapNodeOp .notGate (.gate (.afterGate 21600) [.leaf (.sig "pk1" "ok")])
+  assertCond "1-second Unix UTC schedule roundtrips & beacon emits timestamps obliviously (even on empty ledger)"
+    (formatBeaconUtc t0 == "2026-11-24 09:00:00 UTC" &&
+      formatBeaconUtc (t0 + 1) == "2026-11-24 09:00:01 UTC" &&
+      formatBeaconUtc (t0 + 86400) == "2026-11-25 09:00:00 UTC" &&
+      formatDuration 1 == "1s" &&
+      formatDuration 60 == "1m" &&
+      formatDuration 86400 == "24h" &&
+      formatDuration 604800 == "1w" &&
+      formatDuration 2592000 == "1mo" &&
+      utcToBeaconRound 2026 11 25 9 0 0 == t0 + 86400 &&
       emptyWorld2.ledger.isEmpty &&
-      emptyWorld2.bulletin.any (fun a ↦ a.lit == { atom := .time 1, expected := true }) &&
-      emptyWorld2.bulletin.any (fun a ↦ a.lit == { atom := .time 2, expected := true }) &&
-      blockedNotTime == .leaf (.time 1440) &&
-      blockedNotAfter == .gate (.afterGate 360) [.leaf (.sig "pk1" "ok")])
+      emptyWorld2.bulletin.any (fun a ↦ a.lit == { atom := .time (t0 + 1), expected := true }) &&
+      emptyWorld2.bulletin.any (fun a ↦ a.lit == { atom := .time (t0 + 2), expected := true }) &&
+      blockedNotTime == .leaf (.time 86400) &&
+      blockedNotAfter == .gate (.afterGate 21600) [.leaf (.sig "pk1" "ok")])
 
-  -- Dynamic `Now + 1m` edited on the fly: resolves relative to `currentTime` at each lock!
+  -- Dynamic `Now + 1s` edited on the fly: resolves relative to `currentTime` at each lock!
   let stDyn1Pre := ([
     UIAction.selectSavedPolicy "timelock",
     UIAction.setElapsedDuration 1,
     UIAction.setSecretNameDraft "Flash Secret #1",
-    UIAction.setSecretDraft "FLASH-1M-FIRST"
+    UIAction.setSecretDraft "FLASH-1S-FIRST"
   ]).foldl EditorState.update initialEditorState
   let cDyn1 ← sampleDepositCoinsIO stDyn1Pre.canvas.toPolicy.toNNF
   let stDyn1Locked := stDyn1Pre.update (.sealSecret cDyn1)
-  let stDyn1After1m := stDyn1Locked.update (.stepWorld [])
-  let stAt1441 := stDyn1After1m.update (.stepWorldBy 1440 [])
+  let stDyn1After1s := stDyn1Locked.update (.stepWorld [])
+  let stAtNextDay := stDyn1After1s.update (.stepWorldBy 86400 [])
   let stDyn2Pre := ([
     UIAction.setTab 1,
     UIAction.setSecretNameDraft "Flash Secret #2",
-    UIAction.setSecretDraft "FLASH-1M-SECOND"
-  ]).foldl EditorState.update stAt1441
+    UIAction.setSecretDraft "FLASH-1S-SECOND"
+  ]).foldl EditorState.update stAtNextDay
   let cDyn2 ← sampleDepositCoinsIO stDyn2Pre.canvas.toPolicy.toNNF
   let stDyn2Locked := stDyn2Pre.update (.sealSecret cDyn2)
-  let dyn2At1441 := (stDyn2Locked.ledger.find? (·.secretName == "Flash Secret #2")).getD default
-  let stDyn2After1m := stDyn2Locked.update (.stepWorld [])
-  let dyn2At1442 := (stDyn2After1m.ledger.find? (·.secretName == "Flash Secret #2")).getD default
-  assertCond "On-the-fly `Now + 1m` resolves to r#1 at t=0 and dynamically to r#1442 when locked again at t=1441"
-    ((stDyn1After1m.ledger.headD default).unlockedProof?.isSome &&
-      dyn2At1441.blob.policy == .atom (.time 1442) &&
-      dyn2At1441.unlockedProof?.isNone &&
-      dyn2At1442.unlockedProof?.isSome &&
-      dyn2At1442.verified)
+  let dyn2Before := (stDyn2Locked.ledger.find? (·.secretName == "Flash Secret #2")).getD default
+  let stDyn2After1s := stDyn2Locked.update (.stepWorld [])
+  let dyn2After := (stDyn2After1s.ledger.find? (·.secretName == "Flash Secret #2")).getD default
+  assertCond "On-the-fly `Now + 1s` resolves dynamically relative to `currentTime` at each lock"
+    ((stDyn1After1s.ledger.headD default).unlockedProof?.isSome &&
+      dyn2Before.blob.policy == .atom (.time (t0 + 86402)) &&
+      dyn2Before.unlockedProof?.isNone &&
+      dyn2After.unlockedProof?.isSome &&
+      dyn2After.verified)
 
   -- 10. Separate Atomic `Elapsed Time` (`Now + Δ`) vs Composed `Relative Time` (`AFTER +Δ (Event)`)!
   let stAbsPol := initialEditorState.update (.selectSavedPolicy "timelock")
@@ -529,7 +531,7 @@ def main : IO Unit := do
   let stRelBase := initialEditorState.update (.selectSavedPolicy "relative_time")
   let htmlSigTrigPol := renderFullStudioPage stRelBase
   let stRelPol := ([
-    UIAction.setElapsedDuration 360,
+    UIAction.setElapsedDuration 21600,
     UIAction.setElapsedTriggerAtom (.kzg "audit" 0 0) true
   ]).foldl EditorState.update stRelBase
   let htmlRelPol := renderFullStudioPage stRelPol
@@ -539,9 +541,9 @@ def main : IO Unit := do
   ]).foldl EditorState.update stRelPol
   let cRel ← sampleDepositCoinsIO stRelPre.canvas.toPolicy.toNNF
   let stRelLocked := stRelPre.update (.sealSecret cRel)
-  -- Security Audit ≠ 0 revealed via 2-pt Bézout KZG opening at Round #1 (+1m), so +6h (360m) requires Round #361!
+  -- Security Audit ≠ 0 revealed via 2-pt Bézout KZG opening at t0 + 1s, so +6h (21600s) requires t0 + 21601s!
   let stRelR1 := stRelLocked.update (.stepWorld [.kzgEvent "audit" 0 0])
-  let stRelR360 := stRelR1.update (.stepWorldBy 359 [])
+  let stRelR360 := stRelR1.update (.stepWorldBy 21599 [])
   let entryAtR360 := (stRelR360.ledger.find? (·.secretName == "Exploit Advisory Key")).getD default
   let stRelR361 := stRelR360.update (.stepWorld [])
   let entryAtR361 := (stRelR361.ledger.find? (·.secretName == "Exploit Advisory Key")).getD default
@@ -562,19 +564,19 @@ def main : IO Unit := do
       (htmlRelPol.splitOn "After Event").length ≥ 2 &&
       (htmlRelPol.splitOn "data-tip=\"Remove event\"").length == 1 &&
       stRelPre.livePolicySummary == "+6h after Security Audit ≠ 0" &&
-      stRelR360.currentTime == 360 &&
+      stRelR360.currentTime == t0 + 21600 &&
       entryAtR360.unlockedProof?.isNone &&
-      stRelR361.currentTime == 361 &&
+      stRelR361.currentTime == t0 + 21601 &&
       entryAtR361.unlockedProof?.isSome &&
       entryAtR361.verified)
 
-  -- 11. Compound Relative Time (`AFTER +6h (pk₁ ∧ pk₂)` edited via structure mode → unlocks at max(r₁,r₂)+360)
+  -- 11. Compound Relative Time (`AFTER +6h (pk₁ ∧ pk₂)` edited via structure mode → unlocks at max(t₁,t₂)+21600)
   let stGovPre := ([
     UIAction.createNewPolicy "DAO Timelock",
     UIAction.setGateKind [] .andGate,
     UIAction.updateLeaf [0] (.sig "pk1" blobScopeTag),
     UIAction.updateLeaf [1] (.sig "pk2" blobScopeTag),
-    UIAction.wrapNode [] (.afterGate 360),
+    UIAction.wrapNode [] (.afterGate 21600),
     UIAction.toggleStructureMode,
     UIAction.setSecretNameDraft "DAO Execution Key",
     UIAction.setSecretDraft "DAO-TIMELOCK-EXEC-OK"
@@ -582,20 +584,19 @@ def main : IO Unit := do
   let cGov ← sampleDepositCoinsIO stGovPre.canvas.toPolicy.toNNF
   let stGov0 := stGovPre.update (.sealSecret cGov)
   let govBid := ((stGov0.ledger.find? (·.secretName == "DAO Execution Key")).getD default).blob.blobId
-  -- pk1 signs govBid at r#1, pk2 signs govBid at r#3 => max(1,3) = 3 => +6h (360m) unlocks at r#363 (locked at r#362)
   let stGovR3 := ([
     UIAction.stepWorld [.sigEvent "pk1" govBid true],
     UIAction.stepWorld [],
     UIAction.stepWorld [.sigEvent "pk2" govBid true]
   ]).foldl EditorState.update stGov0
-  let stGovR362 := stGovR3.update (.stepWorldBy 359 [])
+  let stGovR362 := stGovR3.update (.stepWorldBy 21599 [])
   let govAtR362 := (stGovR362.ledger.find? (·.secretName == "DAO Execution Key")).getD default
   let stGovR363 := stGovR362.update (.stepWorld [])
   let govAtR363 := (stGovR363.ledger.find? (·.secretName == "DAO Execution Key")).getD default
-  assertCond "Compound Relative Time `AFTER +6h (pk₁ ∧ pk₂)` (r#1 & r#3) stays locked at r#362 and unlocks at r#363"
-    (stGovR362.currentTime == 362 &&
+  assertCond "Compound Relative Time `AFTER +6h (pk₁ ∧ pk₂)` unlocks exactly +21600s after second signature"
+    (stGovR362.currentTime == t0 + 21602 &&
       govAtR362.unlockedProof?.isNone &&
-      stGovR363.currentTime == 363 &&
+      stGovR363.currentTime == t0 + 21603 &&
       govAtR363.unlockedProof?.isSome &&
       govAtR363.verified)
 
@@ -854,26 +855,19 @@ def main : IO Unit := do
     (swapSeed.policyName == "Swap Claim Code" &&
       swapSeed.unlockedProof?.isSome && swapSeed.verified)
 
-  -- Only the holder of a private code proves it. The simulated world holds just the public demo
-  -- codes of the starters: it can prove a starter entry, and never an entry made from a code it
-  -- was not given. The studio no longer plays the holder ("Simulate holder" is gone).
-  let isProofEvent := fun (ev : WorldEvent) ↦
-    match ev with
-    | .snarkPos _ _ _ _ _ => true
-    | _ => false
-  let mut worldProvedUserEntry := false
-  let mut worldProvedStarter := false
-  for _ in [0:30] do
-    if (← sampleWorldEventsIO stPhr2).any isProofEvent then worldProvedUserEntry := true
-    if !worldProvedStarter then
-      if (← sampleWorldEventsIO stSeed).any isProofEvent then worldProvedStarter := true
+  -- Only the holder of a private code proves it; "Simulate holder" and "Let the world act" are gone.
   let stNoSim ← applyClientRequestIO stDemo0
     "{\"kind\":\"simulateZkHolder\",\"zkId\":\"rabin_pass\"}"
+  let stNoActs ← applyClientRequestIO stDemo0 "{\"kind\":\"worldActs\"}"
   let fullDemoPage := renderFullStudioPage stDemo0
-  assertCond "Only a code's holder proves: the world proves starters alone, and Simulate holder is gone"
-    (!worldProvedUserEntry && worldProvedStarter && stNoSim.bulletin.isEmpty &&
+  assertCond "Only a code's holder proves: Simulate holder and Let the world act are gone"
+    (stNoSim.bulletin.isEmpty && stNoActs.bulletin.isEmpty &&
       (fullDemoPage.splitOn "Simulate holder").length == 1 &&
-      (fullDemoPage.splitOn "simulateZkHolder").length == 1)
+      (fullDemoPage.splitOn "simulateZkHolder").length == 1 &&
+      (fullDemoPage.splitOn "Let the world act").length == 1 &&
+      (fullDemoPage.splitOn "worldActs").length == 1 &&
+      (fullDemoPage.splitOn "1 min/s").length == 1 &&
+      (fullDemoPage.splitOn "+1 min").length ≥ 2)
 
   -- 14. Plain view. Outside the math view (between the `<!--math-->` markers) and the Details
   -- drawer, no page shows a formula, a hex tag or a round number.
@@ -898,7 +892,7 @@ def main : IO Unit := do
     "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_code\"}"
   let stBusy3 := (stBusy2.update (.openCommitment "audit" none)).update
     (.openCommitment "offer" none)
-  let stBusy4 := stBusy3.update (.stepWorldBy 720 [])
+  let stBusy4 := stBusy3.update (.stepWorldBy 43200 [])
   let stBusy5 := stBusy4.ledger.foldl
     (fun st e ↦ st.update (.toggleLedgerPolicy e.blob.blobId)) stBusy4
   let stBusy6 ← applyClientRequestIO stBusy5
@@ -914,9 +908,10 @@ def main : IO Unit := do
       stBusy5.ledger.all (·.unlockedProof?.isSome) &&
       stBusy5.worldLog.any (fun ln ↦ (ln.splitOn "6h have passed since").length ≥ 2))
 
-  -- The math view keeps the exact data: full statement, full lock, commitment, round number.
+  -- The math view keeps the exact data: full statement, full lock, commitment, unlock timestamp,
+  -- with zero "Round" or "r#" vocabulary anywhere on the page (including Details).
   let htmlBusy := renderStudioInner stBusy5
-  assertCond "Math view: the exact statement, lock, commitment and round number are all in the page"
+  assertCond "Math view: exact statement, lock, commitment, and UTC unlock time with zero Round vocabulary"
     ((htmlBusy.splitOn (s!"<b>Public:</b> the point Y = <span style=\"white-space:nowrap;\">" ++
         s!"{recPoint.shortLabel}</span></span>")).length ≥ 2 &&
       zkPointShort recoveryRef == recPoint.shortLabel &&
@@ -930,7 +925,10 @@ def main : IO Unit := do
         "0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2</span>")).length ≥ 2 &&
       (htmlBusy.splitOn ("<b>Witness:</b> a code (text) with " ++
         "SHA-256(“ConDiS.ClaimCode.v1|” ‖ code) = y")).length ≥ 2 &&
-      (htmlBusy.splitOn "<span class=\"math\">Round #720</span>").length ≥ 2 &&
+      (htmlBusy.splitOn "· unlocked 24 Nov 2026, 21:00:00 UTC").length ≥ 2 &&
+      (htmlBusy.splitOn "Round").length == 1 &&
+      (htmlBusy.splitOn "r#").length == 1 &&
+      (htmlBusy.splitOn "unlocked at round").length == 1 &&
       (htmlBusy.splitOn "blinded KZG commitment").length ≥ 2 &&
       (htmlBusy.splitOn "id=\"math-toggle\"").length ≥ 2 &&
       ((renderFullStudioPage stBusy5).splitOn "function toggleMath").length ≥ 2)
@@ -1011,20 +1009,20 @@ def main : IO Unit := do
       (htmlPanel.splitOn "Depends on").length == 1 &&
       (secretNamed stPanelProven "Emergency Recovery Key").unlockedProof?.isSome &&
       (htmlPanelProven.splitOn s!"<b>Opened when</b> {recoveryLink} is proven.").length == 2 &&
-      policyDependencies (.after 360 (.not (.atom (.kzg "audit" 0 0)))) == [.kzg "audit" 0 0])
+      policyDependencies (.after 21600 (.not (.atom (.kzg "audit" 0 0)))) == [.kzg "audit" 0 0])
 
   -- Seeded secrets open through events on their own chains: a commitment is opened, the clock is
   -- moved, a claim code is revealed.
   let stEmbargo1 ← applyClientRequestIO stSeedLedger
     "{\"kind\":\"openCommitment\",\"polyId\":\"audit\"}"
-  let stEmbargo2 ← applyClientRequestIO stEmbargo1 "{\"kind\":\"stepWorld\",\"steps\":360}"
+  let stEmbargo2 ← applyClientRequestIO stEmbargo1 "{\"kind\":\"stepWorld\",\"steps\":21600}"
   let stOffer1 ← applyClientRequestIO stSeedLedger
     "{\"kind\":\"openCommitment\",\"polyId\":\"offer\"}"
   let htmlPuzzleLedger := renderStudioInner (stAfter2.update (.setTab 2))
   assertCond "Ledger: seeded secrets open through events on their own chains"
     ((secretNamed stOffer1 "Asset Transfer Key").unlockedProof?.isSome &&
       (secretNamed stEmbargo1 "Exploit Embargo Key").unlockedProof?.isNone &&
-      stEmbargo2.currentTime == stEmbargo1.currentTime + 360 &&
+      stEmbargo2.currentTime == stEmbargo1.currentTime + 21600 &&
       (secretNamed stEmbargo2 "Exploit Embargo Key").unlockedProof?.isSome &&
       stEmbargo2.worldLog.any (· == "Exploit Embargo Key unlocked.") &&
       (secretNamed stSeed1 "Atomic Swap Key").unlockedProof?.isSome)
@@ -1047,7 +1045,7 @@ def main : IO Unit := do
   let stEscTwice ← applyClientRequestIO stEsc2 (signAs "pk3" true)
   let stEscStranger ← applyClientRequestIO stEsc1
     "{\"kind\":\"triggerSigNow\",\"oracleId\":\"pk1\",\"tag\":\"no-such-secret\",\"expected\":true}"
-  let stEsc3 ← applyClientRequestIO stEsc2 "{\"kind\":\"stepWorld\",\"steps\":1440}"
+  let stEsc3 ← applyClientRequestIO stEsc2 "{\"kind\":\"stepWorld\",\"steps\":86400}"
   assertCond "Signatures Chain: authorities sign or decline there; Escrow with Timeout opens after a decline and a day"
     (stEsc1.ledger.length == 1 &&
       signatureRequests stEsc1 == [("pk1", escBlob), ("pk2", escBlob), ("pk3", escBlob)] &&
@@ -1067,15 +1065,13 @@ def main : IO Unit := do
       (htmlEsc2.splitOn "expected:false})\">Decline</button>").length == 3 &&
       stEscTwice.noticeIsError && stEscTwice.bulletin.length == stEsc2.bulletin.length &&
       stEscStranger.noticeIsError && stEscStranger.bulletin.length == stEsc1.bulletin.length &&
-      stEsc3.currentTime == stEsc1.currentTime + 1440 &&
+      stEsc3.currentTime == stEsc1.currentTime + 86400 &&
       (secretNamed stEsc3 "Escrow Key").unlockedProof?.isSome &&
       (secretNamed stEsc3 "Escrow Key").verified &&
       stEsc3.worldLog.any (· == "Escrow Key unlocked."))
 
-  -- The clock only moves time: no authority signs or declines behind the user's back. The
-  -- simulated world acts only when asked, and then the clock stays where it is.
-  let stEscClock ← applyClientRequestIO stEsc1 "{\"kind\":\"stepWorld\",\"steps\":600}"
-  let stEscActs ← applyClientRequestIO stEsc1 "{\"kind\":\"worldActs\"}"
+  -- The clock only moves time: no authority signs or declines behind the user's back.
+  let stEscClock ← applyClientRequestIO stEsc1 "{\"kind\":\"stepWorld\",\"steps\":36000}"
   let noSignatures := fun (st : EditorState) ↦
     st.bulletin.all fun a ↦ match a.lit.atom with | .sig _ _ => false | _ => true
   -- Secret numbers follow the order of locking and stay put as newer secrets are added above.
@@ -1083,21 +1079,68 @@ def main : IO Unit := do
     match html.splitOn s!"\">#{n}</span>" with
     | _ :: after :: _ => (after.splitOn "</span>").headD ""
     | _ => ""
-  assertCond "Ledger: the clock only moves time, the world acts only when asked, secret numbers are stable"
-    (stEscClock.currentTime == stEsc1.currentTime + 600 && noSignatures stEscClock &&
+  assertCond "Ledger: the clock only moves time, secret numbers are stable"
+    (stEscClock.currentTime == stEsc1.currentTime + 36000 && noSignatures stEscClock &&
       (secretNamed stEscClock "Escrow Key").unlockedProof?.isNone &&
-      stEscActs.currentTime == stEsc1.currentTime &&
-      (htmlEsc1.splitOn "kind:'worldActs'").length ≥ 2 &&
+      (htmlEsc1.splitOn "kind:'worldActs'").length == 1 &&
+      (htmlEsc1.splitOn "kind:'toggleClockPause'").length ≥ 2 &&
       (htmlEsc1.splitOn ">Rewind</button>").length ≥ 2 &&
       ((numberedName htmlPuzzleLedger 1).splitOn ">Factor Bounty").length ≥ 2 &&
       ((numberedName htmlPuzzleLedger 2).splitOn ">DLP Escape").length ≥ 2)
+
+  -- Live 1s clock (`tickClock`, `toggleClockPause`, `mkInitialStudioStateIO` starting from current
+  -- UTC time, and `Rewind` returning to `startTime`).
+  let stLiveInit ← mkInitialStudioStateIO
+  let stLiveJumped ← applyClientRequestIO stLiveInit "{\"kind\":\"stepWorld\",\"steps\":3600}"
+  let stLiveRewound ← applyClientRequestIO stLiveJumped "{\"kind\":\"replayWorld\"}"
+  let stTick0 := ([
+    UIAction.selectSavedPolicy "timelock",
+    UIAction.setElapsedDuration 2
+  ]).foldl EditorState.update initialEditorState
+  let stTick1 ← applyClientRequestIO stTick0
+    "{\"kind\":\"sealSecret\",\"secretName\":\"Auto-Tick Secret\",\"secret\":\"LIVE-CLOCK-OK\"}"
+  let stTickWithNotice ← applyClientRequestIO (stTick1.update (.setTab 2))
+    "{\"kind\":\"triggerPubWitnessNow\",\"pwId\":\"pw_factor\",\"secretText\":\"5\"}"
+  let htmlTickRun := renderStudioInner stTickWithNotice
+  let stAfterIdleTick ← applyClientRequestIO stTickWithNotice "{\"kind\":\"tickClock\"}"
+  let stPaused ← applyClientRequestIO stAfterIdleTick "{\"kind\":\"toggleClockPause\"}"
+  let htmlTickPaused := renderStudioInner stPaused
+  let stWhilePaused ← applyClientRequestIO stPaused "{\"kind\":\"tickClock\"}"
+  let stResumed ← applyClientRequestIO stWhilePaused "{\"kind\":\"toggleClockPause\"}"
+  let stUnlockedOnTick ← applyClientRequestIO stResumed "{\"kind\":\"tickClock\"}"
+  let stPrunedTicks :=
+    (List.range 10).foldl (fun st _ ↦ st.update .tickWorld) stUnlockedOnTick
+  assertCond "Live 1s clock: starts at current UTC time, rewinds cleanly, ticks +1s quietly, preserves notices, and respects Pause"
+    (stLiveInit.startTime ≥ 1700000000 &&
+      stLiveInit.currentTime == stLiveInit.startTime &&
+      stLiveJumped.currentTime == stLiveInit.startTime + 3600 &&
+      stLiveRewound.currentTime == stLiveInit.startTime &&
+      stTickWithNotice.noticeIsError &&
+      (htmlTickRun.splitOn "data-clock-run=\"true\"").length == 2 &&
+      (htmlTickRun.splitOn ">Pause</button>").length == 2 &&
+      (htmlTickRun.splitOn ">Paused</span>").length == 1 &&
+      stAfterIdleTick.currentTime == t0 + 1 &&
+      stAfterIdleTick.notice == stTickWithNotice.notice &&
+      stAfterIdleTick.noticeIsError &&
+      stAfterIdleTick.worldLog == stTickWithNotice.worldLog &&
+      (secretNamed stAfterIdleTick "Auto-Tick Secret").unlockedProof?.isNone &&
+      stPaused.clockPaused &&
+      (htmlTickPaused.splitOn "data-clock-run=\"false\"").length == 2 &&
+      (htmlTickPaused.splitOn ">Resume</button>").length == 2 &&
+      (htmlTickPaused.splitOn ">Paused</span>").length == 2 &&
+      stWhilePaused.currentTime == t0 + 1 &&
+      !stResumed.clockPaused &&
+      stUnlockedOnTick.currentTime == t0 + 2 &&
+      (secretNamed stUnlockedOnTick "Auto-Tick Secret").unlockedProof?.isSome &&
+      stUnlockedOnTick.worldLog.any (· == "Auto-Tick Secret unlocked.") &&
+      stPrunedTicks.bulletin.length ≤ 3)
 
   -- A secret whose condition was settled the wrong way says so instead of waiting forever. Here
   -- the waiting period can never start: the audit opens as exactly the value it had to differ from.
   let auditValue :=
     ((initialEditorState.kzgEntries.find? (·.id == "audit")).map
       (fun e ↦ evalPolyModQ e.proverCoeffs 0)).getD 0
-  let pLost : Policy := .after 360 (.not (.atom (.kzg "audit" 0 auditValue)))
+  let pLost : Policy := .after 21600 (.not (.atom (.kzg "audit" 0 auditValue)))
   let cLost ← sampleDepositCoinsIO pLost.toNNF
   let stLost0 :=
     (initialEditorState.update
@@ -1242,4 +1285,4 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"chip chip-ok\"")) &&
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
-  IO.println "=== All 54 End-to-End VeriDisclose Checks Passed! ==="
+  IO.println "=== All 55 End-to-End VeriDisclose Checks Passed! ==="

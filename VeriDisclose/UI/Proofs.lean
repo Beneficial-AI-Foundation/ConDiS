@@ -1078,9 +1078,13 @@ theorem update_preserves_wellFormed (s : EditorState) (act : UIAction)
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | stepWorldBy _ _ =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
+  | tickWorld =>
+      exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
+  | toggleClockPause =>
+      exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | replayWorld =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
-  | resetWorld _ _ =>
+  | resetWorld _ _ _ =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | publishCustomRecord _ _ _ _ _ =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩

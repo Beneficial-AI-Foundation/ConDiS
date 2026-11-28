@@ -733,7 +733,7 @@ details.tech-drawer > summary {
   margin-left: auto;
 }
 
-/* Math view: exact formulas, hex tags and round numbers. Hidden until the Show math switch in the
+/* Math view: exact formulas and hex tags. Hidden until the Show math switch in the
    top bar puts the math-on class on the page. */
 .math { display: none; }
 .math-on .math { display: revert; }
@@ -795,9 +795,15 @@ const CONDIS_KEEP = { 'secret-name-input': true, 'secret-input': true };
 const condisDrafts = {};
 // Actions run one after the other, in the order they were triggered.
 let condisQueue = Promise.resolve();
+let condisInFlight = false;
+let condisLastServerHtml = document.getElementById('studio-root')?.innerHTML || '';
 // A redraw waits while a mouse button or finger is down.
 let condisPointerDown = false;
 let condisPointerWaiters = [];
+
+function condisStripClock(s) {
+  return s.trim().replace(/(id="world-clock">)[^<]*/, '$1');
+}
 
 function condisCtx() {
   const el = document.getElementById('ui-ctx');
@@ -901,7 +907,9 @@ function condisClientNotice(text) {
 async function condisSend(payload, resetIds) {
   const root = document.getElementById('studio-root');
   if (!root) return;
-  root.setAttribute('aria-busy', 'true');
+  const isTick = !!(payload && payload.kind === 'tickClock');
+  condisInFlight = true;
+  if (!isTick) root.setAttribute('aria-busy', 'true');
   try {
     const res = await fetch('/api/ui/action', {
       method: 'POST',
@@ -909,20 +917,34 @@ async function condisSend(payload, resetIds) {
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
-      condisClientNotice('The studio answered with an error (' + res.status + '). Nothing changed.');
+      if (!isTick) {
+        condisClientNotice('The studio answered with an error (' + res.status + '). Nothing changed.');
+      }
       return;
     }
     const html = await res.text();
+    if (isTick && condisLastServerHtml &&
+        condisStripClock(html) === condisStripClock(condisLastServerHtml)) {
+      const m = html.match(/id="world-clock">([^<]*)/);
+      const clk = document.getElementById('world-clock');
+      if (m && clk) clk.textContent = m[1];
+      condisLastServerHtml = html;
+      return;
+    }
     await condisPointerIdle();
     const snap = condisSnapshot(root);
     root.innerHTML = html;
+    condisLastServerHtml = html;
     const refused = !!root.querySelector('.notice-error');
     condisRestore(snap, refused ? [] : resetIds);
   } catch (err) {
     console.error('ConDiS request failed:', err);
-    condisClientNotice('Could not reach the studio. Is it still running?');
+    if (!isTick) {
+      condisClientNotice('Could not reach the studio. Is it still running?');
+    }
   } finally {
-    root.removeAttribute('aria-busy');
+    condisInFlight = false;
+    if (!isTick) root.removeAttribute('aria-busy');
   }
 }
 
@@ -933,7 +955,7 @@ function sendAction(payload, resetIds) {
 }
 
 // Show math: a reading preference kept in this browser only. It adds the `math-on` class to the
-// page, which un-hides the exact formulas, hex tags and round numbers under each row.
+// page, which un-hides the exact formulas and hex tags under each row.
 function condisSyncMath() {
   const on = document.documentElement.classList.contains('math-on');
   const btn = document.getElementById('math-toggle');
@@ -958,6 +980,16 @@ try {
   }
 } catch (e) { /* storage can be unavailable */ }
 condisSyncMath();
+
+// Advance the UTC clock by 1 second each second unless paused.
+setInterval(() => {
+  const ctxEl = document.getElementById('ui-ctx');
+  if (!ctxEl || ctxEl.dataset.clockRun !== 'true') return;
+  if (document.hidden || condisInFlight || condisPointerDown) return;
+  const act = document.activeElement;
+  if (act && act.tagName === 'SELECT') return;
+  sendAction({ kind: 'tickClock' });
+}, 1000);
 
 // Trimmed text of an input (empty when the input is missing).
 function fieldText(id) {
@@ -1000,19 +1032,20 @@ function onInstSigAuthChange(pathStr, idx) {
   sendAction({ kind: 'instActiveSigAuth', path: pathStr, oracleId: oid });
 }
 
-function durationMinsFromInputs(amtId, unitId, fallbackMins) {
+function durationMinsFromInputs(amtId, unitId, fallbackSecs) {
   const amt = Math.max(1, parseNatOr(amtId, 1));
-  const unit = document.getElementById(unitId)?.value || 'm';
-  if (unit === 'mo') return amt * 43200;
-  if (unit === 'w') return amt * 10080;
-  if (unit === 'd') return amt * 1440;
-  if (unit === 'h') return amt * 60;
-  return amt || fallbackMins;
+  const unit = document.getElementById(unitId)?.value || 's';
+  if (unit === 'mo') return amt * 2592000;
+  if (unit === 'w') return amt * 604800;
+  if (unit === 'd') return amt * 86400;
+  if (unit === 'h') return amt * 3600;
+  if (unit === 'm') return amt * 60;
+  return amt || fallbackSecs;
 }
 
 function submitElapsedDuration(suffix) {
-  const mins = durationMinsFromInputs('elapsed-amt-' + suffix, 'elapsed-unit-' + suffix, 1440);
-  sendAction({ kind: 'setElapsedDuration', delta: mins });
+  const secs = durationMinsFromInputs('elapsed-amt-' + suffix, 'elapsed-unit-' + suffix, 86400);
+  sendAction({ kind: 'setElapsedDuration', delta: secs });
 }
 
 function onElapsedTrigTplChange(suffix) {
@@ -1122,12 +1155,12 @@ function submitElapsedNewPubWitness(suffix) {
 }
 
 function submitInstTimeOffset(pathStr, idx) {
-  const mins = durationMinsFromInputs('inst-tamt-' + idx, 'inst-tunit-' + idx, 1440);
-  sendAction({ kind: 'instActiveTime', path: pathStr, epoch: mins });
+  const secs = durationMinsFromInputs('inst-tamt-' + idx, 'inst-tunit-' + idx, 86400);
+  sendAction({ kind: 'instActiveTime', path: pathStr, epoch: secs });
 }
 
 function submitInstAfter(pathStr, idx) {
-  const delta = durationMinsFromInputs('inst-after-amt-' + idx, 'inst-after-unit-' + idx, 360);
+  const delta = durationMinsFromInputs('inst-after-amt-' + idx, 'inst-after-unit-' + idx, 21600);
   sendAction({ kind: 'instActiveAfter', path: pathStr, delta: delta });
 }
 
