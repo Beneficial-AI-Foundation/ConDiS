@@ -622,14 +622,20 @@ def emitAfterAttestationsPass (oracles : List ExecOracleKey)
               match curInc.find? (fun r ↦ r.lit == anchorLit) with
               | none => (curBul, curInc, logs)
               | some recp =>
-                  match execStatelessAfterBridge oracles anchorLit delta recp currentRound beaconAtt with
-                  | none => (curBul, curInc, logs)
-                  | some att =>
-                      let bulNext := curBul ++ [att]
-                      let incNext :=
-                        syncInclusionReceipts oracles kzgParams kzgEntries bulNext curInc currentRound
-                      (bulNext, incNext,
-                        logs ++ [s!"{formatDuration delta} have passed since: {describe anchorLit}."])
+                  -- While the delay runs the bridge refuses, but only after four pairings: skip it.
+                  if currentRound < recp.round + delta then (curBul, curInc, logs)
+                  else
+                    match execStatelessAfterBridge oracles anchorLit delta recp currentRound
+                        beaconAtt with
+                    | none => (curBul, curInc, logs)
+                    | some att =>
+                        let bulNext := curBul ++ [att]
+                        let incNext :=
+                          syncInclusionReceipts oracles kzgParams kzgEntries bulNext curInc
+                            currentRound
+                        (bulNext, incNext,
+                          logs ++
+                            [s!"{formatDuration delta} have passed since: {describe anchorLit}."])
         | _ => (curBul, curInc, logs)) (bul, incLog, [])
 
 /-- Fixed-point relative-time verifier evaluation (supports nested `AFTER` gates up to depth `3`). -/
@@ -648,6 +654,23 @@ def emitAfterAttestations (oracles : List ExecOracleKey)
     emitAfterAttestationsPass oracles kzgParams kzgEntries b2 i2 targetLits currentRound describe
   (b3, i3, l1 ++ l2 ++ l3)
 
+/-- Whether `emitAfterAttestations` can attest a relative-time condition at round `currentRound`,
+and so needs the beacon signature `σ_{currentRound}`: some literal
+`{ atom := .after anchor delta, expected }` in `targetLits` is not on `bul` yet, and its trigger
+`{ atom := anchor, expected }` has a receipt on `incLog` at least `delta` rounds old, or
+`delta = 0` (a receipt issued in the same step is then old enough). Receipts issued in the same
+step are at round `currentRound`, so when this is `false` no condition can be attested. -/
+def afterConditionDue (bul : List ExecAttestation) (incLog : List ExecInclusionReceipt)
+    (targetLits : List SignedLit) (currentRound : Nat) : Bool :=
+  targetLits.any fun lit ↦
+    match lit.atom with
+    | .after anchor delta =>
+        !bul.any (·.lit == lit) &&
+          (delta == 0 || incLog.any fun r ↦
+            r.lit == { atom := anchor, expected := lit.expected } &&
+              r.round + delta ≤ currentRound)
+    | _ => false
+
 /-- Collect all concrete `.time ep` timestamps referenced across sealed entries on `ledger`
 (including inside `.after`). -/
 def allLedgerTimeRounds (entries : List LedgerEntry) : List Nat :=
@@ -656,14 +679,16 @@ def allLedgerTimeRounds (entries : List LedgerEntry) : List Nat :=
     | .time ep => some ep
     | _ => none
 
-/-- Oblivious `drand` / `tlock` beacon archive up to `currentRound`: always publishes the current
-beacon signature `σ_{currentRound}` (even on an empty ledger) and serves any already-elapsed
-historical round signature `σ_r` (`1 ≤ r ≤ currentRound`) in `O(1)` time. -/
+/-- Oblivious `drand` / `tlock` beacon archive up to `currentRound`: publishes the current beacon
+signature `σ_{currentRound}` (even on an empty ledger) unless `publishCurrent = false`, and serves
+any already-elapsed historical round signature `σ_r` (`1 ≤ r ≤ currentRound`) asked for in
+`archiveQueries` in `O(1)` time. A signature and its inclusion receipt cost about a second, so a
+caller passes `publishCurrent = false` when nothing on the Ledger can use `σ_{currentRound}`. -/
 def emitBeaconArchiveUpTo (oracles : List ExecOracleKey)
-    (existingBul : List ExecAttestation) (archiveQueries : List Nat) (currentRound : Nat) :
-    List ExecAttestation :=
+    (existingBul : List ExecAttestation) (archiveQueries : List Nat) (currentRound : Nat)
+    (publishCurrent : Bool := true) : List ExecAttestation :=
   let rounds :=
-    ((if currentRound > 0 then [currentRound] else []) ++
+    ((if publishCurrent && currentRound > 0 then [currentRound] else []) ++
       archiveQueries.filter (fun r ↦ r > 0 && r ≤ currentRound)).foldl
       (fun acc r ↦ if acc.contains r then acc else acc ++ [r]) []
   let fresh := rounds.filterMap fun r ↦
@@ -798,12 +823,15 @@ def applyWorldEvent (oracles : List ExecOracleKey)
 /-- Advance `s` by `deltaMinutes` (`≥ 1`), emitting the oblivious beacon pulse at `t'`, recording
 any new `WorldEvent`s into the Timestamp Log, and reconciling all sealed secrets on `ledger`.
 When `quiet` is `true`, routine clock headlines are omitted and unreferenced transient `.time`
-entries are pruned so long live sessions remain `O(|ledger|)`. -/
+entries are pruned so long live sessions remain `O(|ledger|)`; the pulse at `t'` is then only
+emitted when something can use it (a time condition at `t'`, or `afterConditionDue`), since the
+next quiet step prunes it otherwise. -/
 def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List WorldEvent)
     (quiet : Bool := false) : EditorState :=
   let dt := max 1 deltaMinutes
   let t' := s.currentTime + dt
   let refTimes := allLedgerTimeRounds s.ledger
+  let ledgerLits := allLedgerSignedLits s.ledger
   let keepTimeLit (l : SignedLit) : Bool :=
     match l.atom with
     | .time r => r == t' || refTimes.contains r
@@ -817,13 +845,14 @@ def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List World
       (applyWorldEvent s.oracles s.kzgParams s.kzgEntries
         (statementTitle s.zkConstraints s.pubWitnessEntries) (secretNameByBlob s.ledger))
       (baseBul, s.revealedWitnesses, [])
+  let publishNow := !quiet || afterConditionDue bulWithEvs baseInc ledgerLits t'
   let bulAfterBeacon :=
-    emitBeaconArchiveUpTo s.oracles bulWithEvs refTimes t'
+    emitBeaconArchiveUpTo s.oracles bulWithEvs refTimes t' publishNow
   let incAfterEvs :=
     syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bulAfterBeacon baseInc t'
   let (bul', inc', afterLogs) :=
     emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bulAfterBeacon incAfterEvs
-      (allLedgerSignedLits s.ledger) t'
+      ledgerLits t'
       (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries)
   let beaconHeadline := s!"Clock advanced {formatDuration dt}, to {formatBeaconFriendly t'}."
   let allEvLogs := afterLogs ++ evLogs
@@ -1307,14 +1336,15 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
             blob := blob
           }
           let entries0 := newEntry :: s.ledger
+          let lits0 := allLedgerSignedLits entries0
           let bulBeacon :=
             emitBeaconArchiveUpTo s.oracles s.bulletin (allLedgerTimeRounds entries0) s.currentTime
+              (afterConditionDue s.bulletin s.inclusionLog lits0 s.currentTime)
           let bul0 := emitKzgForOpenedVars s.kzgParams s.kzgEntries bulBeacon entries0
           let inc0 :=
             syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bul0 s.inclusionLog s.currentTime
           let (bul', inc', _) :=
-            emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bul0 inc0
-              (allLedgerSignedLits entries0) s.currentTime
+            emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bul0 inc0 lits0 s.currentTime
           let entries' :=
             reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' s.currentTime entries0
           { s with
@@ -1329,14 +1359,15 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         (execDepositWithCoins s.oracles s.kzgParams s.kzgEntries pol sec.toUTF8 coins).map
           fun b ↦ { secretName := sName, policyName := pName, blob := b }
       let entries0 := newEntries ++ s.ledger
+      let lits0 := allLedgerSignedLits entries0
       let bulBeacon :=
         emitBeaconArchiveUpTo s.oracles s.bulletin (allLedgerTimeRounds entries0) s.currentTime
+          (afterConditionDue s.bulletin s.inclusionLog lits0 s.currentTime)
       let bul0 := emitKzgForOpenedVars s.kzgParams s.kzgEntries bulBeacon entries0
       let inc0 :=
         syncInclusionReceipts s.oracles s.kzgParams s.kzgEntries bul0 s.inclusionLog s.currentTime
       let (bul', inc', _) :=
-        emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bul0 inc0
-          (allLedgerSignedLits entries0) s.currentTime
+        emitAfterAttestations s.oracles s.kzgParams s.kzgEntries bul0 inc0 lits0 s.currentTime
       let entries' :=
         reconcileLedger s.oracles s.kzgParams s.kzgEntries bul' s.currentTime entries0
       { s with
