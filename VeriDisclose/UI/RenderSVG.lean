@@ -233,7 +233,7 @@ def renderSecretLockBox (leftX cy : Nat) : String :=
   </g>"
 
 /-- Render a schematic gate or leaf card in SVG. -/
-def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
+def renderSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
     (selectedFeeds editedPaths : List NodePath)
     (isTemplate canSelect showHalo : Bool)
@@ -288,7 +288,7 @@ def renderSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
           let rhs :=
             if isTemplate then "any authority"
             else if !hasFeed then "authority ?"
-            else authorityKeyBadge oid
+            else authorityCardBadge oracles oid
           let borderCol := if isSelected then "#0f766e" else "#94a3b8"
           s!"<g {clsAttr} {clickAttr}>
             {selHalo}
@@ -441,7 +441,7 @@ def renderEvalSecretLockBox (leftX cy : Nat) (st : TriVal) : String :=
   </g>"
 
 /-- Render a gate or leaf inside the live `Ledger` Policy Tree. -/
-def renderEvalSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
+def renderEvalSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
     (revealed : List (EventAtom × Nat))
     (pn : PositionedNode) : String :=
@@ -476,7 +476,7 @@ def renderEvalSvgNode (_oracles : List ExecOracleKey) (entries : List ExecKzgEnt
       let labelTxt :=
         match atom with
         | .sig oid _ =>
-            s!"Sign · {authorityKeyBadge oid}"
+            s!"Sign · {authorityCardBadge oracles oid}"
         | .time ep => s!"From {formatBeaconCompact ep}"
         | .after _ d => s!"After · +{formatDuration d}"
         | .snark a2 a1 a0 y =>
@@ -790,7 +790,23 @@ def renderDurationUnitOptions (curUnit : String) : String :=
     let sel := if u == curUnit then "selected" else ""
     s!"<option value=\"{u}\" {sel}>{lbl}</option>"
 
-/-- Render Registered Authority (`pk₁..pk₃`) selector (signatures always sign the secret blob).
+/-- Reusable `+ New authority` composer (`Name` → samples a fresh BLS keypair `(sk, pk = sk·G)`
+and registers the authority so policies can ask for its signature). -/
+def renderNewAuthorityDrawer (boxId prefixId submitJs : String) : String :=
+  s!"<details id=\"{boxId}\" style=\"margin-top:7px;font-size:11.5px;color:#475569;\">
+    <summary class=\"tip-text\" style=\"cursor:pointer;color:#0f766e;font-weight:600;\" data-tip=\"Register an authority with a fresh public key that can sign or decline on the Signatures Chain\">+ New authority</summary>
+    <div style=\"margin-top:7px;padding:8px 11px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;\">
+      <div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
+        <span style=\"font-weight:600;color:#134e4a;\">Name:</span>
+        <input aria-label=\"Authority name\" id=\"{prefixId}-aname\" class=\"input-sm\" type=\"text\" placeholder=\"e.g. Escrow Agent\" style=\"width:185px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ {submitJs}; }\"/>
+        <button type=\"button\" class=\"btn btn-primary\" onclick=\"{submitJs}\">Add Authority</button>
+      </div>
+      <div style=\"margin-top:6px;color:#134e4a;\">Generates a fresh public key for this authority. Once a secret asks for its signature, it can sign or decline on the Signatures Chain.</div>
+      {mathLine "Key generation: samples secret key sk ∈ {1, …, q − 1} and sets public key pk = sk·G in E(𝔽ₚ)[q]."}
+    </div>
+  </details>"
+
+/-- Render Registered Authority (`pk₁..pkₙ`) selector (signatures always sign the secret blob).
 When `oid` is empty, shows a disabled placeholder so no authority is pre-selected by default. -/
 def renderAuthoritySigControls (oracles : List ExecOracleKey)
     (oidId onAuthJs oid : String) : String :=
@@ -801,8 +817,14 @@ def renderAuthoritySigControls (oracles : List ExecOracleKey)
   let authOpts := String.intercalate "" <| signers.map fun (o : ExecOracleKey) ↦
     let sel := if o.id == oid then "selected" else ""
     s!"<option value=\"{escapeHtml o.id}\" {sel}>{escapeHtml o.displayName}</option>"
+  let pkMath :=
+    if oid.isEmpty then ""
+    else
+      match signers.find? (·.id == oid) with
+      | some o => mathInline s!"Public key {escapeHtml o.pubKey.shortLabel}"
+      | none => ""
   s!"<span style=\"font-size:12px;color:#64748b;font-weight:600;\">Authority:</span>
-     <select aria-label=\"Authority\" id=\"{oidId}\" class=\"select-sm\" onchange=\"{onAuthJs}\">{unchosen}{authOpts}</select>"
+     <select aria-label=\"Authority\" id=\"{oidId}\" data-prev=\"{escapeHtml oid}\" class=\"select-sm\" onchange=\"{onAuthJs}\">{unchosen}{authOpts}<option value=\"__new__\">+ New authority...</option></select>{pkMath}"
 
 /-- Composer for `Elapsed Time` (atomic `Now + Δ`) and `Relative Time` (composed `AFTER +Δ (Event)`). -/
 def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suffix : String)
@@ -934,7 +956,10 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
              <option value=\"pub_witness\" {sPub}>Public Proof</option>
              {savedOpt}"
         let newCommDrawer :=
-          if curKind == "data_check" then
+          if curKind == "single_sig" then
+            renderNewAuthorityDrawer s!"elapsed-newauth-box-{suffix}"
+              s!"elapsed-newauth-{suffix}" s!"submitElapsedNewAuthority('{suffix}')"
+          else if curKind == "data_check" then
             renderNewCommitmentDrawer s!"elapsed-newkzg-box-{suffix}"
               s!"elapsed-newkzg-{suffix}" s!"submitElapsedNewCommitment('{suffix}')"
           else if curKind == "secret_proof" then
@@ -1004,6 +1029,9 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             s!"inst-oid-{idx}"
             s!"onInstSigAuthChange('{pathStr}', {idx})"
             (if hasFeed then oid else "")
+        let newAuthHtml :=
+          renderNewAuthorityDrawer s!"inst-newauth-box-{idx}" s!"inst-newauth-{idx}"
+            s!"submitNewAuthority('{pathStr}', {idx})"
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
@@ -1013,6 +1041,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               {authHtml}
             </div>
           </div>
+          {newAuthHtml}
         </div>"
     | .time delta =>
         let (tAmt, tUnit) := splitDurationForInput delta
@@ -1345,12 +1374,9 @@ def renderPoliciesPubWitnessStrip (s : EditorState) (topPosition : Bool) : Strin
         </div>
       </div>"
 
-/-- Symbolic key name for an authority inside a policy formula (`"pk1"` → `"pk₁"`). -/
-def oracleMathSym : OracleId → String
-  | "pk1" => "pk₁"
-  | "pk2" => "pk₂"
-  | "pk3" => "pk₃"
-  | other => other
+/-- Symbolic key name for an authority inside a policy formula (`"pk1"` → `"pk₁"`, `"pk4"` → `"pk₄"`). -/
+def oracleMathSym (oid : OracleId) : String :=
+  oraclePkSymbol oid
 
 /-- Peel a root leaf or unary `NOT` chain down to `(leafPath, negated, atom)` when the canvas
 consists of a single atomic condition. -/
@@ -1800,17 +1826,60 @@ def entryAnchor (s : EditorState) : EventAtom → Option String
 def showEntryJs (anchor : String) : String :=
   s!"showEntry('{escapeHtml (escapeJsSingle anchor)}')"
 
-/-- A name inside a secret's sentence, as a link to the entry it names on its chain. -/
-def renderBlobLink (anchor name : String) : String :=
-  s!"<button type=\"button\" class=\"blob-link\" onclick=\"{showEntryJs anchor}\" data-tip=\"Show this entry on its chain\">{escapeHtml name}</button>"
+/-- `"done"` when `atom` is attested as met, `"dead"` when its opposite is, `""` otherwise. -/
+def blobStateOf (s : EditorState) (atom : EventAtom) : String :=
+  if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := true }) then "done"
+  else if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then "dead"
+  else ""
 
-/-- What a policy waits for, as one plain phrase in which every name links to its entry on a chain
-(`policySentence` with links). The result is HTML. -/
+/-- Chain colour class (`blob-commitment`, `blob-zk`, `blob-pw`, `blob-sig`), live tile state
+(`"done"`, `"dead"`, or `""`), and 5×5 `blobPictureSvg` of the chain entry behind `atom`, matching
+its tile on the chains below. -/
+def entryTileVisual (s : EditorState) : EventAtom → String × String × String
+  | .kzg pid z _ =>
+      let entry? := s.kzgEntries.find? (·.id == pid)
+      let opened := s.bulletin.any fun a ↦
+        match a.lit.atom with
+        | .kzg p z' _ => p == pid && z' == z
+        | _ => false
+      ("blob-commitment",
+        if opened then "done" else "",
+        (entry?.map fun e ↦ blobPictureSvg e.commitment.toBytes).getD "")
+  | .snark a2 a1 a0 y =>
+      ("blob-zk",
+        blobStateOf s (.snark a2 a1 a0 y),
+        ((findZkEntry? s.zkConstraints a2 a1 a0 y).map fun t ↦
+          blobPictureSvg (zkBlobData t)).getD "")
+  | .pubWitness k t =>
+      ("blob-pw",
+        blobStateOf s (.pubWitness k t),
+        ((findPwEntry? s.pubWitnessEntries k t).map fun p ↦
+          blobPictureSvg (pwBlobData p)).getD "")
+  | .sig oid tag =>
+      ("blob-sig", blobStateOf s (.sig oid tag), blobPictureSvg (sigBlobData oid tag))
+  | .time _ => ("", "", "")
+  | .after anchor _ => entryTileVisual s anchor
+
+/-- Render a chain entry referenced inside a secret's sentence as a rich inline chain chip:
+its chain-coloured 5×5 `blobPictureSvg` mini-tile, its live resolved/declined state, and its bold
+name, linking to that entry on its chain (`showEntry`). -/
+def renderBlobLink (s : EditorState) (atom : EventAtom) (name : String) : String :=
+  let (kindCls, state, picture) := entryTileVisual s atom
+  let stateCls := if state.isEmpty then "" else s!" blob-link-{state}"
+  let picHtml :=
+    if picture.isEmpty then ""
+    else s!"<span class=\"blob-link-tile {kindCls}\">{picture}</span>"
+  let inner := s!"{picHtml}<span class=\"blob-link-name\">{escapeHtml name}</span>"
+  match entryAnchor s atom with
+  | some anchor =>
+      s!"<button type=\"button\" class=\"blob-link{stateCls}\" onclick=\"{showEntryJs anchor}\" data-tip=\"Show this entry on its chain\">{inner}</button>"
+  | none =>
+      s!"<span class=\"blob-link{stateCls}\">{inner}</span>"
+
+/-- What a policy waits for, as one plain phrase in which every name is rendered as a rich inline
+chain chip linking to its entry on a chain (`policySentence` with rich entry chips). -/
 def policySentenceHtml (s : EditorState) (pol : Policy) : String :=
-  let named := fun (atom : EventAtom) (name : String) ↦
-    match entryAnchor s atom with
-    | some anchor => renderBlobLink anchor name
-    | none => escapeHtml name
+  let named := fun (atom : EventAtom) (name : String) ↦ renderBlobLink s atom name
   plainMonotone
     (fun l ↦
       plainAtomWith named s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries l.expected
@@ -1824,12 +1893,6 @@ def commitmentFullyOpened (s : EditorState) (e : ExecKzgEntry) : Bool :=
       match a.lit.atom with
       | .kzg p fIdx _ => p == e.id && fIdx == z
       | _ => false
-
-/-- `"done"` when `atom` is attested as met, `"dead"` when its opposite is, `""` otherwise. -/
-def blobStateOf (s : EditorState) (atom : EventAtom) : String :=
-  if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := true }) then "done"
-  else if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then "dead"
-  else ""
 
 /-- Render the `Commitments Chain` card on `Ledger` (single-blob KZG commitments with 1-click
 `Open`). -/

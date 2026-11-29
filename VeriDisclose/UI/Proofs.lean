@@ -1103,6 +1103,8 @@ theorem update_preserves_wellFormed (s : EditorState) (act : UIAction)
       simp only [EditorState.update]
       cases s.kzgEntries.find? (·.id == pid) <;>
         exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
+  | registerAuthority _ _ =>
+      exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | registerZkConstraint _ _ _ _ _ =>
       exact ⟨hcwf, hsel, hlock, hsaved, hinsts⟩
   | registerPubWitness _ _ _ =>

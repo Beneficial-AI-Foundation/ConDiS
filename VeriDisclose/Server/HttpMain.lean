@@ -38,6 +38,11 @@ def parseGateSlug (g : String) (deltaSecs : Nat := 21600) : GateKind :=
   | "thresh" => .thresholdGate 2
   | _ => .andGate
 
+/-- Sample an unbiased nonzero scalar `sk ∈ {1, …, q - 1}` from OS CSPRNG via rejection sampling. -/
+partial def sampleNonzeroScalarIO : IO Nat := do
+  let x ← sampleUniformScalarIO
+  if x == 0 then sampleNonzeroScalarIO else return x
+
 /-- Current OS wall-clock UTC timestamp in Unix seconds (`≥ 1`). -/
 def nowUnixSecondsIO : IO Nat := do
   let ts ← Std.Time.Timestamp.now
@@ -447,6 +452,20 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let pid := (j.getObjValAs? String "polyId").toOption.getD ""
           let zOpt := (j.getObjValAs? Nat "z").toOption
           return curState.update (.openCommitment pid zOpt)
+      | "registerAuthority" =>
+          let nm := (j.getObjValAs? String "name").toOption.getD ""
+          let mode := (j.getObjValAs? String "mode").toOption.getD "policy"
+          let sk ← sampleNonzeroScalarIO
+          let st1 := curState.update (.registerAuthority nm sk)
+          match (signerOracles st1.oracles).getLast? with
+          | none => return st1
+          | some auth =>
+              let atom : EventAtom := .sig auth.id blobScopeTag
+              let st2 :=
+                if mode == "elapsed" then st1.update (.setElapsedTriggerAtom atom false)
+                else st1.update (.updateInstanceLeaf path atom)
+              return withNotice st2
+                s!"Registered authority {auth.displayName}." false
       | "registerZkConstraint" =>
           -- A new private code: the code becomes the witness, only the
           -- statement computed from it is kept.

@@ -909,6 +909,22 @@ def defaultOracles : List ExecOracleKey := [
   mkDemoOracle logAuthorityId "Timestamp Log"
 ]
 
+/-- Convert an ASCII decimal string (`"1"`, `"12"`) into Unicode subscript digits (`"₁"`, `"₁₂"`). -/
+def digitsSubscript (s : String) : String :=
+  String.ofList <| s.toList.map fun c ↦
+    match c with
+    | '0' => '₀' | '1' => '₁' | '2' => '₂' | '3' => '₃' | '4' => '₄'
+    | '5' => '₅' | '6' => '₆' | '7' => '₇' | '8' => '₈' | '9' => '₉'
+    | other => other
+
+/-- Symbolic key name for an authority (`"pk1"` → `"pk₁"`, `"pk4"` → `"pk₄"`). -/
+def oraclePkSymbol (oid : OracleId) : String :=
+  if oid.startsWith "pk" then
+    let rest := (oid.drop 2).toString
+    if !rest.isEmpty && rest.toList.all Char.isDigit then s!"pk{digitsSubscript rest}"
+    else oid
+  else oid
+
 /-- Compact authority role name used inside 184px SVG leaf cards so labels never overflow. -/
 def authoritySvgName : OracleId → String
   | "pk1" => "Board"
@@ -923,6 +939,22 @@ def authorityKeyBadge : OracleId → String
   | "pk2" => "Auditor (pk₂)"
   | "pk3" => "Oracle (pk₃)"
   | other => other
+
+/-- Compact key label displayed inside `184px` `SIGN` cards, resolving user-registered authorities
+from `oracles` while preserving the canonical starter labels (`Board (pk₁)`, etc.). -/
+def authorityCardBadge (oracles : List ExecOracleKey) (oid : OracleId) : String :=
+  match oid with
+  | "pk1" => "Board (pk₁)"
+  | "pk2" => "Auditor (pk₂)"
+  | "pk3" => "Oracle (pk₃)"
+  | _ =>
+      let sym := oraclePkSymbol oid
+      match oracles.find? (·.id == oid) with
+      | none => sym
+      | some o =>
+          let base := plainAuthorityName o.displayName
+          let short := if base.length ≤ 7 then base else (base.take 6).toString ++ "…"
+          s!"{short} ({sym})"
 
 /-- Only the operational public-key signer entities (`pk₁, pk₂, pk₃`). -/
 def signerOracles (oracles : List ExecOracleKey) : List ExecOracleKey :=

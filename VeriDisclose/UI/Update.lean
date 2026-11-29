@@ -132,6 +132,10 @@ inductive UIAction where
       (hasFeed : Bool := true)
   /-- Open commitment `pid` on the Ledger (all variables if `varIdx? = none`, or just `varIdx?`). -/
   | openCommitment (pid : String) (varIdx? : Option Nat)
+  /-- Register a new public-key signing authority `pkᵢ` with BLS secret scalar `secretKey`
+  (`pk = sk • G`), so policies can ask for its signature and it can sign or decline on the
+  `Signatures Chain`. -/
+  | registerAuthority (name : String) (secretKey : Nat)
   /-- Register a new public statement `(a₂·w² + a₁·w + a₀)·G = Y` on the `Private Proofs Chain`
   from the holder's number `secretW` (`secretW` is discarded; only the point `Y` is kept). -/
   | registerZkConstraint (title : String) (a2 a1 a0 secretW : Nat)
@@ -1368,6 +1372,7 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         ledger := relocked }
   | .resetWorld kp ke startUnix =>
       { s with
+        oracles := defaultOracles
         kzgParams := kp
         kzgEntries := ke
         zkConstraints := witnessPolyTemplates
@@ -1448,6 +1453,23 @@ def update (s : EditorState) (act : UIAction) : EditorState :=
         lockPolicyId := "data_check"
         lockPolicyName := lockName
         lockCanvas := cNew }
+  | .registerAuthority rawName rawSecret =>
+      let nextIdx := (signerOracles s.oracles).length + 1
+      let oid := s!"pk{nextIdx}"
+      let pkSym := oraclePkSymbol oid
+      let tr := rawName.trimAscii.toString
+      let baseName :=
+        if tr.isEmpty then s!"Authority #{nextIdx}"
+        else plainAuthorityName tr
+      let skMod := rawSecret % ss512Q
+      let sk := if skMod == 0 then 1 else skMod
+      let newAuth : ExecOracleKey := {
+        id := oid
+        displayName := s!"{baseName} ({pkSym})"
+        pubKey := CurvePoint.smulQ sk ss512Gen
+        simSecretKey? := some sk
+      }
+      { s with oracles := s.oracles ++ [newAuth] }
   | .registerZkConstraint rawTitle a2 a1 a0 secretW =>
       let nextIdx := s.zkConstraints.length + 1
       let (cleanTitle, a2c, a1c, a0c) := s.nextZkEntry rawTitle a2 a1 a0

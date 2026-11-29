@@ -954,10 +954,10 @@ def main : IO Unit := do
   let fullSeedLedger := renderFullStudioPage stSeedLedger
   let htmlSeedOpen := renderStudioInner <| stSeedLedger.ledger.foldl
     (fun st e ↦ st.update (.toggleLedgerPolicy e.blob.blobId)) stSeedLedger
-  let offerLink := renderBlobLink "entry-com-offer" "Buyout Offer"
-  let recoveryLink := renderBlobLink "entry-zk-salted_cred" "Recovery Credential"
-  let swapLink := renderBlobLink "entry-pw-pw_code" "Swap Claim Code"
-  let auditLink := renderBlobLink "entry-com-audit" "Security Audit"
+  let offerLink := renderBlobLink stSeedLedger (.kzg "offer" 0 250) "Buyout Offer"
+  let recoveryLink := renderBlobLink stSeedLedger defaultZkAtom "Recovery Credential"
+  let swapLink := renderBlobLink stSeedLedger defaultPwAtom "Swap Claim Code"
+  let auditLink := renderBlobLink stSeedLedger (.kzg "audit" 0 0) "Security Audit"
   assertCond "Ledger: each seeded secret's policy panel says what it waits for, with links to its entries"
     ((htmlSeedOpen.splitOn
         s!"<b>Opens when</b> {offerLink} is opened and equals 250.").length == 2 &&
@@ -1018,10 +1018,13 @@ def main : IO Unit := do
       (htmlPanel.splitOn "ledger-tree-panel").length == 2 &&
       (htmlPanel.splitOn "Policy Tree · Recovery Credential").length == 2 &&
       (htmlPanel.splitOn s!"<b>Opens when</b> {recoveryLink} is proven.").length == 2 &&
+      (recoveryLink.splitOn "blob-link-tile blob-zk").length == 2 &&
       (htmlPanel.splitOn "Opens when").length == 2 &&
       (htmlPanel.splitOn "Depends on").length == 1 &&
       (secretNamed stPanelProven "Emergency Recovery Key").unlockedProof?.isSome &&
-      (htmlPanelProven.splitOn s!"<b>Opened when</b> {recoveryLink} is proven.").length == 2 &&
+      (let recoveryDoneLink := renderBlobLink stPanelProven defaultZkAtom "Recovery Credential"
+       (recoveryDoneLink.splitOn "blob-link-done").length == 2 &&
+       (htmlPanelProven.splitOn s!"<b>Opened when</b> {recoveryDoneLink} is proven.").length == 2) &&
       policyDependencies (.after 21600 (.not (.atom (.kzg "audit" 0 0)))) == [.kzg "audit" 0 0])
 
   -- Seeded secrets open through events on their own chains: a commitment is opened, the clock is
@@ -1058,9 +1061,9 @@ def main : IO Unit := do
     s!"\{\"kind\":\"triggerSigNow\",\"oracleId\":\"{oid}\",\"tag\":\"{escBlob}\",\"expected\":{expected}}"
   let htmlEsc1 := renderStudioInner stEsc1
   let htmlEscOpen := renderStudioInner (stEsc1.update (.toggleLedgerPolicy escBlob))
-  let boardLink := renderBlobLink s!"entry-sig-pk1-{escBlob}" "Governance Board"
-  let auditorLink := renderBlobLink s!"entry-sig-pk2-{escBlob}" "Security Auditor"
-  let oracleLink := renderBlobLink s!"entry-sig-pk3-{escBlob}" "Price Oracle"
+  let boardLink := renderBlobLink stEsc1 (.sig "pk1" escBlob) "Governance Board"
+  let auditorLink := renderBlobLink stEsc1 (.sig "pk2" escBlob) "Security Auditor"
+  let oracleLink := renderBlobLink stEsc1 (.sig "pk3" escBlob) "Price Oracle"
   let stEsc2 ← applyClientRequestIO stEsc1 (signAs "pk3" false)
   let htmlEsc2 := renderStudioInner stEsc2
   let stEscTwice ← applyClientRequestIO stEsc2 (signAs "pk3" true)
@@ -1178,8 +1181,9 @@ def main : IO Unit := do
       (htmlLost0.splitOn "kind:'openCommitment', polyId:'audit'").length == 2 &&
       (htmlLost0.splitOn "That can no longer happen.").length == 1 &&
       (secretNamed stLost1 "Lost Embargo").unlockedProof?.isNone &&
-      (htmlLostOpen.splitOn (s!"It needed: {auditLink} is opened and differs from {auditValue}, " ++
-        "then 6h pass. That can no longer happen.")).length == 2 &&
+      (let auditOpenedLink := renderBlobLink stLost1 (.kzg "audit" 0 auditValue) "Security Audit"
+       (htmlLostOpen.splitOn (s!"It needed: {auditOpenedLink} is opened and differs from {auditValue}, " ++
+         "then 6h pass. That can no longer happen.")).length == 2) &&
       (htmlLost1.splitOn ">Cannot open</span>").length ≥ 2 &&
       (htmlLost1.splitOn "never-shown-payload").length == 1)
 
@@ -1475,4 +1479,33 @@ def main : IO Unit := do
       (lockPages ++ structPages).all fun st ↦
         ((renderStudioInner st).splitOn "class=\"policy-head-desc\"").length == 2)
 
-  IO.println "=== All 57 End-to-End VeriDisclose Checks Passed! ==="
+  -- 19. Registering a new signing authority (`+ New authority...` / `registerAuthority`) samples a
+  -- fresh BLS keypair `(sk, pk = sk·G)`, selects it on the active leaf, renders `pk₄` in prose,
+  -- formula, and SVG, lists it on the `Signatures Chain` once locked, and unlocks on `Sign`.
+  let stAuth0 := initialEditorState.update (.selectSavedPolicy "single_sig")
+  let htmlAuth0 := renderStudioInner stAuth0
+  let stAuth1 ← applyClientRequestIO stAuth0
+    "{\"kind\":\"registerAuthority\",\"path\":\"root\",\"name\":\"Escrow Agent\",\"mode\":\"policy\"}"
+  let auth4 := (signerOracles stAuth1.oracles).getLastD default
+  let htmlAuth1 := renderStudioInner stAuth1
+  let stAuthLocked ← applyClientRequestIO stAuth1 (sealAs "Agent Key" "agent-secret-payload")
+  let agentBlob := (secretNamed stAuthLocked "Agent Key").blob.blobId
+  let htmlAuthLed := renderStudioInner stAuthLocked
+  let stAuthSigned ← applyClientRequestIO stAuthLocked
+    s!"\{\"kind\":\"triggerSigNow\",\"oracleId\":\"pk4\",\"tag\":\"{agentBlob}\",\"expected\":true}"
+  assertCond "New authority registration: fresh BLS keypair pk₄, auto-selection, Signatures Chain, and unlock"
+    ((htmlAuth0.splitOn "+ New authority...</option>").length == 2 &&
+      (htmlAuth0.splitOn "+ New authority</summary>").length == 2 &&
+      auth4.id == "pk4" &&
+      auth4.displayName == "Escrow Agent (pk₄)" &&
+      auth4.pubKey != .inf && auth4.pubKey.inSubgroupB &&
+      !(signerOracles initialEditorState.oracles).any (·.pubKey == auth4.pubKey) &&
+      !stAuth1.noticeIsError &&
+      renderPolicyHeadProse stAuth1 == "Opens when Escrow Agent signs for this secret." &&
+      renderPolicyHeadFormula stAuth1 == "sig(pk₄, @blob)" &&
+      (htmlAuth1.splitOn ">Escrow… (pk₄)</text>").length == 2 &&
+      (htmlAuthLed.splitOn "Escrow Agent <span class=\"entry-for\">for Agent Key</span>").length == 2 &&
+      (secretNamed stAuthSigned "Agent Key").unlockedProof?.isSome &&
+      (secretNamed stAuthSigned "Agent Key").verified)
+
+  IO.println "=== All 58 End-to-End VeriDisclose Checks Passed! ==="

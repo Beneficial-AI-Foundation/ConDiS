@@ -624,7 +624,7 @@ code, .mono {
 /* What a secret waits for, in words: the last line of its policy panel, under the diagram. */
 .secret-sentence {
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.85;
   color: #334155;
   margin-top: 10px;
 }
@@ -634,20 +634,56 @@ code, .mono {
 .chain-secret-item.refuted .secret-sentence {
   color: var(--err-ink);
 }
-/* A name in a secret's sentence that links to its entry on a chain. */
+/* Rich inline chain-entry chip inside a secret's sentence, mirroring the entry's tile on its chain. */
 .blob-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: inherit;
+  font-size: 12.5px;
+  line-height: 1.25;
+  padding: 2px 8px 2px 3px;
+  margin: 1px 2px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  vertical-align: -4px;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+button.blob-link { cursor: pointer; }
+button.blob-link:hover { border-color: #6366f1; background: #eef2ff; }
+.blob-link-tile {
+  display: inline-flex;
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  padding: 2px;
+  border-radius: 5px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+.blob-link-name {
   font-weight: 700;
   color: #0f172a;
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: #94a3b8;
-  text-underline-offset: 3px;
 }
-.blob-link:hover { color: #4338ca; text-decoration-color: #4338ca; }
+.blob-link.blob-link-done {
+  border-color: var(--ok-line);
+  background: var(--ok-faint);
+}
+.blob-link.blob-link-done .blob-link-tile {
+  border-color: var(--ok-line);
+  background: #ffffff;
+}
+.blob-link.blob-link-dead {
+  border-color: var(--err-line);
+  background: var(--err-faint);
+}
+.blob-link.blob-link-dead .blob-link-tile {
+  border-color: var(--err-line);
+  background: #ffffff;
+}
 /* The entry a link points to flashes once it is in view. */
 .entry-flash { animation: entry-flash 1.8s ease-out; border-radius: 11px; }
 @keyframes entry-flash {
@@ -1035,9 +1071,29 @@ function submitSaveAsNewInstance() {
 }
 
 function onInstSigAuthChange(pathStr, idx) {
-  const oid = document.getElementById('inst-oid-' + idx)?.value || '';
+  const sel = document.getElementById('inst-oid-' + idx);
+  const oid = sel?.value || '';
+  if (oid === '__new__') {
+    if (sel) sel.value = sel.dataset.prev || '';
+    const box = document.getElementById('inst-newauth-box-' + idx);
+    if (box) box.open = true;
+    const inp = document.getElementById('inst-newauth-' + idx + '-aname');
+    if (inp) inp.focus();
+    return;
+  }
   if (!oid) return;
   sendAction({ kind: 'instActiveSigAuth', path: pathStr, oracleId: oid });
+}
+
+function submitNewAuthority(pathStr, idx) {
+  const prefixId = 'inst-newauth-' + idx;
+  const nm = fieldText(prefixId + '-aname');
+  sendAction({
+    kind: 'registerAuthority',
+    path: pathStr,
+    name: nm,
+    mode: 'policy'
+  }, [prefixId + '-aname', 'inst-newauth-box-' + idx]);
 }
 
 function durationMinsFromInputs(amtId, unitId, fallbackSecs) {
@@ -1069,9 +1125,28 @@ function onElapsedTrigInstChange(suffix) {
 }
 
 function onElapsedSigAuthChange(suffix) {
-  const oid = document.getElementById('elapsed-sig-' + suffix + '-oid')?.value || '';
+  const sel = document.getElementById('elapsed-sig-' + suffix + '-oid');
+  const oid = sel?.value || '';
+  if (oid === '__new__') {
+    if (sel) sel.value = sel.dataset.prev || '';
+    const box = document.getElementById('elapsed-newauth-box-' + suffix);
+    if (box) box.open = true;
+    const inp = document.getElementById('elapsed-newauth-' + suffix + '-aname');
+    if (inp) inp.focus();
+    return;
+  }
   if (!oid) return;
   sendAction({ kind: 'elapsedTrigSigAuth', oracleId: oid });
+}
+
+function submitElapsedNewAuthority(suffix) {
+  const prefixId = 'elapsed-newauth-' + suffix;
+  const nm = fieldText(prefixId + '-aname');
+  sendAction({
+    kind: 'registerAuthority',
+    name: nm,
+    mode: 'elapsed'
+  }, [prefixId + '-aname', 'elapsed-newauth-box-' + suffix]);
 }
 
 function onElapsedKzgFeedChange(suffix) {
