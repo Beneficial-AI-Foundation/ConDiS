@@ -49,6 +49,39 @@ def nowUnixSecondsIO : IO Nat := do
   let ts ← Std.Time.Timestamp.now
   return max 1 ts.toSecondsSinceUnixEpoch.val.toNat
 
+/-- Current OS wall-clock UTC timestamp in Unix milliseconds. -/
+def nowUnixMillisIO : IO Nat := do
+  let ts ← Std.Time.Timestamp.now
+  return ts.toMillisecondsSinceUnixEpoch.val.toNat
+
+/-- Whole seconds of real time the world clock has not been given yet: the time from `seenMs`
+(the wall-clock millisecond the world clock stands at) to `nowMs`, rounded to the nearest second.
+Rounding, with the rest carried in `seenMs`, makes a page that asks once a second get one second
+each time whatever the phase of its timer, and makes two pages share the same seconds. -/
+def secondsOwed (seenMs nowMs : Nat) : Nat :=
+  (nowMs - seenMs + 500) / 1000
+
+/-- The longest gap, in seconds, that a catch-up replays one quiet tick at a time. A longer gap
+(no page was open or visible, or the computer slept) is made up in one step, which the activity
+log reports. A quiet tick takes a few milliseconds; a step signs its beacon round (about 1s). -/
+def quietCatchUpSeconds : Nat := 60
+
+/-- Give the world clock of `st` the `owed` real seconds it has not had yet. Nothing happens while
+the clock is paused. Up to `quietCatchUpSeconds` they are replayed as quiet one-second ticks
+(`tickWorld`: no activity line, the notice stays); a longer gap is one `stepWorldBy`, at most a
+year, whose headline goes to the activity log. -/
+def catchUpClock (st : EditorState) (owed : Nat) : EditorState :=
+  if st.clockPaused || owed == 0 then st
+  else if owed ≤ quietCatchUpSeconds then
+    (List.range owed).foldl (fun s _ ↦ s.update .tickWorld) st
+  else st.update (.stepWorldBy (min owed 31536000) [])
+
+/-- Whether a request body is the page's once-a-second `tickClock`. -/
+def isClockTick (body : String) : Bool :=
+  match Lean.Json.parse body with
+  | .ok j => (j.getObjValAs? String "kind").toOption == some "tickClock"
+  | .error _ => false
+
 /-- Construct the initial studio state starting at the current UTC time with a freshly sampled
 OS-CSPRNG world record catalog. -/
 def mkInitialStudioStateIO : IO EditorState := do
@@ -206,14 +239,17 @@ def impossibleNegation? (pol : Policy) : Option String :=
 
 /-- Decode a client JSON request and execute the corresponding pure `EditorState.update` actions.
 The notice of the previous action is dropped first (except on automatic `tickClock` steps); a
-refused action sets a new one. -/
+refused action sets a new one. A `tickClock` given to this function is worth one second
+(`catchUpClock`); the server itself does not pass ticks here: it brings the clock up to the wall
+clock before every request (`StudioHandler.catchUp`), so the number of open pages does not change
+the clock's speed. -/
 def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorState := do
   match Lean.Json.parse body with
   | .error _ => return clearNotice prevState
   | .ok j =>
       let kind := (j.getObjValAs? String "kind").toOption.getD ""
       if kind == "tickClock" then
-        return if prevState.clockPaused then prevState else prevState.update .tickWorld
+        return catchUpClock prevState 1
       let curState := clearNotice prevState
       let pathStr := (j.getObjValAs? String "path").toOption.getD "root"
       let path := parseNodePath pathStr
@@ -630,12 +666,15 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
       | _ => return curState
 
 /-- Shared HTTP handler holding the studio state. Every open browser tab works on this one state,
-and each tab sends a clock tick every second, so requests from two tabs can be handled at once. -/
+and each tab asks for the clock every second, so requests from two tabs can be handled at once. -/
 structure StudioHandler where
   /-- Mutable reference to the current studio & ledger state. -/
   stateRef : IO.Ref EditorState
   /-- Held while a request reads, updates and stores `stateRef` (see `StudioHandler.change`). -/
   lock : Std.Mutex Unit
+  /-- The wall-clock time, in Unix milliseconds, that the world clock stands at: real time after
+  it has not been given to the world clock yet (see `StudioHandler.catchUp`). -/
+  clockSeenMs : IO.Ref Nat
 
 /-- Apply `f` to the current state and store the result, holding `self.lock` throughout, so that
 requests take effect one after another. Without the lock, a request that read the state before
@@ -649,6 +688,21 @@ def StudioHandler.change (self : StudioHandler) (f : EditorState → IO EditorSt
     self.stateRef.set next
     return next
 
+/-- Bring the world clock of `st` up to the wall clock: give it the real seconds that passed since
+it was last brought up to date (`secondsOwed`, `catchUpClock`). The clock therefore runs at the
+speed of real time however many pages are open, and makes up for time during which no page asked
+(a hidden tab, a long action). Time that passes while the clock is paused is dropped. Call it
+only while holding `self.lock` (inside `StudioHandler.change`). -/
+def StudioHandler.catchUp (self : StudioHandler) (st : EditorState) : IO EditorState := do
+  let nowMs ← nowUnixMillisIO
+  let seenMs ← self.clockSeenMs.get
+  if st.clockPaused then
+    self.clockSeenMs.set (max seenMs nowMs)
+    return st
+  let owed := secondsOwed seenMs nowMs
+  self.clockSeenMs.set (seenMs + 1000 * owed)
+  return catchUpClock st owed
+
 instance : Handler StudioHandler where
   ResponseBody := Body.Full
   onRequest self req := do
@@ -657,14 +711,17 @@ instance : Handler StudioHandler where
     match req.line.method, path with
     | Method.get, "/" | Method.get, "/studio" =>
         -- A full page load starts without the notice of an earlier action.
-        let st ← self.change fun st ↦ pure (clearNotice st)
+        let st ← self.change fun st ↦ do pure (clearNotice (← self.catchUp st))
         Response.ok
           |>.header! "Cache-Control" "no-store"
           |>.html (renderFullStudioPage st)
     | Method.post, "/api/ui/action" =>
         let bodyBytes : ByteArray ← req.body.readAll (maximumSize := some 65536)
         let bodyStr := String.fromUTF8? bodyBytes |>.getD ""
-        let nextSt ← self.change (applyClientRequestIO · bodyStr)
+        -- The clock is brought up to date first; a tick asks for nothing more.
+        let nextSt ← self.change fun st ↦ do
+          let st ← self.catchUp st
+          if isClockTick bodyStr then pure st else applyClientRequestIO st bodyStr
         Response.ok
           |>.header! "Cache-Control" "no-store"
           |>.html (renderStudioInner nextSt)
@@ -690,8 +747,10 @@ def runStudioServer (port : UInt16 := 8080) : IO Unit := Async.block do
   let initSt ← mkInitialStudioStateIO
   let stateRef ← IO.mkRef initSt
   let lock ← Std.Mutex.new ()
+  -- The world starts at the wall clock's current second.
+  let clockSeenMs ← IO.mkRef (initSt.startTime * 1000)
   let addr : Net.SocketAddress := .v4 ⟨.ofParts 127 0 0 1, port⟩
-  let server ← Server.serve addr { stateRef, lock : StudioHandler }
+  let server ← Server.serve addr { stateRef, lock, clockSeenMs : StudioHandler }
   IO.println s!"ConDiS studio listening at http://127.0.0.1:{port}"
   server.waitShutdown
 

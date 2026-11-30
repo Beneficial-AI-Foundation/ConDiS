@@ -1175,7 +1175,8 @@ try {
 } catch (e) { /* storage can be unavailable */ }
 condisSyncMath();
 
-// Advance the UTC clock by 1 second each second unless paused.
+// Ask the server for the clock every second unless it is paused. The server keeps the time: it
+// gives the clock the real seconds that passed, so several open pages do not make it run faster.
 setInterval(() => {
   const ctxEl = document.getElementById('ui-ctx');
   if (!ctxEl || ctxEl.dataset.clockRun !== 'true') return;

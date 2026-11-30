@@ -1551,7 +1551,9 @@ def main : IO Unit := do
   -- other tab (a clock tick takes about a second) must not store its result over that pick.
   let sharedRef ← IO.mkRef initialEditorState
   let sharedLock ← Std.Mutex.new ()
-  let shared : StudioHandler := { stateRef := sharedRef, lock := sharedLock }
+  let sharedSeenMs ← IO.mkRef (0 : Nat)
+  let shared : StudioHandler :=
+    { stateRef := sharedRef, lock := sharedLock, clockSeenMs := sharedSeenMs }
   let slowTick ← IO.asTask (shared.change fun st ↦ do IO.sleep 400; pure st)
   IO.sleep 100
   let afterPick ← shared.change fun st ↦ pure (st.update (.selectSavedPolicy "timelock"))
