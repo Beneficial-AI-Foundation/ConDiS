@@ -581,7 +581,8 @@ entry carries an explanation of its own. -/
 def privateCodeTip : String := "A code its holder proves they know. It is never shown."
 
 /-- What a signature entry is, in one short phrase. Shown on hover; the same for every entry. -/
-def signatureTip : String := "An authority's signature for one secret. Public once given."
+def signatureTip : String :=
+  "An authority's signature on the blob of one secret. Public once given."
 
 /-- What a public witness of kind `k` is, in one short phrase. Shown on hover; it depends only on
 whether the entry is a claim code or an open puzzle. -/
@@ -969,13 +970,13 @@ def defaultNewPolicy : Policy :=
 /-- Reusable starter **Policies** (templates) in `Lock Secret`. -/
 def starterPolicies : List SavedPolicy := [
   { id := "single_sig"
-    title := "Single Signature"
+    title := "Signature"
     policy := .atom (.sig "pk1" blobScopeTag) },
   { id := "timelock"
-    title := "Elapsed Time"
+    title := "Time"
     policy := .atom (.time 86400) },
   { id := "data_check"
-    title := "Commitment Match"
+    title := "Commitment"
     policy := .atom (.kzg "trial" 0 1) },
   { id := "secret_proof"
     title := "Private Proof"
@@ -1002,16 +1003,7 @@ def starterPolicies : List SavedPolicy := [
         .atom (.sig "pk1" blobScopeTag),
         .atom (.sig "pk2" blobScopeTag)
       ],
-      .and [
-        .atom (.time 86400),
-        .not (.atom (.sig "pk3" blobScopeTag))
-      ]
-    ] },
-  { id := "dead_man_switch"
-    title := "Dead-Man Switch"
-    policy := .and [
-      .after 21600 (.atom (.sig "pk1" blobScopeTag)),
-      .not (.atom (.sig "pk2" blobScopeTag))
+      .atom (.time 86400)
     ] },
   { id := "multi_factor"
     title := "Multi-Factor Release"
@@ -1114,7 +1106,7 @@ structure EditorState where
 /-- Pure initial `EditorState` starting on `1. Lock Secret`. -/
 def initialEditorState : EditorState :=
   let firstTpl := starterPolicies.headD
-    { id := "single_sig", title := "Single Signature", policy := defaultNewPolicy }
+    { id := "single_sig", title := "Signature", policy := defaultNewPolicy }
   let tplCanvas := CanvasNode.ofPolicy firstTpl.policy
   { activeTab := 1
     savedPolicies := starterPolicies

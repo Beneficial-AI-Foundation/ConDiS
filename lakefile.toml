@@ -1,5 +1,6 @@
 name = "VeriDisclose"
 defaultTargets = ["VeriDisclose", "veridisclose-studio"]
+testDriver = "veridisclose-tests"
 
 [leanOptions]
 pp.unicode.fun = true

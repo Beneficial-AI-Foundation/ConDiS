@@ -124,10 +124,10 @@ def unsetConditionNotice? (st : EditorState) : Option String :=
         match a with
         | .sig _ _ =>
             if st.selectedFeedPaths.contains p then none
-            else some "Choose the authority for Single Signature before locking."
+            else some "Choose the authority for Signature before locking."
         | .time _ =>
             if st.selectedFeedPaths.contains p then none
-            else some "Enter the waiting time for Elapsed Time before locking."
+            else some "Enter the waiting time for Time before locking."
         | .kzg pid _ _ =>
             if !st.selectedFeedPaths.contains p then
               some "Choose a commitment on the Commitments Chain before locking."

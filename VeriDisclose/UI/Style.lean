@@ -716,36 +716,8 @@ button.blob-link:hover { border-color: #6366f1; background: #eef2ff; }
   font-size: 12.5px;
 }
 
-/* On-Demand Details Drawer */
-details.tech-drawer {
-  margin-top: 22px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-details.tech-drawer > summary {
-  padding: 12px 18px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-2);
-  background: var(--surface-alt);
-  user-select: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.drawer-body {
-  padding: 18px;
-  border-top: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
-  font-size: 12px;
-}
 @media (max-width: 920px) {
-  .policies-grid, .lock-inline-form, .chains-grid, .drawer-body {
+  .policies-grid, .lock-inline-form, .chains-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -782,28 +754,170 @@ details.tech-drawer > summary {
 .math-on .math { display: revert; }
 .math {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 400;
   line-height: 1.45;
-  color: var(--muted);
+  color: #334155;
   overflow-wrap: anywhere;
   margin-top: 3px;
 }
 span.math { flex-basis: 100%; }
+/* The mark in front of every math line is a turnstile: "this is the exact statement". It is
+   drawn (an upright and a crossbar) rather than typed, so it keeps its weight in any font. */
 .math::before {
-  content: 'ƒ';
-  font-style: italic;
-  font-weight: 700;
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 9px;
   margin-right: 6px;
-  color: var(--purple);
+  vertical-align: -1px;
+  border-left: 1.6px solid var(--purple);
+  background: linear-gradient(var(--purple), var(--purple)) left center / 100% 1.6px no-repeat;
 }
 .math code { font-size: inherit; }
+/* A policy formula: each condition's word takes the colour of its kind (the colours of the
+   diagram tags), and a part not chosen yet is a dashed slot that names its role. */
+.math .fk { font-weight: 600; }
+.math .fk-sig { color: var(--accent); }
+.math .fk-time { color: var(--indigo); }
+.math .fk-commit { color: var(--sky); }
+.math .fk-priv { color: var(--purple); }
+.math .fk-pub { color: var(--cyan); }
+/* The "exactly when" sign between open(blob) and the condition. In the monospace font it is one
+   narrow cell wide, so it is drawn in the text font, larger, with room on both sides. */
+.math .fk-iff {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 0;
+  margin: 0 5px;
+  vertical-align: -1.5px;
+  color: var(--text);
+}
+/* The keyhole mark that stands for the blob of the secret being locked. */
+.fblob { display: inline-flex; vertical-align: -2px; color: var(--text); }
+.fblob svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.fblob .fblob-key { fill: currentColor; stroke: none; }
+.math .fslot {
+  font-style: italic;
+  padding: 0 4px;
+  border: 1px dashed #94a3b8;
+  border-radius: 4px;
+  background: var(--surface-alt);
+}
 /* In the math view a statement comes in two parts: what is public, and what the witness is. */
 .math-part { display: block; }
 .math-part:first-of-type { display: inline; }
 .math-part b { font-weight: 700; }
-/* On Lock Secret: the object behind a condition, in a few plain words. */
-.cond-what { font-size: 12px; color: #475569; }
+/* Proof strip on Lock Secret: the witness, a verb with an arrow, and the public value it is checked
+   against. A dashed chip with an open eye is a witness that gets published; a filled chip with a
+   struck-out eye is one that stays hidden. The strip is the same in the plain and the math view. */
+.pf-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  margin-top: 9px;
+}
+.pf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.pf-shown { border: 1.5px dashed var(--cyan); color: var(--cyan); background: var(--surface); }
+.pf-hidden { border: 1.5px solid var(--purple); color: var(--purple); background: var(--purple-soft); }
+.pf-pub { border: 1px solid #94a3b8; color: var(--text); background: var(--surface); }
+.pf-slot {
+  border: 1px dashed #94a3b8;
+  color: var(--muted);
+  background: var(--surface-alt);
+  font-style: italic;
+  font-weight: 400;
+}
+.pf-ico, .pf-arr {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pf-ico { width: 15px; height: 15px; stroke-width: 1.5; }
+.pf-arr { width: 22px; height: 10px; stroke-width: 1.4; }
+.pf-rel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+/* The exact statement, which the math view adds under a strip. */
+.pf-strip + .math { flex-basis: 100%; margin-top: 6px; }
+/* The chain a condition draws on sits inside the condition's box, under the strip (whose arrow
+   points down into it), drawn as on the Ledger. It is the picker: clicking an entry makes the
+   condition use it. A long chain shows only the entry in use (or its latest few); a link at the
+   foot shows the rest. */
+.pf-has-chain .pf-arr { transform: rotate(90deg); width: 18px; margin: 0 -2px; }
+.pf-chain { flex: 1 1 100%; min-width: 0; max-width: 560px; }
+.pf-chain .chain-list { gap: 6px; }
+.pick-head { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
+.pick-head .blob-caption { margin-left: auto; margin-bottom: 0; }
+.pick-title { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.chain-pick {
+  width: 100%;
+  padding: 6px 10px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: var(--surface);
+}
+.chain-pick:hover { border-color: #94a3b8; }
+.pick-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.pick-used { flex: none; font-size: 11px; font-weight: 700; }
+.pick-sig .chain-pick.chosen { border-color: var(--accent); background: var(--teal-soft); }
+.pick-com .chain-pick.chosen { border-color: var(--sky); background: var(--sky-soft); }
+.pick-zk .chain-pick.chosen { border-color: var(--purple); background: var(--purple-soft); }
+.pick-pw .chain-pick.chosen { border-color: var(--cyan); background: var(--cyan-soft); }
+.pick-sig .pick-used { color: var(--accent); }
+.pick-com .pick-used { color: var(--sky); }
+.pick-zk .pick-used { color: var(--purple); }
+.pick-pw .pick-used { color: var(--cyan); }
+.pick-all > summary { display: none; }
+.pick-all[open] + .pick-solo { display: none; }
+.pick-all:not([open]) + .chain-item .blob-rail::before { top: 50%; }
+.pick-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.pick-more .when-open { display: none; }
+.pf-chain:has(.pick-all[open]) .pick-more .when-open { display: inline; }
+.pf-chain:has(.pick-all[open]) .pick-more .when-closed { display: none; }
+.pick-empty { font-size: 12px; font-style: italic; color: var(--muted); }
+/* The form for a new entry opens under the row, from the link at the foot of the chain. The
+   form's own heading shows only while it is open. */
+.pf-newbox > details:not([open]) { margin: 0 !important; }
+.pf-newbox > details:not([open]) > summary { display: none; }
+.pf-form {
+  margin-top: 7px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.pf-form-pub { border-color: #67e8f9; background: #ecfeff; }
+.pf-form-priv { border-color: #c4b5ea; background: #f7f5fd; }
+.pf-form-sig { border-color: #99f6e4; background: #f0fdfa; }
+.pf-form-com { border-color: #bae6fd; background: #f0f9ff; }
+/* A signature and a commitment take their own kind's colour on the witness chip. */
+.pf-sig.pf-shown { border-color: var(--accent); color: var(--accent); }
+.pf-com.pf-shown { border-color: var(--sky); color: var(--sky); }
+.pf-sig.pf-hidden { border-color: var(--accent); color: var(--accent); background: var(--teal-soft); }
+.pf-com.pf-hidden { border-color: var(--sky); color: var(--sky); background: var(--sky-soft); }
+.pf-form-name { display: flex; align-items: center; gap: 8px; }
+.pf-lbl { font-weight: 600; color: var(--text-2); }
 /* A row whose condition sits under a NOT in the diagram. */
 .pill-not { background: var(--purple); color: #ffffff; }
 .math-toggle {
@@ -895,8 +1009,7 @@ function condisRestore(snap, resetIds) {
     if (el && condisIsDraft(el)) el.value = d.value;
   });
   snap.open.forEach(id => {
-    if (reset[id]) return;
-    if (id !== 'details-drawer' && !sameCtx) return;
+    if (reset[id] || !sameCtx) return;
     const d = document.getElementById(id);
     if (d && d.tagName === 'DETAILS') d.open = true;
   });
