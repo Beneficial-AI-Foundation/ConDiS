@@ -908,6 +908,11 @@ span.math { flex-basis: 100%; }
   background: var(--surface);
 }
 .chain-pick:hover { border-color: #94a3b8; }
+/* An entry that cannot be picked here (an authority already used in the same group). */
+.chain-pick.blocked { cursor: not-allowed; background: var(--surface-alt); }
+.chain-pick.blocked:hover { border-color: var(--border-strong); }
+.chain-pick.blocked .pick-name { opacity: 0.5; }
+.pick-blocked { flex: none; font-size: 11px; font-style: italic; color: var(--muted); }
 .pick-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .pick-used { flex: none; font-size: 11px; font-weight: 700; }
 .pick-sig .chain-pick.chosen { border-color: var(--accent); background: var(--teal-soft); }

@@ -196,17 +196,31 @@ structure PickEntry where
   tile : String
   /-- Hover text of the entry's button (none when empty). -/
   tip : String := ""
+  /-- Why the entry cannot be picked here (`""` when it can). Such an entry is greyed out, does
+  nothing when clicked, and shows this text on hover. -/
+  blocked : String := ""
 
 /-- An entry as a button with its data tile on the rail beside it, as on the Ledger. `ends` are
 the classes that end the rail's line at this entry. -/
 def pickItem (ends : String) (e : PickEntry) : String :=
-  let cls := if e.chosen then "chain-row chain-pick chosen" else "chain-row chain-pick"
+  let isBlocked := !e.blocked.isEmpty && !e.chosen
+  let cls :=
+    if e.chosen then "chain-row chain-pick chosen"
+    else if isBlocked then "chain-row chain-pick blocked"
+    else "chain-row chain-pick"
   let status :=
     if e.status.isEmpty then ""
     else s!"<span class=\"chip chip-sm chip-ok\">✓ {escapeHtml e.status}</span>"
-  let used := if e.chosen then "<span class=\"pick-used\">in use</span>" else ""
-  let tip := if e.tip.isEmpty then "" else s!" data-tip=\"{escapeHtml e.tip}\""
-  s!"<div class=\"chain-item\"><button type=\"button\" class=\"{cls}\"{tip} onclick=\"{e.clickJs}\"><span class=\"pick-name\"><span class=\"chain-idx mono\">#{e.num}</span><span class=\"entry-name\">{escapeHtml e.name}</span>{status}</span>{used}</button><div class=\"blob-rail{ends}\">{e.tile}</div></div>"
+  let used :=
+    if e.chosen then "<span class=\"pick-used\">in use</span>"
+    else if isBlocked then "<span class=\"pick-blocked\">already in this group</span>"
+    else ""
+  let tipText := if isBlocked then e.blocked else e.tip
+  let tip := if tipText.isEmpty then "" else s!" data-tip=\"{escapeHtml tipText}\""
+  -- A blocked entry stays a button (so its hover text shows) but does nothing.
+  let act :=
+    if isBlocked then " aria-disabled=\"true\"" else s!" onclick=\"{e.clickJs}\""
+  s!"<div class=\"chain-item\"><button type=\"button\" class=\"{cls}\"{tip}{act}><span class=\"pick-name\"><span class=\"chain-idx mono\">#{e.num}</span><span class=\"entry-name\">{escapeHtml e.name}</span>{status}</span>{used}</button><div class=\"blob-rail{ends}\">{e.tile}</div></div>"
 
 /-- A run of entries; `firstEnd` / `lastEnd` say whether the rail's line stops at the run's ends. -/
 def pickItems (firstEnd lastEnd : Bool) (es : List PickEntry) : String :=
@@ -313,12 +327,18 @@ def pwChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : Stri
 /-- The registered authorities inside a `Single Signature` box, drawn like a chain: each with its
 public key as the tile. Signatures themselves are asked for only once a secret is locked, so
 there is no chain of them to pick from yet. Choosing goes through the box's own (hidden) select
-`selectId`, so the page's existing handler does the work. -/
+`selectId`, so the page's existing handler does the work. `taken` lists the authorities already
+chosen for the other signatures of the same group (`EditorState.takenSigners`): they are shown but
+cannot be picked again. -/
 def authChain (oracles : List ExecOracleKey) (boxId newBoxId chosenOid selectId : String)
-    (unpickJs : String := "") : String :=
+    (unpickJs : String := "") (taken : List OracleId := []) : String :=
   let entries := (List.zipIdx (signerOracles oracles)).map fun (o, i) ↦
     ({ num := i + 1, name := o.displayName, status := ""
        chosen := o.id == chosenOid
+       blocked :=
+         if taken.contains o.id then
+           "Already chosen for another signature in this group. One signature would count for both."
+         else ""
        clickJs := s!"var e=document.getElementById('{selectId}');e.value='{escapeHtml (escapeJsSingle o.id)}';e.onchange();"
        tile := blobTile "blob-sig" ""
          "The authority's public key. The pattern is drawn from its bytes."
@@ -1321,7 +1341,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         "<span class=\"pill pill-not\" data-tip=\"This condition is negated: it is met by the opposite outcome\">NOT</span>"
       else ""
     match atom with
-    | .sig oid _ =>
+    | .sig oid tag =>
         let authHtml :=
           renderAuthoritySigControls s.oracles
             s!"inst-oid-{idx}"
@@ -1330,7 +1350,8 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         let boxId := s!"inst-newauth-box-{idx}"
         let chosenOid := if hasFeed then oid else ""
         let chain :=
-          authChain s.oracles s!"inst-pick-{idx}" boxId chosenOid s!"inst-oid-{idx}" (unpickJs := unpick)
+          authChain s.oracles s!"inst-pick-{idx}" boxId chosenOid s!"inst-oid-{idx}"
+            (unpickJs := unpick) (taken := s.takenSigners path tag)
         let newAuthHtml :=
           renderNewAuthorityDrawer boxId s!"inst-newauth-{idx}"
             s!"submitNewAuthority('{pathStr}', {idx})"

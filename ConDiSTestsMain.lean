@@ -1584,7 +1584,8 @@ def main : IO Unit := do
   -- policy's entry in the list is the field for its name. The header has no name row.
   let atomicTplIds := ["single_sig", "timelock", "data_check", "secret_proof", "pub_witness"]
   let composedTplIds :=
-    ["time_after_sig", "time_after_reveal", "htlc_swap", "escrow_timeout", "multi_factor"]
+    ["time_after_sig", "time_after_reveal", "htlc_swap", "escrow_timeout", "multi_factor",
+      "quorum", "vault_recovery"]
   let editBtn := "onclick=\"startPolicyEdit()\">Edit</button>"
   let doneBtn := "onclick=\"finishPolicyEdit()\">Done</button>"
   let nameField := "id=\"pol-title-input\""
@@ -1718,4 +1719,41 @@ def main : IO Unit := do
       stMf25.selectedFeedPaths.contains [1, 0] && !stMf25Off.selectedFeedPaths.contains [1, 0] &&
       !stMf25Off.editedValuePaths.contains [1, 0])
 
-  IO.println "=== All 65 End-to-End ConDiS Checks Passed! ==="
+  -- 26. Quorum and Vault Recovery show the `k of n` gate. A group cannot name one authority
+  -- twice: one signature would meet both rows, so a `2 of 3` could be met by one signer. The
+  -- picker greys the authority out, and the server refuses the pick and, for a duplicate made
+  -- some other way, the lock.
+  let stQ26 := initialEditorState.update (.selectSavedPolicy "quorum")
+  let stQ26One := stQ26.update (.updateInstanceLeaf [0] (.sig "pk1" blobScopeTag))
+  let stQ26Dup := stQ26One.update (.updateInstanceLeaf [1] (.sig "pk1" blobScopeTag))
+  let stQ26Ok :=
+    (stQ26One.update (.updateInstanceLeaf [1] (.sig "pk2" blobScopeTag))).update
+      (.updateInstanceLeaf [2] (.sig "pk3" blobScopeTag))
+  let stQ26Refused ← applyClientRequestIO stQ26One
+    "{\"kind\":\"instActiveSigAuth\",\"path\":\"1\",\"oracleId\":\"pk1\"}"
+  let stQ26Picked ← applyClientRequestIO stQ26One
+    "{\"kind\":\"instActiveSigAuth\",\"path\":\"1\",\"oracleId\":\"pk2\"}"
+  let stQ26NoLock ← applyClientRequestIO stQ26Dup
+    "{\"kind\":\"sealSecret\",\"secretName\":\"x\",\"secret\":\"y\"}"
+  let htmlQ26 := renderStudioInner stQ26One
+  let stVault26 := initialEditorState.update (.selectSavedPolicy "vault_recovery")
+  assertCond "Quorum and Vault Recovery use k of n; a group cannot name one authority twice"
+    (stQ26.canvas.toPolicy == .threshold 2 [.atom (.sig "pk1" blobScopeTag),
+        .atom (.sig "pk2" blobScopeTag), .atom (.sig "pk3" blobScopeTag)] &&
+      renderPolicyHeadProse stQ26Ok ==
+        "Opens when at least 2 of: Governance Board signs; Security Auditor signs; Price Oracle signs." &&
+      (renderPolicyHeadProse stVault26).startsWith "Opens when a chosen private code is proven or (" &&
+      stQ26.takenSigners [1] blobScopeTag == [] &&
+      stQ26One.takenSigners [1] blobScopeTag == ["pk1"] &&
+      stQ26One.takenSigners [0] blobScopeTag == [] &&
+      stQ26One.takenSigners [1] "another statement" == [] &&
+      stQ26One.repeatedSigner? == none && stQ26Ok.repeatedSigner? == none &&
+      stQ26Dup.repeatedSigner? == some "pk1" &&
+      stQ26Refused.noticeIsError && stQ26Refused.canvas == stQ26One.canvas &&
+      stQ26Refused.selectedFeedPaths == stQ26One.selectedFeedPaths &&
+      !stQ26Picked.noticeIsError && stQ26Picked.selectedFeedPaths.contains [1] &&
+      stQ26NoLock.noticeIsError && stQ26NoLock.ledger.isEmpty &&
+      (htmlQ26.splitOn "class=\"chain-row chain-pick blocked\"").length == 3 &&
+      (htmlQ26.splitOn "<span class=\"pick-blocked\">already in this group</span>").length == 3)
+
+  IO.println "=== All 66 End-to-End ConDiS Checks Passed! ==="

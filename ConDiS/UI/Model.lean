@@ -1016,6 +1016,29 @@ def starterPolicies : List SavedPolicy := [
         .atom (.kzg "trial" 0 1),
         .atom defaultZkAtom
       ]
+    ] },
+  -- Any two of three authorities sign: the `k`-of-`n` gate on its own.
+  { id := "quorum"
+    title := "Quorum"
+    policy := .threshold 2 [
+      .atom (.sig "pk1" blobScopeTag),
+      .atom (.sig "pk2" blobScopeTag),
+      .atom (.sig "pk3" blobScopeTag)
+    ] },
+  -- The owner opens it at any time with a private code; after a waiting period, any two of
+  -- three trustees can open it instead.
+  { id := "vault_recovery"
+    title := "Vault Recovery"
+    policy := .or [
+      .atom defaultZkAtom,
+      .and [
+        .atom (.time 86400),
+        .threshold 2 [
+          .atom (.sig "pk1" blobScopeTag),
+          .atom (.sig "pk2" blobScopeTag),
+          .atom (.sig "pk3" blobScopeTag)
+        ]
+      ]
     ] }
 ]
 
@@ -1166,6 +1189,36 @@ def EditorState.activePolicyIsFixed (s : EditorState) : Bool :=
   match s.savedPolicies.find? (·.id == s.activePolicyId) with
   | some sp => !sp.isCustom
   | none => false
+
+/-- The authorities already chosen for the other signatures in the group of the signature at
+`path`. The group is the gate right above it (`AND`, `OR`, `k of n`); only signatures on the same
+statement `tag` count, and only those whose authority was chosen. One signature meets every
+condition that names its authority, so a group must not name an authority twice: a `2 of 3` could
+otherwise be met by one signer. A signature that is the whole policy has no group. -/
+def EditorState.takenSigners (s : EditorState) (path : NodePath) (tag : String) :
+    List OracleId :=
+  if path.isEmpty then []
+  else
+    let parent := path.dropLast
+    match s.canvas.nodeAt? parent with
+    | some (.gate _ cs) =>
+        (List.zipIdx cs).filterMap fun (c, i) ↦
+          let p := parent ++ [i]
+          match c with
+          | .leaf (.sig oid t) =>
+              if p != path && t == tag && s.selectedFeedPaths.contains p then some oid else none
+          | _ => none
+    | _ => []
+
+/-- The first authority that is chosen for two signatures of one group on `s.canvas`, if any
+(see `EditorState.takenSigners`). -/
+def EditorState.repeatedSigner? (s : EditorState) : Option OracleId :=
+  s.canvas.collectLeafPaths.findSome? fun (p, a) ↦
+    match a with
+    | .sig oid tag =>
+        if s.selectedFeedPaths.contains p && (s.takenSigners p tag).contains oid then some oid
+        else none
+    | _ => none
 
 /-- The events a policy depends on: the base event of each of its conditions (a waiting period
 counts as the event that starts it), each once, in the order they appear. -/

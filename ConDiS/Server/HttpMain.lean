@@ -178,6 +178,19 @@ def unsetConditionNotice? (st : EditorState) : Option String :=
             if st.selectedFeedPaths.contains p then none
             else some "Enter the waiting time before locking."
 
+/-- Notice for an authority that would be, or is, chosen for two signatures of one group
+(`EditorState.takenSigners`): one signature would then count for both. -/
+def repeatedSignerNotice (st : EditorState) (oid : OracleId) : String :=
+  s!"{plainAuthorityOf st.oracles oid} is already chosen for another signature in this group, " ++
+    "so one signature would count twice. Choose a different authority."
+
+/-- Choose the authority `oid` for the signature at `path`, on the statement `tag`. Refused, with a
+notice, when another signature of the same group already names that authority. -/
+def chooseSigner (st : EditorState) (path : NodePath) (oid : OracleId) (tag : String) :
+    EditorState :=
+  if (st.takenSigners path tag).contains oid then withNotice st (repeatedSignerNotice st oid)
+  else st.update (.updateInstanceLeaf path (.sig oid tag))
+
 /-- Trimmed text of the JSON field `secretText` (`""` when the field is absent). Phrases and claim
 codes travel as text, never as numbers. -/
 def secretTextOf (j : Lean.Json) : String :=
@@ -291,11 +304,11 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           return curState.update (.selectSecretInstance iid)
       | "instActiveSigAuth" =>
           let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
-          return curState.update (.updateInstanceLeaf path (.sig oid blobScopeTag))
+          return chooseSigner curState path oid blobScopeTag
       | "instActiveSig" =>
           let oid := (j.getObjValAs? String "oracleId").toOption.getD "pk1"
           let topic := (j.getObjValAs? String "topic").toOption.getD blobScopeTag
-          return curState.update (.updateInstanceLeaf path (.sig oid topic))
+          return chooseSigner curState path oid topic
       | "instActiveTime" =>
           let ep := max 1 ((j.getObjValAs? Nat "epoch").toOption.getD 86400)
           return curState.update (.updateInstanceLeaf path (.time ep))
@@ -629,6 +642,9 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
                 "Remove the NOT around it.")
           else if rawSec.trimAscii.isEmpty then
             return withNotice curState "Type the secret value to lock."
+          else if let some oid :=
+              (if curState.lockInstanceId.isEmpty then curState.repeatedSigner? else none) then
+            return withNotice curState (repeatedSignerNotice curState oid)
           else
             match unsetNotice? with
             | some msg =>
