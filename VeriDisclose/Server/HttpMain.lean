@@ -7,6 +7,7 @@ Authors: Beneficial AI Foundation
 module
 
 public import Std.Http
+public import Std.Sync.Mutex
 public import Std.Time
 public import VeriDisclose.UI.RenderSVG
 
@@ -613,10 +614,25 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           return curState.update (.resetWorld kp ke now)
       | _ => return curState
 
-/-- Shared HTTP handler holding an `IO.Ref EditorState`. -/
+/-- Shared HTTP handler holding the studio state. Every open browser tab works on this one state,
+and each tab sends a clock tick every second, so requests from two tabs can be handled at once. -/
 structure StudioHandler where
   /-- Mutable reference to the current studio & ledger state. -/
   stateRef : IO.Ref EditorState
+  /-- Held while a request reads, updates and stores `stateRef` (see `StudioHandler.change`). -/
+  lock : Std.Mutex Unit
+
+/-- Apply `f` to the current state and store the result, holding `self.lock` throughout, so that
+requests take effect one after another. Without the lock, a request that read the state before
+another request stored its result would store its own result over it, and the other request's
+change would be lost (a clock tick takes about a second, long enough to undo a click made in
+another tab meanwhile). -/
+def StudioHandler.change (self : StudioHandler) (f : EditorState → IO EditorState) :
+    IO EditorState :=
+  self.lock.atomically do
+    let next ← f (← self.stateRef.get)
+    self.stateRef.set next
+    return next
 
 instance : Handler StudioHandler where
   ResponseBody := Body.Full
@@ -626,17 +642,14 @@ instance : Handler StudioHandler where
     match req.line.method, path with
     | Method.get, "/" | Method.get, "/studio" =>
         -- A full page load starts without the notice of an earlier action.
-        let st := clearNotice (← self.stateRef.get)
-        self.stateRef.set st
+        let st ← self.change fun st ↦ pure (clearNotice st)
         Response.ok
           |>.header! "Cache-Control" "no-store"
           |>.html (renderFullStudioPage st)
     | Method.post, "/api/ui/action" =>
         let bodyBytes : ByteArray ← req.body.readAll (maximumSize := some 65536)
         let bodyStr := String.fromUTF8? bodyBytes |>.getD ""
-        let curSt ← self.stateRef.get
-        let nextSt ← applyClientRequestIO curSt bodyStr
-        self.stateRef.set nextSt
+        let nextSt ← self.change (applyClientRequestIO · bodyStr)
         Response.ok
           |>.header! "Cache-Control" "no-store"
           |>.html (renderStudioInner nextSt)
@@ -661,8 +674,9 @@ instance : Handler StudioHandler where
 def runStudioServer (port : UInt16 := 8080) : IO Unit := Async.block do
   let initSt ← mkInitialStudioStateIO
   let stateRef ← IO.mkRef initSt
+  let lock ← Std.Mutex.new ()
   let addr : Net.SocketAddress := .v4 ⟨.ofParts 127 0 0 1, port⟩
-  let server ← Server.serve addr { stateRef := stateRef : StudioHandler }
+  let server ← Server.serve addr { stateRef, lock : StudioHandler }
   IO.println s!"ConDiS studio listening at http://127.0.0.1:{port}"
   server.waitShutdown
 

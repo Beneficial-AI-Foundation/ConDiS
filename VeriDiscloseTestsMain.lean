@@ -1508,4 +1508,18 @@ def main : IO Unit := do
       (secretNamed stAuthSigned "Agent Key").unlockedProof?.isSome &&
       (secretNamed stAuthSigned "Agent Key").verified)
 
-  IO.println "=== All 58 End-to-End VeriDisclose Checks Passed! ==="
+  -- Two browser tabs share one state. A request that read the state before a pick made in the
+  -- other tab (a clock tick takes about a second) must not store its result over that pick.
+  let sharedRef ← IO.mkRef initialEditorState
+  let sharedLock ← Std.Mutex.new ()
+  let shared : StudioHandler := { stateRef := sharedRef, lock := sharedLock }
+  let slowTick ← IO.asTask (shared.change fun st ↦ do IO.sleep 400; pure st)
+  IO.sleep 100
+  let afterPick ← shared.change fun st ↦ pure (st.update (.selectSavedPolicy "timelock"))
+  let _ ← IO.wait slowTick
+  let finalShared ← sharedRef.get
+  assertCond "Two tabs at once: a slow request that read the state earlier does not undo a pick"
+    (initialEditorState.activePolicyId != "timelock" &&
+      afterPick.activePolicyId == "timelock" && finalShared.activePolicyId == "timelock")
+
+  IO.println "=== All 59 End-to-End VeriDisclose Checks Passed! ==="
