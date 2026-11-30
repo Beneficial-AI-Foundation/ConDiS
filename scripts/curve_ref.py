@@ -1,9 +1,9 @@
 """Independent reference for the ConDiS demo curve and the private code proof.
 
-The Lean test suite (VeriDiscloseTestsMain.lean) pins several values to the output of this
+The Lean test suite (ConDiSTestsMain.lean) pins several values to the output of this
 script: the generator G, the Pedersen point H, the Recovery Credential point and number, and one
 deterministic proof. Nothing here is imported from the Lean code; it follows the definitions in
-VeriDisclose/Exec/Backend.lean.
+ConDiS/Exec/Backend.lean.
 
 Curve: y^2 = x^3 + x over F_p, subgroup of prime order q = 2^255 + 95.
 Statement of a private code: the point Y = (a2*w^2 + a1*w + a0)*G.

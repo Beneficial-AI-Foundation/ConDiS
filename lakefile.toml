@@ -1,6 +1,6 @@
-name = "VeriDisclose"
-defaultTargets = ["VeriDisclose", "veridisclose-studio"]
-testDriver = "veridisclose-tests"
+name = "ConDiS"
+defaultTargets = ["ConDiS", "condis-studio"]
+testDriver = "condis-tests"
 
 [leanOptions]
 pp.unicode.fun = true
@@ -16,12 +16,12 @@ git = "https://github.com/Verified-zkEVM/VCVio"
 rev = "v4.35.0"
 
 [[lean_lib]]
-name = "VeriDisclose"
+name = "ConDiS"
 
 [[lean_exe]]
-name = "veridisclose-studio"
-root = "VeriDiscloseStudioMain"
+name = "condis-studio"
+root = "ConDiSStudioMain"
 
 [[lean_exe]]
-name = "veridisclose-tests"
-root = "VeriDiscloseTestsMain"
+name = "condis-tests"
+root = "ConDiSTestsMain"

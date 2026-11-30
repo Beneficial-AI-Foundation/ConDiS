@@ -121,6 +121,6 @@
    "inputRev": "v4.35.0",
    "inherited": true,
    "configFile": "lakefile.toml"}],
- "name": "VeriDisclose",
+ "name": "ConDiS",
  "lakeDir": ".lake",
  "fixedToolchain": false}
