@@ -1570,4 +1570,57 @@ def main : IO Unit := do
        (hInit.splitOn "Commitment Match").length == 1 &&
        (hInit.splitOn "details-drawer").length == 1)
 
-  IO.println "=== All 60 End-to-End VeriDisclose Checks Passed! ==="
+  -- 21. Built-in atomic templates are fixed: no Rename and no Edit. Every other policy has one
+  -- Edit button for its name and its structure; while editing, the button reads Done and the
+  -- policy's entry in the template list is the field for its name. The header has no name row.
+  let atomicTplIds := ["single_sig", "timelock", "data_check", "secret_proof", "pub_witness"]
+  let composedTplIds := ["relative_time", "htlc_swap", "escrow_timeout", "multi_factor"]
+  let editBtn := "onclick=\"startPolicyEdit()\">Edit</button>"
+  let doneBtn := "onclick=\"finishPolicyEdit()\">Done</button>"
+  let nameField := "id=\"pol-title-input\""
+  let nameInList := "<div class=\"dock-item active editing\">"
+  let countIn (html pat : String) : Nat := (html.splitOn pat).length - 1
+  let noNameRow (h : String) : Bool :=
+    countIn h "<span class=\"pill pill-unknown\">Policy</span>" == 0 && countIn h ">Rename</button>" == 0
+  let pageOf (pid : String) : String :=
+    renderStudioInner (initialEditorState.update (.selectSavedPolicy pid))
+  let atomicFixed := atomicTplIds.all fun pid ↦
+    let h := pageOf pid
+    countIn h editBtn == 0 && countIn h doneBtn == 0 && countIn h nameField == 0 && noNameRow h
+  let composedEdit := composedTplIds.all fun pid ↦
+    let h := pageOf pid
+    countIn h editBtn == 1 && countIn h doneBtn == 0 && countIn h nameField == 0 && noNameRow h
+  -- Through the server: an atomic template refuses Edit and renaming; a composed one opens for
+  -- editing, and Done applies the typed name.
+  let titleOf (st : EditorState) (pid : String) : Option String :=
+    (st.savedPolicies.find? (·.id == pid)).map (·.title)
+  let stSigTpl := initialEditorState.update (.selectSavedPolicy "single_sig")
+  let stSigEdit ← applyClientRequestIO stSigTpl "{\"kind\":\"toggleStructureMode\"}"
+  let stSigRen ← applyClientRequestIO stSigTpl
+    "{\"kind\":\"renameActivePolicy\",\"title\":\"Mine\"}"
+  let stSwapTpl := initialEditorState.update (.selectSavedPolicy "htlc_swap")
+  let stSwapEdit ← applyClientRequestIO stSwapTpl "{\"kind\":\"toggleStructureMode\"}"
+  let htmlSwapEdit := renderStudioInner stSwapEdit
+  let stSwapDone ← applyClientRequestIO stSwapEdit
+    "{\"kind\":\"toggleStructureMode\",\"title\":\"My Swap\"}"
+  -- A policy made with `+ New` opens in edit mode and keeps its Edit button afterwards.
+  let stNewPol ← applyClientRequestIO initialEditorState
+    "{\"kind\":\"createNewPolicy\",\"title\":\"Board Release\"}"
+  let stNewDone ← applyClientRequestIO stNewPol "{\"kind\":\"toggleStructureMode\",\"title\":\"\"}"
+  assertCond "Atomic templates are fixed; other policies have one Edit, and their name is edited in place in the list"
+    (atomicFixed && composedEdit &&
+      !stSigEdit.structureMode &&
+      titleOf stSigRen "single_sig" == titleOf stSigTpl "single_sig" &&
+      stSwapEdit.structureMode &&
+      countIn htmlSwapEdit doneBtn == 1 && countIn htmlSwapEdit nameField == 1 &&
+      countIn htmlSwapEdit nameInList == 1 && countIn htmlSwapEdit editBtn == 0 &&
+      noNameRow htmlSwapEdit &&
+      !stSwapDone.structureMode && titleOf stSwapDone "htlc_swap" == some "My Swap" &&
+      stSwapDone.policyNameDraft == "My Swap" &&
+      countIn (renderStudioInner stSwapDone) editBtn == 1 &&
+      stNewPol.structureMode && countIn (renderStudioInner stNewPol) doneBtn == 1 &&
+      countIn (renderStudioInner stNewPol) nameInList == 1 &&
+      !stNewDone.structureMode && stNewDone.policyNameDraft == "Board Release" &&
+      countIn (renderStudioInner stNewDone) editBtn == 1)
+
+  IO.println "=== All 61 End-to-End VeriDisclose Checks Passed! ==="

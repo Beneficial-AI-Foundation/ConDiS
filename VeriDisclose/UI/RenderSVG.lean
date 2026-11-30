@@ -14,7 +14,7 @@ public import VeriDisclose.UI.Update
 
 1. **`Policies` (`activeTab = 1`)**: Browse atomic & composed policy templates, read their
    unlock semantics, inspect or create **Named Policy Instances** for each template, and optionally
-   edit gate/condition structure (`Edit Structure`).
+   edit gate/condition structure (the `Edit` button; built-in atomic templates are fixed).
 2. **`Secret` (`activeTab = 2`)**: Minimal instance picker — simply pick any Named Policy Instance,
    visualise its concrete circuit, and lock a named secret onto the Ledger.
 3. **`Ledger` (`activeTab = 3`)**: **Time Arrow** world simulation + locked secrets with clickable
@@ -888,7 +888,7 @@ def renderEvaluatedPolicyTreeSvg (oracles : List ExecOracleKey) (entries : List 
     {secretSvg}
   </svg>"
 
-/-! ## 3. Optional Structure Toolbar (`Edit Structure`) & Instance Controls (`Lock Secret`) -/
+/-! ## 3. Optional Structure Toolbar (`Edit`) & Instance Controls (`Lock Secret`) -/
 
 /-- Minimal gate & condition-class bar shown only when `s.structureMode = true`. -/
 def renderStructureToolbar (s : EditorState) : String :=
@@ -1573,11 +1573,20 @@ def renderInstanceLeafRows (s : EditorState) : String :=
 
 /-! ## 4. Two Panels (`Lock Secret` · `Ledger`) -/
 
-/-- Render a minimal button in the `Policy Templates` sidebar. -/
-def renderPolicyDockBtn (activeId : String) (sp : SavedPolicy) : String :=
-  let cls := if sp.id == activeId then "dock-item active" else "dock-item"
-  let pidJs := escapeJsSingle sp.id
-  s!"<button type=\"button\" class=\"{cls}\" onclick=\"sendAction(\{kind:'selectSavedPolicy', policyId:'{pidJs}'})\">
+/-- Render one entry of the `Policy Templates` sidebar. While the open policy is being edited
+(`editingName? = some name`), its entry is the field for its name, edited in place. -/
+def renderPolicyDockBtn (activeId : String) (editingName? : Option String) (sp : SavedPolicy) :
+    String :=
+  let isActive := sp.id == activeId
+  match editingName?, isActive with
+  | some name, true =>
+      s!"<div class=\"dock-item active editing\">
+    <input aria-label=\"Policy name\" id=\"pol-title-input\" class=\"dock-name-input\" type=\"text\" value=\"{escapeHtml name}\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitRenamePolicy(); }\"/>
+  </div>"
+  | _, _ =>
+      let cls := if isActive then "dock-item active" else "dock-item"
+      let pidJs := escapeJsSingle sp.id
+      s!"<button type=\"button\" class=\"{cls}\" onclick=\"sendAction(\{kind:'selectSavedPolicy', policyId:'{pidJs}'})\">
     <div class=\"dock-item-title\">
       <span>{escapeHtml sp.title}</span>
     </div>
@@ -1597,7 +1606,7 @@ def peelRootAtom : NodePath → Bool → CanvasNode → Option (NodePath × Bool
 /-- Natural-language clause for a single design-time `EventAtom` at `path` on `Lock Secret`.
 Respects `s.selectedFeedPaths` and `s.editedValuePaths` (printing generic role phrases until an
 entity/entry/duration/value is chosen), treats `.time d` as a relative lock-time duration rather
-than a Unix epoch, and uses role placeholders when `isSchematic` (`Edit Structure`) is active. -/
+than a Unix epoch, and uses role placeholders when `isSchematic` (edit mode, the `Edit` button) is active. -/
 def canvasAtomClause (s : EditorState) (isSchematic : Bool) (path : NodePath)
     (negated : Bool) : EventAtom → String
   | .sig oid tag =>
@@ -1699,7 +1708,7 @@ def canvasClauseList (s : EditorState) (isSchematic : Bool) (parentPath : NodePa
 end
 
 /-- 1-2 phrase natural-language description of what the active policy on `Lock Secret` asks for:
-generic sentences when parameters are unchosen (or in `Edit Structure`), concrete sentences once
+generic sentences when parameters are unchosen (or in edit mode), concrete sentences once
 selected, and the recursive `canvasClause` grammar for composed (`AND` / `OR` / `NOT` / `k-of-n`)
 policies. -/
 def renderPolicyHeadProse (s : EditorState) : String :=
@@ -1929,33 +1938,31 @@ def renderPolicyHeadFormulaHtml (s : EditorState) : String :=
 /-- Render Panel 1: `Lock Secret` — merges `Policy Templates` + on-the-fly `Policy` editor on top
 with the `Lock Secret` box directly below (no separate instance list or save-instance clutter). -/
 def renderLockSecretPage (s : EditorState) : String :=
-  let isAtomicPol (sp : SavedPolicy) : Bool :=
-    sp.id != "relative_time" &&
-      match sp.policy with
-      | .atom _ | .not (.atom _) => true
-      | _ => false
-  let atomicPols := s.savedPolicies.filter isAtomicPol
-  let composedPols := s.savedPolicies.filter (fun sp ↦ !isAtomicPol sp)
-  let atomicHtml := String.intercalate "\n" (atomicPols.map (renderPolicyDockBtn s.activePolicyId))
+  -- A built-in atomic template is fixed: nothing to edit. Any other policy has one Edit button
+  -- for its name and its structure; while editing, the button reads Done and the policy's entry
+  -- in the template list is the field for its name. The open policy is named only in that list.
+  let fixedPol := s.activePolicyIsFixed
+  let editing := s.structureMode && !fixedPol
+  let editingName? := if editing then some s.policyNameDraft else none
+  let atomicPols := s.savedPolicies.filter SavedPolicy.isAtomic
+  let composedPols := s.savedPolicies.filter (fun sp ↦ !sp.isAtomic)
+  let atomicHtml :=
+    String.intercalate "\n" (atomicPols.map (renderPolicyDockBtn s.activePolicyId editingName?))
   let composedHtml :=
-    String.intercalate "\n" (composedPols.map (renderPolicyDockBtn s.activePolicyId))
+    String.intercalate "\n" (composedPols.map (renderPolicyDockBtn s.activePolicyId editingName?))
   let showSchematic := s.structureMode
-  let structBtnLbl := if s.structureMode then "Done Editing Structure" else "Edit Structure"
-  let structBtnCls := if s.structureMode then "btn btn-indigo" else "btn"
+  let editBtnHtml :=
+    if fixedPol then ""
+    else if editing then
+      "<button type=\"button\" class=\"btn btn-indigo\" onclick=\"finishPolicyEdit()\">Done</button>"
+    else "<button type=\"button\" class=\"btn\" onclick=\"startPolicyEdit()\">Edit</button>"
   let headHtml :=
-    s!"<div class=\"card-head\">
-      <div style=\"display:flex;align-items:center;gap:8px;flex-wrap:wrap;\">
-        <span class=\"pill pill-unknown\">Policy</span>
-        <input aria-label=\"Policy name\" id=\"pol-title-input\" class=\"input-sm\" type=\"text\" value=\"{escapeHtml s.policyNameDraft}\" style=\"font-weight:700;width:215px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitRenamePolicy(); }\"/>
-        <button type=\"button\" class=\"btn\" onclick=\"submitRenamePolicy()\">Rename</button>
-      </div>
-      <div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap;\">
-        <button type=\"button\" class=\"{structBtnCls}\" onclick=\"sendAction(\{kind:'toggleStructureMode'})\">{structBtnLbl}</button>
-      </div>
+    s!"<div class=\"card-head policy-head\">
       <div class=\"policy-head-desc\">
         <div>{escapeHtml (renderPolicyHeadProse s)}</div>
         {mathLine (renderPolicyHeadFormulaHtml s)}
       </div>
+      {editBtnHtml}
     </div>"
   -- The chain pickers always sit below the rows they feed.
   let instPanelHtml :=

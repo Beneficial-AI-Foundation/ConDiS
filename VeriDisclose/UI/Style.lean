@@ -153,8 +153,10 @@ code, .mono {
   font-weight: 700;
   letter-spacing: -0.2px;
 }
+.policy-head { align-items: flex-start; }
 .policy-head-desc {
-  flex-basis: 100%;
+  flex: 1 1 0;
+  min-width: 0;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--text-2);
@@ -197,6 +199,26 @@ code, .mono {
   border-color: var(--accent);
   background: #f0fdfa;
   box-shadow: 0 2px 6px rgba(15, 118, 110, 0.08);
+}
+/* The open policy's name, edited in place in the template list (Edit mode). */
+.dock-item.editing,
+.dock-item.editing:hover {
+  cursor: text;
+  padding: 4px 6px;
+  border-color: var(--accent);
+  background: #f0fdfa;
+}
+.dock-name-input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  background: #fff;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  padding: 4px 6px;
 }
 .dock-item-title {
   font-size: 13px;
@@ -1166,6 +1188,17 @@ function submitNewPolicy() {
 function submitRenamePolicy() {
   const name = document.getElementById('pol-title-input')?.value || '';
   sendAction({ kind: 'renameActivePolicy', title: name });
+}
+
+// Edit the open policy: its name and its structure, together.
+function startPolicyEdit() {
+  sendAction({ kind: 'toggleStructureMode' }, ['pol-title-input']);
+}
+
+// Leave edit mode, keeping the name typed in the header.
+function finishPolicyEdit() {
+  const name = document.getElementById('pol-title-input')?.value || '';
+  sendAction({ kind: 'toggleStructureMode', title: name }, ['pol-title-input']);
 }
 
 function submitNewInstance() {

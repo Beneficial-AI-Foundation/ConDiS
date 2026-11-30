@@ -502,6 +502,19 @@ structure SavedPolicy where
   isCustom : Bool := false
   deriving DecidableEq, Inhabited
 
+/-- Whether `sp` is listed under "Atomic" in the template list: one condition, possibly negated.
+`Relative Time` is listed with the composed templates. -/
+def SavedPolicy.isAtomic (sp : SavedPolicy) : Bool :=
+  sp.id != "relative_time" &&
+    match sp.policy with
+    | .atom _ | .not (.atom _) => true
+    | _ => false
+
+/-- Whether `sp` is one of the built-in atomic templates. These are fixed: `Lock Secret` offers
+neither renaming them nor editing their structure. A policy made with `+ New` is never fixed. -/
+def SavedPolicy.isFixedAtomic (sp : SavedPolicy) : Bool :=
+  !sp.isCustom && sp.isAtomic
+
 /-- Named concrete instance of a Policy Template (`templateId`), selectable in `Secret`. -/
 structure PolicyInstance where
   /-- Unique instance slug (`"inst_sig_board"`, `"inst_custom_1"`, etc.). -/
@@ -1142,6 +1155,13 @@ def initialEditorState : EditorState :=
     worldLog := []
     ledger := []
     expandedBlobIds := [] }
+
+/-- Whether the policy open on `Lock Secret` is a built-in atomic template
+(`SavedPolicy.isFixedAtomic`). -/
+def EditorState.activePolicyIsFixed (s : EditorState) : Bool :=
+  match s.savedPolicies.find? (·.id == s.activePolicyId) with
+  | some sp => sp.isFixedAtomic
+  | none => false
 
 /-- The events a policy depends on: the base event of each of its conditions (a waiting period
 counts as the event that starts it), each once, in the order they appear. -/

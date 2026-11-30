@@ -229,9 +229,18 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           return curState.update (.createNewPolicy title)
       | "renameActivePolicy" =>
           let title := (j.getObjValAs? String "title").toOption.getD ""
-          return curState.update (.renameActivePolicy title)
+          -- A built-in atomic template keeps its name.
+          return if curState.activePolicyIsFixed then curState
+            else curState.update (.renameActivePolicy title)
       | "toggleStructureMode" =>
-          return curState.update .toggleStructureMode
+          -- The Edit / Done button. A built-in atomic template cannot be edited; leaving edit mode
+          -- also applies the name typed in the header (`title`, when not empty).
+          let title := (j.getObjValAs? String "title").toOption.getD ""
+          let named :=
+            if title.trimAscii.isEmpty then curState
+            else curState.update (.renameActivePolicy title)
+          return if curState.activePolicyIsFixed then curState
+            else named.update .toggleStructureMode
       | "selectPolicyInstance" =>
           let iid := (j.getObjValAs? String "instanceId").toOption.getD ""
           return curState.update (.selectPolicyInstance iid)
