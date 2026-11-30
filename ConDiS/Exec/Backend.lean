@@ -710,10 +710,10 @@ def execVerifyLinearWitness (stmt : ExecLinearStmt) (witness : List CurvePoint) 
     stmt.bases.all CurvePoint.onCurveB &&
     execMultiPair witness stmt.bases == stmt.target
 
-/-- Client-side trustless KZG Witness Prover (Regime A): using only `srs.srsG1Powers` and
-`entry.proverCoeffs` (zero signers, zero `τ`), computes either:
-- the 1-element KZG evaluation witness `[q(τ)•G]` for `(kzg, true)` if `f(z) ≡ y (mod q)`, or
-- the 2-element Bézout disequality witness `[c•G, (-c·q(τ))•G]` for `(kzg, false)` if `f(z) ≢ y`. -/
+/-- Compute the signed literal and opening for the registered polynomial at `z`. Evaluate the
+quotient in the public setup powers. Equality modulo the scalar order gives a one-point opening,
+and disequality gives a two-point Bézout opening. -/
+-- ANCHOR: execProveKzgOpening
 def execProveKzgOpening (srs : ExecKzgPublicParams) (entry : ExecKzgEntry)
     (z y : Nat) : SignedLit × List CurvePoint :=
   let yActual := evalPolyModQ entry.proverCoeffs (z % ss512Q)
@@ -727,10 +727,11 @@ def execProveKzgOpening (srs : ExecKzgPublicParams) (entry : ExecKzgEntry)
     let negC := modSub 0 c ss512Q
     ({ atom := .kzg entry.id z y, expected := false },
       [CurvePoint.smulQ c ss512Gen, CurvePoint.smulQ negC qPt])
+-- ANCHOR_END: execProveKzgOpening
 
-/-- Non-interactive zero-knowledge proof (Fiat–Shamir over Pedersen commitments) that the prover
-knows a number `w` with `Y = (a₂·w² + a₁·w + a₀)·G`, for a public point `Y` (used by the
-`zk_verifier` bridge). `execVerifyR1csNizk` states the exact relation. -/
+/-- Fiat–Shamir transcript for the Studio's private-proof condition. The verifier takes the
+public polynomial coefficients and encoded point and checks the two response equations in
+`execVerifyR1csNizk`. -/
 structure ExecR1csZkProof where
   /-- Hiding Pedersen commitment `C_w = w • G + r_w • H`. -/
   commW : CurvePoint
@@ -788,12 +789,8 @@ whoever sees it can solve the quadratic for `w`. Only the point `P(w)·G` is pub
 def zkPolyValue (a2 a1 a0 w : Nat) : Nat :=
   evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
 
-/-- Public statement of a private code for the holder's number `w`: the point
-`Y = (a₂·w² + a₁·w + a₀)·G`, as the one number (`CurvePoint.toNat`) stored in the policy atom
-`EventAtom.snark a2 a1 a0 y`. Finding `w` from `Y` means finding the discrete logarithm of `Y`.
-Everything that creates or checks a statement goes through this function.
-
-In the negligible case `P(w) ≡ 0 (mod q)` the result is `0`, a statement no proof satisfies. -/
+/-- Public point of a private-code condition. For the holder's scalar `w`, encode
+`(a₂·w² + a₁·w + a₀)·G` as a natural number. The identity encodes as zero. -/
 def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
   (CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen).toNat
 
@@ -820,16 +817,13 @@ def execProveR1csIO (a2 a1 a0 y w : Nat) : IO (Option ExecR1csZkProof) := do
     let kAlpha ← sampleUniformScalarIO
     return some (execProveR1csDet a2 a1 a0 Y w rW kW kR kAlpha)
 
-/-- Verifier for the point statement. With `Y` the point encoded by `y`, it accepts `π` only as a
-proof of knowledge of `w` and `β` with `Y = (a₂·w² + a₁·w + a₀)·G + β·H`. For a `Y` that was
-computed as `P(w₀)·G`, a prover who does not know `log_G H` can only have `β = 0`, so `w` is a
-root of `P(w) = P(w₀)`: `w₀` itself or the other root of that quadratic.
+/-- Check the private-proof transcript against the point `Y` encoded by `y`. Require
+coefficients and responses below the scalar order, a nonconstant polynomial, a valid encoded
+subgroup point, and subgroup membership of the three transcript points. For the Fiat–Shamir
+challenge `e`, check both response equations.
 
-Checks, cheapest first: coefficients and responses are below `q`; the polynomial is not constant
-(`a₂ = a₁ = 0` would hold for every `w`); `y` decodes to a point of the order-`q` subgroup (a
-`Y` with a small-order component would let a false statement pass for some challenges); the
-three commitments are in the subgroup; and the two equations
-`z_w·G + z_r·H = A₁ + e·C_w` and `z_w·(a₂·C_w) + z_α·H = A₂ + e·(Y − a₀·G − a₁·C_w)`. -/
+- `z_w·G + z_r·H = A₁ + e·C_w`.
+- `z_w·(a₂·C_w) + z_α·H = A₂ + e·(Y − a₀·G − a₁·C_w)`. -/
 def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
   a2 < ss512Q && a1 < ss512Q && a0 < ss512Q && !(a2 == 0 && a1 == 0) &&
     π.zW < ss512Q && π.zR < ss512Q && π.zAlpha < ss512Q &&
@@ -907,12 +901,13 @@ def hashLockTarget (code : String) : Nat :=
 def hashLockOfWitness (w : Nat) : Nat :=
   hashLockOfBytes ((natToClaimBytes? w).getD ByteArray.empty)
 
-/-- Direct computable evaluator for `Public Witness` when `w : Nat` is publicly revealed:
-- `.factor`: non-trivial factor `1 < w < N` dividing semiprime `N`;
-- `.hashMod`: SHA-256 hashlock preimage matching `target % 1000`;
-- `.discreteLog`: modular discrete logarithm `5^w ≡ target (mod 65537)`;
-- `.powNonce`: SHA-256 proof-of-work nonce with `≥ 9` leading zero bits;
-- `.hashLock`: `w` encodes a claim code whose full SHA-256 lock equals `target`. -/
+/-- Predicate on a publicly revealed natural number `w`, selected by `kind`.
+- `.factor` requires `1 < w < target` and divisibility of `target` by `w`.
+- `.hashMod` checks the hash tag modulo 1000 for `1 ≤ w ≤ 2000`.
+- `.discreteLog` checks `5^w ≡ target (mod 65537)` for `1 ≤ w ≤ 2000` and a nonzero residue.
+- `.powNonce` checks a nonzero challenge and nine leading hash bits equal to zero for
+  `1 ≤ w ≤ 4096`.
+- `.hashLock` checks that the encoded claim bytes have the target domain-separated SHA-256 digest. -/
 def evalPubWitnessPred (kind : PubPredKind) (target w : Nat) : Bool :=
   match kind with
   | .factor => 1 < w && w < target && target % w == 0
@@ -976,10 +971,13 @@ def mkDemoOracle (id displayName : String) : ExecOracleKey :=
 def execBlsSign (sk : Nat) (lit : SignedLit) : CurvePoint :=
   CurvePoint.smulQ sk (hashToG1 lit)
 
-/-- Verify a BLS signature `σ` against public key `pk`: `e(σ, G) == e(H₁(lit), pk)`. -/
+/-- Accept a nonidentity signature in the scalar-order subgroup when the public key is on the
+curve and the BLS pairing equation holds for the full signed literal. -/
+-- ANCHOR: execBlsVerify
 def execBlsVerify (pk : CurvePoint) (lit : SignedLit) (sig : CurvePoint) : Bool :=
   sig != .inf && sig.inSubgroupB && pk.onCurveB &&
     tatePairing sig ss512Gen == tatePairing (hashToG1 lit) pk
+-- ANCHOR_END: execBlsVerify
 
 /-- Resolve any `SignedLit` across Signers, Time, Private Code (`zk_verifier`), Public Witness
 (`pub_witness_verifier`), and Record Match (KZG Linear WE) into its public `ExecLinearStmt`. -/
@@ -1041,12 +1039,15 @@ structure ExecAttestation where
   witness : List CurvePoint
   deriving DecidableEq, Repr, Inhabited
 
-/-- Oblivious `drand` / `tlock` Time Beacon round emitter: emits `sk_time • H₁(.pos (.time r))`
-for round `r` without inspecting any policy or ledger, and NEVER signs `expected = false`. -/
+/-- Beacon attestation for the positive time literal at the exact round `r`. The beacon signs
+that literal using the configured simulated key, defaulting to scalar one if its secret is absent.
+A missing beacon entry yields `none`. -/
+-- ANCHOR: execBeaconSignRound
 def execBeaconSignRound (oracles : List ExecOracleKey) (r : Nat) : Option ExecAttestation := do
   let beacon ← oracles.find? (fun o ↦ o.id == timeBeaconId)
   let lit : SignedLit := { atom := .time r, expected := true }
   some { lit := lit, witness := [execBlsSign (beacon.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execBeaconSignRound
 
 /-- Domain-separated hash-to-curve `H₁("InclusionLog" ‖ r₀ ‖ lit)` for append-only Ledger
 Timestamp / Inclusion Receipts `τ_log = sk_log • H₁(lit, r₀)`. -/
@@ -1085,13 +1086,10 @@ def execVerifyInclusionReceipt (pkLog : CurvePoint) (recp : ExecInclusionReceipt
     tatePairing recp.sig ss512Gen ==
       tatePairing (hashInclusionReceiptToG1 recp.lit recp.round) pkLog
 
-/-- Stateless Relative-Time Verifier Bridge (`rel_time_verifier`):
-Cryptographically verifies BOTH:
-1. `recp` is a valid append-only inclusion receipt under `logAuthorityId` proving `anchorLit` was
-   verified and logged at round `r₀`, AND
-2. `beaconAtt` is a valid BLS beacon signature by `timeBeaconId` on round `r₁`,
-and checks `r₀ + deltaHours ≤ r₁` before emitting
-`sk_rel • H₁({ atom := .after anchorLit.atom deltaHours, expected := anchorLit.expected })`. -/
+/-- Issue an attestation for the shifted anchor with its original polarity. Check the receipt
+against the anchor literal, the positive beacon signature against round `r1`, and the bound
+`recp.round + deltaHours ≤ r1` before signing with the relative-time authority. -/
+-- ANCHOR: execStatelessAfterBridge
 def execStatelessAfterBridge (oracles : List ExecOracleKey)
     (anchorLit : SignedLit) (deltaHours : Nat)
     (recp : ExecInclusionReceipt) (r1 : Nat) (beaconAtt : ExecAttestation) :
@@ -1108,29 +1106,33 @@ def execStatelessAfterBridge (oracles : List ExecOracleKey)
   let relEntity ← oracles.find? (fun o ↦ o.id == relTimeId)
   let lit : SignedLit := { atom := .after anchorLit.atom deltaHours, expected := anchorLit.expected }
   some { lit := lit, witness := [execBlsSign (relEntity.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execStatelessAfterBridge
 
-/-- Stateless `zk_verifier` bridge: verifies `π` for the point statement
-`Y = (a₂·w² + a₁·w + a₀)·G` encoded by `y`, without seeing `w` or any `ServerBlob`, and signs the
-literal of that statement iff the proof passes. -/
+/-- Private-proof attestation on the positive polynomial statement. After the concrete proof
+verifier accepts, look up the verifier authority and sign the statement’s positive literal. -/
+-- ANCHOR: execStatelessSnarkBridgePos
 def execStatelessSnarkBridgePos (oracles : List ExecOracleKey)
     (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Option ExecAttestation := do
   guard (execVerifyR1csNizk a2 a1 a0 y π)
   let zkEntity ← oracles.find? (fun o ↦ o.id == zkVerifierId)
   let lit : SignedLit := { atom := .snark a2 a1 a0 y, expected := true }
   some { lit := lit, witness := [execBlsSign (zkEntity.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execStatelessSnarkBridgePos
 
 /-- Stateless Public-Witness Evaluator Bridge (`pub_witness_verifier`): directly evaluates
 `evalPubWitnessPred kind target w` on the **publicly revealed** witness `w : Nat` and emits a
 1-element BLS attestation iff `w` satisfies the constraint. -/
+-- ANCHOR: execStatelessPubWitnessPos
 def execStatelessPubWitnessPos (oracles : List ExecOracleKey)
     (kind : PubPredKind) (target w : Nat) : Option ExecAttestation := do
   guard (evalPubWitnessPred kind target w)
   let pubEntity ← oracles.find? (fun o ↦ o.id == pubWitnessId)
   let lit : SignedLit := { atom := .pubWitness kind target, expected := true }
   some { lit := lit, witness := [execBlsSign (pubEntity.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execStatelessPubWitnessPos
 
-/-- Stateless Public-Witness Unsatisfiability Bridge: checks that `(kind, target)` has no witness
-on its bounded domain (e.g. prime `target = 97` for `.factor`) and emits `!.pubWitness kind target`. -/
+/-- Issue a negative public-witness literal when the predicate’s search domain is complete,
+the bounded search finds no witness, and the public-witness authority is configured. -/
 def execStatelessPubWitnessNeg (oracles : List ExecOracleKey)
     (kind : PubPredKind) (target : Nat) : Option ExecAttestation := do
   guard (execIsPubWitnessUnsatisfiable kind target)
@@ -1191,7 +1193,10 @@ def splitAdditiveModQ : Nat → Nat → CoinTape (List Nat)
 
 mutual
 
-/-- Executable secret sharing over `𝔽_q` matching `SecretSharing.shareM`. -/
+/-- Distribute the root scalar modulo `ss512Q` along the compiled policy. Conjunctions
+consume additive masks from the coin tape, disjunctions replicate the scalar, and a threshold
+of `k` uses `k - 1` tape scalars as Shamir coefficients. -/
+-- ANCHOR: execShareTree
 def execShareTree : MonotonePolicy → Nat → CoinTape (ShareTree Nat)
   | .lit l, s => pure (.leaf l (s % ss512Q))
   | .all ps, s => do
@@ -1207,6 +1212,7 @@ def execShareTree : MonotonePolicy → Nat → CoinTape (ShareTree Nat)
         evalPolyModQ ((s % ss512Q) :: coeffs) (idx + 1)
       let cs ← execShareZip ps evals
       pure (.thresh k cs)
+-- ANCHOR_END: execShareTree
 
 /-- Zip sub-policies with target scalar shares. -/
 def execShareZip : List MonotonePolicy → List Nat → CoinTape (List (ShareTree Nat))
@@ -1229,7 +1235,10 @@ end
 
 mutual
 
-/-- Reconstruct root scalar mod `q` from a masked `ShareTree (Option Nat)`. -/
+/-- Reconstruct a scalar modulo `ss512Q` from available leaf shares. Sum all children of a
+conjunction, take the first available disjunct, or interpolate the first `k` available threshold
+children at zero using their original indices. -/
+-- ANCHOR: execReconstructTree
 def execReconstructTree : ShareTree (Option Nat) → Option Nat
   | .leaf _ v? => v?
   | .all cs => if cs.isEmpty then none else execReconstructSum cs
@@ -1240,6 +1249,7 @@ def execReconstructTree : ShareTree (Option Nat) → Option Nat
         let pts := execCollectIndexed 0 cs
         if pts.length < k then none
         else some (lagrangeAtZeroModQ (pts.take k))
+-- ANCHOR_END: execReconstructTree
 
 /-- Sum all child shares mod `q`. -/
 def execReconstructSum : List (ShareTree (Option Nat)) → Option Nat

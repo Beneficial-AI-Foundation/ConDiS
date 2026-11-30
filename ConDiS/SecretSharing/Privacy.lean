@@ -11,19 +11,13 @@ public import VCVio.EvalDist.EvalDistEq
 public import ConDiS.SecretSharing.Correctness
 
 /-!
-# Hierarchical Secret Sharing Perfect Information-Theoretic Privacy in `VCVio`
+# Perfect privacy of masked shares
 
-Proves that whenever an adversary's authorized literal predicate `auth` fails to satisfy a
-well-formed `mp : MonotonePolicy` (`mp.satisfiedB auth = false`), the joint distribution of all
-unlocked leaf shares is *perfectly independent* of the root secret (`=ᵈ` and `𝒟[...] = 𝒟[...]`).
-
-- **Additive `all` gates (`splitAdditiveM_zeroAt_evalDistEq`)**: Zeroing out any single
-  unsatisfied index `j < n` makes the remaining `n - 1` additive shares identically distributed
-  for all secrets `s₀, s₁ : F`.
-- **Shamir `thresh k` gates (`exists_shamir_coeff_shift`)**: Translating the uniform `(k - 1)`
-  random Shamir coefficients by the degree-`1..(k - 1)` coefficients of
-  `(s₀ - s₁) · ∏_{j ∈ I} (1 - (evalPoint j)⁻¹ · X)` shifts `P(0)` from `s₁` to `s₀` while
-  leaving `P(evalPoint j)` invariant at all `|I| < k` satisfied branches.
+Fix a well-formed monotone policy whose threshold evaluation points are valid in the sharing
+field. Fix an authorization predicate on signed literals that does not satisfy this policy.
+For any two root secrets, uniformly sampling the share tree and revealing the authorized leaves
+induces identical distributions on masked trees (`evalDist_share_unauthorized_eq`).
+The view includes the public tree shape, the literal labels, and the shares at authorized leaves.
 -/
 
 @[expose] public section
@@ -68,10 +62,12 @@ theorem zeroAt_getElem_of_ne {G : Type} [Zero G] :
 
 /-- Zeroing out any coordinate `j < n` in `splitAdditiveM ($ᵗ F) n s` makes the distribution
 independent of `s`. -/
+-- ANCHOR: splitAdditiveM_zeroAt_evalDistEq
 theorem splitAdditiveM_zeroAt_evalDistEq {F : Type} [Field F] [SampleableType F] :
     ∀ (n j : Nat), j < n → ∀ s₀ s₁ : F,
       (zeroAt j <$> splitAdditiveM ($ᵗ F : ProbComp F) n s₀) =ᵈ
         (zeroAt j <$> splitAdditiveM ($ᵗ F : ProbComp F) n s₁)
+-- ANCHOR_END: splitAdditiveM_zeroAt_evalDistEq
   | 0, _, hj, _, _ => by nomatch hj
   | 1, 0, _, _, _ => by simp [splitAdditiveM, zeroAt]
   | 1, _ + 1, hj, _, _ => by omega
@@ -608,16 +604,18 @@ theorem shareList_privacy_aux (auth : SignedLit → Bool) {W : Nat}
 
 end
 
-/-- **Headline `VCVio` Measure Privacy Theorem**: Under the discrete measurable structure on
-`ShareTree (Option F)`, whenever `mp.satisfiedB auth = false`, the output measure of masked shares
-is identical for any two secrets `s₀, s₁ : F`:
-`𝒟[ShareTree.mask auth <$> shareProb mp s₀] = 𝒟[ShareTree.mask auth <$> shareProb mp s₁]`. -/
+/-- For a well-formed policy whose threshold points are valid in the field, fix a literal
+authorization predicate that fails to satisfy it. The joint distribution of the masked share
+tree is identical for every pair of root secrets. -/
+-- ANCHOR: evalDist_share_unauthorized_eq
 theorem evalDist_share_unauthorized_eq {mp : MonotonePolicy} {auth : SignedLit → Bool}
     (hw : mp.WellFormed) (hF : ValidFieldFor F mp) (hunsat : mp.satisfiedB auth = false)
     (s₀ s₁ : F) :
     letI : MeasurableSpace (ShareTree (Option F)) := ⊤
     𝒟[ShareTree.mask auth <$> shareProb mp s₀] =
-      𝒟[ShareTree.mask auth <$> shareProb mp s₁] := by
+      𝒟[ShareTree.mask auth <$> shareProb mp s₁]
+-- ANCHOR_END: evalDist_share_unauthorized_eq
+    := by
   let : MeasurableSpace (ShareTree (Option F)) := ⊤
   exact (shareProb_mask_unauthorized_evalDistEq auth hF mp hw (Nat.le_refl _)
     hunsat s₀ s₁).evalDist_eq

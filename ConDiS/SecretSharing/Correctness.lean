@@ -12,21 +12,15 @@ public import ConDiS.Policy.Proofs
 public import ConDiS.SecretSharing.Scheme
 
 /-!
-# Hierarchical Secret Sharing Reconstruction Soundness and Completeness
+# Correctness of hierarchical secret sharing
 
-Establishes support-level soundness and completeness of `SecretSharing.shareProb` and
-`SecretSharing.reconstructTree` over any field `F` whose non-zero small integers cover the
-maximum threshold branching width of the policy (`ValidFieldFor F mp`):
+For a well-formed monotone policy, suppose all positive integers up to its widest threshold
+are nonzero in the sharing field. Every possible share tree for a secret `s` satisfies two
+properties. Masking the tree by any authorization predicate can reconstruct only `s`.
+If the predicate satisfies the policy, reconstruction returns `some s`.
 
-1. **Tree Flattening Bijection (`unflattenShares_flatten_mask`)**: Mapping selective leaf
-   decryption across `tree.flattenLeaves` and reassembling via `mp.unflattenShares` produces
-   `some (tree.mask auth)`.
-2. **Lagrange Interpolation at Zero (`lagrangeAtZero_eq_secret`)**: Evaluating `lagrangeAtZero`
-   on any `k` distinct `(x_i, P(x_i))` pairs of a polynomial `P` of degree `< k` recovers `P(0)`.
-3. **Tree Reconstruction Theorem (`reconstructTree_mask_spec`)**: For every well-formed `mp`,
-   secret `s : F`, authorization predicate `auth`, and `tree ∈ support (shareProb mp s)`:
-   - Soundness: `reconstructTree (tree.mask auth) = some v → v = s`;
-   - Completeness: `mp.satisfiedB auth = true → reconstructTree (tree.mask auth) = some s`.
+The threshold case uses interpolation at zero. The leaf-flattening lemmas relate the tree
+representation to a list of individually disclosed leaf shares.
 -/
 
 @[expose] public section
@@ -132,8 +126,10 @@ open OracleComp Polynomial
 
 /-- Field validity condition for Shamir thresholds in `mp`: all integers `1 ≤ m ≤ mp.maxThreshWidth`
 cast to nonzero elements of `F`. -/
+-- ANCHOR: ValidFieldFor
 def ValidFieldFor (F : Type) [Field F] (mp : MonotonePolicy) : Prop :=
   ∀ m : Nat, 1 ≤ m → m ≤ mp.maxThreshWidth → (m : F) ≠ 0
+-- ANCHOR_END: ValidFieldFor
 
 section FieldDistinctness
 
@@ -280,11 +276,14 @@ theorem lagrangeBasisAtZero_eq_eval_basis (pts : List (F × F))
 /-- **Shamir Lagrange Reconstruction Lemma**: If `pts` has length `k ≥ 1`, distinct first
 coordinates, and every pair `(x, y) ∈ pts` satisfies `y = evalCoeffs (s :: coeffs) x` with
 `coeffs.length = k - 1`, then `lagrangeAtZero pts = s`. -/
+-- ANCHOR: lagrangeAtZero_eq_secret
 theorem lagrangeAtZero_eq_secret {s : F} {coeffs : List F} {k : Nat} {pts : List (F × F)}
     (hk1 : 1 ≤ k) (hcoeffs : coeffs.length = k - 1) (hlen : pts.length = k)
     (hnodup : (pts.map Prod.fst).Nodup)
     (heval : ∀ p ∈ pts, p.2 = evalCoeffs (s :: coeffs) p.1) :
-    lagrangeAtZero pts = s := by
+    lagrangeAtZero pts = s
+-- ANCHOR_END: lagrangeAtZero_eq_secret
+    := by
   let v : Fin pts.length → F := fun j ↦ (pts[j.val]'j.isLt).1
   let r : Fin pts.length → F := fun j ↦ (pts[j.val]'j.isLt).2
   have hinj : Set.InjOn v ((Finset.univ : Finset (Fin pts.length)) : Set (Fin pts.length)) := by
@@ -551,10 +550,10 @@ private theorem collectIndexedShares_spec (auth : SignedLit → Bool) (s : F) (c
 
 mutual
 
-/-- **Soundness and Completeness of Hierarchical Secret Sharing**:
-For every well-formed `mp`, `s : F`, `auth`, and `tree ∈ support (shareProb mp s)`:
-1. `reconstructTree (tree.mask auth) = some v → v = s`;
-2. `mp.satisfiedB auth = true → reconstructTree (tree.mask auth) = some s`. -/
+/-- Suppose every positive integer through `W` is nonzero in the field. For a well-formed
+policy of maximum threshold width at most `W`, every share tree of secret `s` can reconstruct only
+`s` after masking by `auth`. Reconstruction succeeds whenever `auth` satisfies the policy. -/
+-- ANCHOR: reconstructTree_mask_spec
 theorem reconstructTree_mask_spec (auth : SignedLit → Bool) {W : Nat}
     (hW : ∀ m : Nat, 1 ≤ m → m ≤ W → (m : F) ≠ 0) :
     ∀ (mp : MonotonePolicy) (s : F) (t : ShareTree F),
@@ -563,6 +562,7 @@ theorem reconstructTree_mask_spec (auth : SignedLit → Bool) {W : Nat}
       t ∈ support (shareProb mp s) →
       (∀ v, reconstructTree (t.mask auth) = some v → v = s) ∧
       (mp.satisfiedB auth = true → reconstructTree (t.mask auth) = some s)
+-- ANCHOR_END: reconstructTree_mask_spec
   | .lit _, s, t, _, _, ht => by
       simp only [shareProb, shareM, support_pure, Set.mem_singleton_iff] at ht
       subst ht
@@ -793,13 +793,15 @@ theorem reconstructZip_indexed_spec (auth : SignedLit → Bool) {W : Nat}
 
 end
 
-/-- **Headline Secret-Sharing Completeness Theorem**: On any well-formed `mp` and valid Shamir
-field `F`, if `mp.satisfiedB auth = true`, every `tree ∈ support (shareProb mp s)` deterministically
-reconstructs `some s`. -/
+/-- If the authorization predicate satisfies a well-formed policy and its threshold points
+are valid in the field, every possible share tree reconstructs the original secret after masking. -/
+-- ANCHOR: reconstruct_share_eq_some
 theorem reconstruct_share_eq_some {mp : MonotonePolicy} {auth : SignedLit → Bool}
     (hw : mp.WellFormed) (hF : ValidFieldFor F mp) (hsat : mp.satisfiedB auth = true)
     (s : F) {t : ShareTree F} (ht : t ∈ support (shareProb mp s)) :
-    reconstructTree (t.mask auth) = some s :=
+    reconstructTree (t.mask auth) = some s
+-- ANCHOR_END: reconstruct_share_eq_some
+    :=
   (reconstructTree_mask_spec auth hF mp s t hw (Nat.le_refl _) ht).2 hsat
 
 end TreeCorrectness

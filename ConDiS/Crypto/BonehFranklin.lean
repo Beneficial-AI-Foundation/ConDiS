@@ -9,19 +9,16 @@ module
 public import ConDiS.Crypto.BilinearGroup
 
 /-!
-# Boneh–Franklin IBE and Multi-Term Linear Pairing Witness Encryption
+# Leaf encryption for linear pairing statements
 
-Provides both:
-1. **Boneh–Franklin `BasicIdent` Leaf Encryption** (`bfEncryptDet`, `bfDecrypt`) for 1-element
-   BLS identity signatures `e(σ, g₂) = e(H₁(lit), pk)`.
-2. **Multi-Term Linear Pairing Witness Encryption** (`LinearPairingStmt`, `linEncryptDet`,
-   `linDecrypt`, `verifyLinearWitness`), following Garg et al. (ePrint 2025/1364):
-   any mathematical statement with public verification bases `[Q₁, …, Qₘ] ∈ G₂ᵐ` and target
-   `T ∈ GT` checked via the linear pairing equation `∑ᵢ e(πᵢ, Qᵢ) = T` directly masks a scalar
-   share via `Uᵢ = r • Qᵢ` and `V = share + H₂(r • T)`, so *any* witness `π ∈ G₁ᵐ` satisfying
-   `∑ᵢ e(πᵢ, Qᵢ) = T` recovers `share` via `∑ᵢ e(πᵢ, Uᵢ) = r • T` — with **zero signers**
-   when `(Qᵢ, T)` is derived from a public commitment/SRS (Regime A), and specializing to
-   Boneh–Franklin when `bases = [g₂], T = e(H₁(lit), pk)` (Signers, Time, and Regime C).
+Let `e : G₁ × G₂ → GT` be a bilinear pairing over a field `F`, and let `H₂ : GT → F`.
+A statement specifies bases `Q₁, …, Qₘ` and a target `T`. A witness is a length-`m`
+vector `π` satisfying `∑ᵢ e(πᵢ, Qᵢ) = T`.
+
+For a field share `s` and encryption coin `r`, the ciphertext is the list of points
+`Uᵢ = r • Qᵢ` and the masked share `V = s + H₂(r • T)`. Every accepted witness recovers
+`s = V − H₂(∑ᵢ e(πᵢ, Uᵢ))` (`linDecrypt_of_verify`). A BLS signature on a literal `l`
+is the one-point instance with basis `g₂` and target `e(H₁(l), pk)`.
 -/
 
 @[expose] public section
@@ -84,10 +81,13 @@ def verifyLinearWitness [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (stmt : LinearPairingStmt G₂ GT) (π : List G₁) : Bool :=
   (π.length == stmt.bases.length) && decide (bp.multiPair π stmt.bases = stmt.target)
 
-/-- Canonical 1-element `LinearPairingStmt` corresponding to BLS verification under `pk : G₂`. -/
+/-- One-point pairing statement for a signature on `lit` under key `pk`, with basis `g₂`
+and target `e(H₁(lit), pk)`. -/
+-- ANCHOR: blsLinearStmt
 def blsLinearStmt {Lit : Type} (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : Lit → G₁) (pk : G₂) (lit : Lit) : LinearPairingStmt G₂ GT :=
   { bases := [bp.g₂], target := bp.pair (hashToG₁ lit) pk }
+-- ANCHOR_END: blsLinearStmt
 
 /-- `blsVerify` coincides with `verifyLinearWitness` on `[σ]` and `blsLinearStmt`. -/
 theorem verifyLinearWitness_blsLinearStmt [DecidableEq GT] {Lit : Type}
@@ -151,13 +151,16 @@ theorem bfDecrypt_bfEncryptDet (bp : BilinearPairing F G₁ G₂ GT)
   dsimp only
   rw [pair_blsSign_ephemeral, add_sub_cancel_right]
 
-/-- Soundness-driven Boneh–Franklin decryption: *any* `σ` passing `blsVerify` decrypts
-`bfEncryptDet` to `share`. -/
+/-- Any signature accepted on a literal under a given public key recovers every share encrypted
+for that literal and key, for every encryption coin. -/
+-- ANCHOR: bfDecrypt_of_blsVerify
 theorem bfDecrypt_of_blsVerify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
     (pk : G₂) (lit : SignedLit) (σ : G₁) (share r : F)
     (hver : bp.blsVerify hashToG₁ pk lit σ = true) :
-    bfDecrypt bp hashGTToF σ (bfEncryptDet bp hashToG₁ hashGTToF pk lit share r) = share := by
+    bfDecrypt bp hashGTToF σ (bfEncryptDet bp hashToG₁ hashGTToF pk lit share r) = share
+-- ANCHOR_END: bfDecrypt_of_blsVerify
+    := by
   have hp : bp.pair σ bp.g₂ = bp.pair (hashToG₁ lit) pk := of_decide_eq_true hver
   unfold bfDecrypt bfEncryptDet
   dsimp only
@@ -184,11 +187,8 @@ def linDecrypt (bp : BilinearPairing F G₁ G₂ GT) (hashGTToF : GT → F)
     (π : List G₁) (ct : LinearLeafCiphertext G₂ F) : F :=
   ct.maskedShare - hashGTToF (bp.multiPair π ct.ephemerals)
 
-/-- **Master Linear Pairing Witness Encryption Correctness**:
-*Any* witness vector `π : List G₁` satisfying `bp.verifyLinearWitness stmt π = true`
-deterministically decrypts `linEncryptDet bp hashGTToF stmt share r` to `share` — whether `stmt`
-comes from a BLS public key (Signers, Time, Regime C SNARK bridge) or a signer-free KZG / linear
-argument statement (Regime A). -/
+/-- For every statement and accepted witness, decrypting a leaf encrypted under that statement
+returns its original field share for every encryption coin. -/
 theorem linDecrypt_of_verify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (stmt : LinearPairingStmt G₂ GT) (π : List G₁)
     (share r : F) (hver : bp.verifyLinearWitness stmt π = true) :

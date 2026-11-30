@@ -6,7 +6,7 @@ Authors: Beneficial AI Foundation
 
 module
 
-public import Std.Http
+public import ConDiS.Server.Documentation
 public import Std.Sync.Mutex
 public import Std.Time
 public import ConDiS.UI.RenderSVG
@@ -16,8 +16,9 @@ public import ConDiS.UI.RenderSVG
 
 Serves:
 1. Interactive application (`GET /`, `GET /studio`, `POST /api/ui/action`);
-2. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
-3. Real cryptographic commitment, signature, zero-knowledge proof, public proof, and live UTC
+2. The rendered cryptography manual (`GET /docs/`);
+3. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
+4. Real cryptographic commitment, signature, zero-knowledge proof, public proof, and live UTC
    clock handlers over `EditorState`.
 -/
 
@@ -756,7 +757,10 @@ instance : Handler StudioHandler where
           ]
         Response.ok |>.json (Lean.Json.compress arr)
     | _, _ =>
-        Response.notFound |>.text s!"Not Found: {path}"
+        if req.line.method == .get && (path == "/docs" || path.startsWith "/docs/") then
+          serveDocumentation ".lake/build/docs/html-multi" rawUri
+        else
+          Response.notFound |>.text s!"Not Found: {path}"
 
 /-- Start the ConDiS `Std.Http` server on `127.0.0.1:port`. -/
 def runStudioServer (port : UInt16 := 8080) : IO Unit := Async.block do

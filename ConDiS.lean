@@ -34,7 +34,16 @@ public import ConDiS.EndToEnd
 /-!
 # ConDiS
 
-End-to-end verified conditional secret disclosure combining BLS oracle Boneh–Franklin IBE,
-tree-based linear secret sharing over finite fields, hash-based commitments, `VCVio`
-security reductions, and a Lean-verified MVU/SVG visual policy studio over `Std.Http`.
+A depositor seals a secret under a policy of signed events, time conditions, and witness
+statements. The disclosure protocol shares a field element according to the policy and encrypts
+each leaf share for its witness. Satisfying evidence lets a recipient reconstruct the element
+and open the committed secret.
+
+For every sequence of Studio editor actions, the root status computed for the visual policy
+agrees with three-valued policy evaluation. The disclosure theorems connect this evaluation to
+recovery and public verification for `BlobProtocol`. The confidentiality theorem bounds the
+distinguishing distance in the selective game with simulated leaves.
+
+The executable backend supplies the Studio's concrete deposit, disclosure, and verification
+operations. The wire-frame codecs round-trip its blobs and disclosure proofs.
 -/

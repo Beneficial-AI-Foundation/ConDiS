@@ -2611,6 +2611,7 @@ def renderStudioInner (s : EditorState) : String :=
       <button type=\"button\" class=\"{tab2Cls}\"{tab2Cur} onclick=\"sendAction(\{kind:'setTab', tab:2})\">
         Ledger <span class=\"tab-count mono\">{ledgerBadge}</span>
       </button>
+      <a class=\"nav-tab docs-link\" href=\"/docs/\">Documentation</a>
     </div>
     <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas and hex tags under each row\">Show math</button>
   </div>

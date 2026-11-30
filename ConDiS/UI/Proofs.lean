@@ -10,18 +10,13 @@ public import Mathlib.Tactic.SplitIfs
 public import ConDiS.UI.Update
 
 /-!
-# Visual Policy Studio, Parameterizer & Ledger State Invariants and SVG Equivalence Proofs
+# Editor invariants and the semantics of the canvas
 
-Proves end-to-end correctness across all three workspaces (`Policies`, `Lock Secret`, `Ledger`):
-1. **Canvas-to-Policy Well-Formedness & Isomorphism (`toPolicy_wellFormed`, `toPolicy_ofPolicy`)**.
-2. **Visual-to-Policy Semantic Equivalence (`visualEval_eq_policyEval`)**.
-3. **Rendered SVG Layout Soundness (`computeLayout_root_status_eq_policyEval`)**.
-4. **MVU Invariant Preservation (`update_preserves_wellFormed`)**:
-   Every user or world-simulation action preserves `WellFormedEditor`:
-   - `s.canvas.WellFormed` (active Policy Designer circuit),
-   - `(s.canvas.nodeAt? s.selectedPath).isSome = true`,
-   - `s.lockCanvas.WellFormed` (instantiated Lock Secret circuit), and
-   - `∀ sp ∈ s.savedPolicies, sp.policy.WellFormed` (entire Policy Library).
+A well-formed editor has well-formed design and lock canvases, a selected node in the design
+canvas, and well-formed policies in its library and instances. Every editor action preserves
+this invariant. For a well-formed canvas, converting to a policy preserves its three-valued
+evaluation. The root node in the computed layout has that status for every evidence valuation
+and witness cut.
 -/
 
 @[expose] public section
@@ -289,14 +284,16 @@ theorem computeLayout_root_status_eq_policyEval (env : EventAtom → TriVal)
 
 /-! ## 3. MVU State Invariant Preservation (`update_preserves_wellFormed`) -/
 
-/-- Combined studio invariant across `1. Policies` (`canvas`, `savedPolicies`,
-`policyInstances`) and `2. Secret` (`lockCanvas`). -/
+/-- The design and lock canvases are well formed, the selected design node exists, and
+every saved policy and every policy instance carries a well-formed policy. -/
+-- ANCHOR: WellFormedEditor
 def WellFormedEditor (s : EditorState) : Prop :=
   s.canvas.WellFormed ∧
   (s.canvas.nodeAt? s.selectedPath).isSome = true ∧
   s.lockCanvas.WellFormed ∧
   (∀ sp ∈ s.savedPolicies, sp.policy.WellFormed) ∧
   (∀ inst ∈ s.policyInstances, inst.policy.WellFormed)
+-- ANCHOR_END: WellFormedEditor
 
 private theorem clampThreshold_bounds (k len : Nat) (hlen : 1 ≤ len) :
     1 ≤ CanvasNode.clampThreshold k len ∧ CanvasNode.clampThreshold k len ≤ len := by

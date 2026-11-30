@@ -374,7 +374,7 @@ inductive Policy where
   | atom (a : EventAtom)
   /-- Logical negation (`NOT`). -/
   | not (p : Policy)
-  /-- Relative time operator (`AFTER +deltaHours`): `p` became satisfied at least `deltaHours` ago. -/
+  /-- Relative time operator. Every literal of the child policy is shifted by the delay. -/
   | after (deltaHours : Nat) (p : Policy)
   /-- Conjunction (`AND`) over a non-empty list of sub-policies. -/
   | and (ps : List Policy)
@@ -718,12 +718,15 @@ end
 
 mutual
 
-/-- Push a `+deltaHours` relative-time shift down to every `SignedLit` leaf of a `MonotonePolicy`. -/
+/-- Replace each literal’s atom by its shift through `deltaHours` beacon units, preserving
+the literal’s polarity and the shape of the policy. -/
+-- ANCHOR: shiftAfter
 def shiftAfter (deltaHours : Nat) : MonotonePolicy → MonotonePolicy
   | .lit l => .lit { l with atom := .after l.atom deltaHours }
   | .all ps => .all (shiftAfterList deltaHours ps)
   | .any ps => .any (shiftAfterList deltaHours ps)
   | .thresh k ps => .thresh k (shiftAfterList deltaHours ps)
+-- ANCHOR_END: shiftAfter
 
 /-- Push `shiftAfter` across a list of monotone sub-policies. -/
 def shiftAfterList (deltaHours : Nat) : List MonotonePolicy → List MonotonePolicy

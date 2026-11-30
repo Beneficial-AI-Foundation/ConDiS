@@ -112,13 +112,15 @@ end
 
 mutual
 
-/-- Apply a masking predicate `auth` to leaves: authorized leaves keep `some val`, while
-unauthorized leaves become `none`. -/
+/-- Masked share tree for a literal authorization predicate. Each authorized leaf retains
+its share. Every other leaf carries `none`. The shape and all literal labels are public. -/
+-- ANCHOR: mask
 def mask {α : Type} (auth : SignedLit → Bool) : ShareTree α → ShareTree (Option α)
   | .leaf lit v => .leaf lit (if auth lit then some v else none)
   | .all cs => .all (maskList auth cs)
   | .any cs => .any (maskList auth cs)
   | .thresh k cs => .thresh k (maskList auth cs)
+-- ANCHOR_END: mask
 
 /-- Apply `mask` across a list of child share trees. -/
 def maskList {α : Type} (auth : SignedLit → Bool) :

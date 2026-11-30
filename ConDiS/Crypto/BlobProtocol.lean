@@ -10,20 +10,18 @@ public import ConDiS.SecretSharing.Scheme
 public import ConDiS.Crypto.BonehFranklin
 
 /-!
-# Conditional Secret Disclosure Blob Protocol (Unified IBE + Linear Witness Encryption)
+# Deposit, disclosure, and public verification
 
-Composes policy NNF compilation, finite-field tree secret sharing, Multi-Term Linear Pairing
-Witness Encryption (specializing to Boneh–Franklin IBE for `.sig`, `.time`, and `.snark`, and
-to signer-free KZG Linear WE for `.kzg`), commitment, and symmetric payload encryption into:
+A public blob contains a policy, a commitment to a secret, the encrypted shares of a root
+scalar, and the encrypted payload. A resolver assigns a linear pairing statement to each
+signed leaf literal for which a public verification statement is available.
 
-- `depositM`: commits to `secret`, shares root scalar `k₀` across `policy.toNNF`, encrypts each
-  leaf share under its public `LinearPairingStmt` (`resolveStmt lit`), encrypts `(secret, opening)`
-  under `kdf(k₀)`, and outputs a public `ServerBlob`.
-- `disclose`: given a `ServerBlob` and public leaf witnesses/attestations, checks
-  `verifyLinearWitness`, literal consistency, and `Policy.eval3 == .true`, decrypts satisfied leaf
-  ciphertexts via `linDecrypt`, reconstructs `k₀`, opens `(secret, opening)`, verifies the
-  commitment, and emits a minimal publicly verifiable `DisclosureProof`.
-- `verifyDisclosure`: publicly checks a `DisclosureProof` against `ServerBlob` and `resolveStmt`.
+- `depositM` samples an opening and a root scalar, encrypts the leaf shares of the compiled
+  policy, and encrypts the secret and its opening under a key derived from the root scalar.
+- `disclose` verifies candidate witnesses, reconstructs the root scalar from the available
+  shares, decrypts the payload, and checks its opening.
+- `verifyDisclosure` checks the opening and verifies that the supplied attestations represent
+  consistent evidence making the blob policy true.
 -/
 
 @[expose] public section
@@ -38,15 +36,16 @@ structure EncryptedLeaf (G₂ F : Type) where
   ct : LinearLeafCiphertext G₂ F
   deriving DecidableEq, Repr, Inhabited
 
-/-- Public blob stored on the untrusted storage server. -/
+/-- Public deposit containing the policy, its encrypted leaf shares, a commitment, and an
+encrypted payload. -/
 structure ServerBlob (Comm G₂ F PayloadCt : Type) where
   /-- User-defined disclosure policy. -/
   policy : Policy
-  /-- Binding commitment `Com(secret; opening)` to the deposited secret. -/
+  /-- Commitment to the deposited secret using the sampled opening. -/
   commitment : Comm
   /-- Encrypted leaf shares ordered along `policy.toNNF.leafLiterals`. -/
   encryptedLeaves : List (EncryptedLeaf G₂ F)
-  /-- Authenticated/symmetric ciphertext encrypting `(secret, opening)` under `kdf(k₀)`. -/
+  /-- Symmetric ciphertext of the secret and opening under the key derived from the root scalar. -/
   payloadCt : PayloadCt
   deriving DecidableEq, Repr, Inhabited
 
@@ -68,7 +67,8 @@ def ofBls {G₁ : Type} (lit : SignedLit) (σ : G₁) : SignedAttestation G₁ :
 
 end SignedAttestation
 
-/-- Publicly verifiable certificate proving lawful disclosure of `secret` from a `ServerBlob`. -/
+/-- Public disclosure containing a secret, an opening, and the evidence presented for the
+blob policy. -/
 structure DisclosureProof (Secret Opening G₁ : Type) where
   /-- Disclosed secret payload. -/
   secret : Secret
@@ -135,6 +135,7 @@ def encryptLeavesM {m : Type → Type*} [Monad m] (sampleScalar : m F)
 /-- Client-side deposit algorithm: samples commitment opening `opening`, root field secret `k₀`,
 secret-shares `k₀` across `policy.toNNF`, witness-encrypts each leaf share under `resolveStmt`,
 and encrypts `(secret, opening)` under `suite.kdf k₀`. -/
+-- ANCHOR: depositM
 def depositM {m : Type → Type*} [Monad m]
     (sampleScalar : m F) (sampleOpening : m Opening)
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
@@ -160,6 +161,7 @@ def depositM {m : Type → Type*} [Monad m]
           encryptedLeaves := encLeaves
           payloadCt := payloadCt
         })
+-- ANCHOR_END: depositM
 
 /-- Filter candidate witnesses/attestations down to those passing `verifyLinearWitness`. -/
 def verifiedAttestations
@@ -175,10 +177,10 @@ def verifiedAttestations
 def findWitnessFor (atts : List (SignedAttestation G₁)) (lit : SignedLit) : Option (List G₁) :=
   (atts.find? (fun a ↦ a.lit == lit)).map SignedAttestation.witness
 
-/-- Deterministic disclosure algorithm: verifies linear pairing witnesses (BLS signatures, time
-beacons, Regime C SNARK attestations, and Regime A KZG openings), enforces literal consistency and
-`Policy.eval3 == .true`, decrypts available leaf shares via `linDecrypt`, interpolates `k₀`,
-decrypts `(secret, opening)`, checks the commitment, and emits a minimal `DisclosureProof`. -/
+/-- Recover a secret and its opening from a well-formed blob using verified, consistent
+attestations making the policy true. Reconstruct the root scalar, decrypt the payload, and
+check the commitment before returning the disclosure with its selected attestations. -/
+-- ANCHOR: disclose
 def disclose
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
     (resolveStmt : SignedLit → Option (LinearPairingStmt G₂ GT))
@@ -210,11 +212,12 @@ def disclose
     opening := opening
     attestations := witnessAtts
   }
+-- ANCHOR_END: disclose
 
-/-- Public third-party verification of a `DisclosureProof` against `blob` and `resolveStmt`:
-checks (1) policy well-formedness, (2) every included witness passes `verifyLinearWitness`,
-(3) literals are consistent, (4) `blob.policy.eval3 == .true`, and (5) `opening` validly opens
-`blob.commitment` to `proof.secret`. -/
+/-- Accept a public disclosure exactly when its opening matches the blob commitment, the
+policy is well formed, and all supplied attestations verify and give consistent literals
+making the policy true. -/
+-- ANCHOR: verifyDisclosure
 def verifyDisclosure
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
     (resolveStmt : SignedLit → Option (LinearPairingStmt G₂ GT))
@@ -230,6 +233,7 @@ def verifyDisclosure
     isConsistentB lits &&
     (blob.policy.eval3 (envOf lits) == .true) &&
     decide (suite.commitDet proof.secret proof.opening = blob.commitment)
+-- ANCHOR_END: verifyDisclosure
 
 end Protocol
 

@@ -18,6 +18,27 @@ private def assertCond (label : String) (cond : Bool) : IO Unit := do
   else
     throw <| IO.userError s!"  [FAIL] {label}"
 
+open Std Async Http in
+/-- Exercise the manual through the same response builder as the Studio HTTP handler. -/
+private def testDocumentation : IO Unit := IO.FS.withTempDir fun root => do
+  let chapter := root / "threshold"
+  IO.FS.createDirAll chapter
+  IO.FS.writeFile (chapter / "index.html") "<h1>Threshold</h1>"
+  IO.FS.writeFile (root / "style.css") "h1 { color: navy; }"
+  let page ← Async.block (serveDocumentation root "/docs/threshold/")
+  let body ← Async.block page.body.recv
+  assertCond "Documentation chapter index is served" (page.line.status == .ok &&
+    (body.map (·.data)) == some "<h1>Threshold</h1>".toUTF8)
+  let redirect ← Async.block (serveDocumentation root "/docs/threshold?q=shares")
+  assertCond "Documentation directory redirect retains the query"
+    (redirect.line.status == .permanentRedirect &&
+      (redirect.line.headers.get? .location).map toString == some "/docs/threshold/?q=shares")
+  let asset ← Async.block (serveDocumentation root "/docs/style.css")
+  assertCond "Documentation stylesheet has its CSS media type" (asset.line.status == .ok &&
+    (asset.line.headers.get? .contentType).map toString == some "text/css; charset=utf-8")
+  let absent ← Async.block (serveDocumentation root "/docs/absent/")
+  assertCond "Missing documentation returns 404" (absent.line.status == .notFound)
+
 /-- Lock Secret, `Commitment Match` row, before (`unchosen`) and after (`picked`) Clinical Trial
 is chosen. -/
 private def commitRowOk (unchosen picked : String) : Bool :=
@@ -50,6 +71,7 @@ rejection scalar sampling (`0 .. q - 1`), Lagrange vector-table interpolation
 `Atomic` vs `Composed` Policy List separation, Named Secrets, and Expandable Live Policy Trees
 on the `Ledger`. -/
 def main : IO Unit := do
+  testDocumentation
   IO.println "=== ConDiS End-to-End Verification & Conformance Suite ==="
   let (kzgParams, kzgEntries) := defaultKzgRegistry
   let recTrial := (kzgEntries.find? (·.id == "trial")).getD default
@@ -1756,4 +1778,4 @@ def main : IO Unit := do
       (htmlQ26.splitOn "class=\"chain-row chain-pick blocked\"").length == 3 &&
       (htmlQ26.splitOn "<span class=\"pick-blocked\">already in this group</span>").length == 3)
 
-  IO.println "=== All 66 End-to-End ConDiS Checks Passed! ==="
+  IO.println "=== All End-to-End ConDiS Checks Passed! ==="

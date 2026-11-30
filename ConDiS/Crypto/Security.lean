@@ -15,34 +15,21 @@ public import ConDiS.Crypto.WitnessEncryption
 public import ConDiS.SecretSharing.Privacy
 
 /-!
-# Cryptographic Completeness, Soundness, Binding, and `VCVio` IND-CPA Secrecy
+# Disclosure, binding, and selective confidentiality
 
-Establishes the cryptographic pillars of `ConDiS` across all four disclosure regimes
-(Signers, Time, Regime C Stateless zkSNARK Bridge, and Regime A Trustless KZG Linear WE):
+For a well-formed policy over a valid sharing field, a successful honest deposit can be opened
+by consistent verified evidence making the policy true, assuming correct symmetric decryption.
+An accepted proof supplies a commitment opening and witnesses for consistent, satisfying literals.
 
-1. **Provable Disclosure Completeness (`disclose_deposit_complete`)**:
-   For any well-formed `policy` and deposited `blob ∈ support (depositM … policy secret)`, any
-   consistent set of verified linear pairing witnesses satisfying `policy.eval3 == .true`
-   deterministically yields `some proof` from `disclose` with `proof.secret = secret` and
-   `verifyDisclosure … blob proof = true`.
-2. **Soundness, Commitment Binding, and BLS Unforgeability
-   (`verifyDisclosure_sound`, `doubleDisclosure_le_keyedCRAdvantage`, `blsSingleForgery_eq_cdh`)**:
-   - Any accepted `DisclosureProof` implies `blob.policy.eval3 (envOf lits) = .true` over valid
-     linear pairing witnesses and a valid commitment opening;
-   - Opening a `ServerBlob` commitment to two distinct secrets reduces to keyed collision
-     resistance (`CollisionResistance.keyedCRAdvantage`);
-   - Forging a BLS signature on an unqueried random-oracle point `a • g` under `pk = sk • g`
-     solves `DiffieHellman.cdhExperiment` (and forging a false KZG witness solves `q`-SDH via
-     `kzgPos_false_witness_solves_qSDH`).
-3. **Selective-Policy IND-CPA Secrecy in `VCVio`
-   (`linLeaf_rom_mask_evalDistEq`, `idealLeaves_evalDistEq_of_unsatisfied`,
-   `selectivePolicy_boolDist_le`)**:
-   - Unqueried ROM leaf masks hide each unauthorized leaf share perfectly (`=ᵈ`) for any
-     multi-term `LinearPairingStmt`;
-   - Under `policy.eval3 (envOf authLits) ≠ .true`, the idealized leaf ciphertext view is
-     statistically independent of the root scalar `k₀` (`=ᵈ`, zero gap via `SecretSharing.Privacy`);
-   - Switching `(secret_b, opening_b)` inside the DEM payload and commitment is bounded via
-     `Measure.boolDist_triangle` by the DEM IND-CPA hop plus the commitment-hiding hop.
+For a keyed hash commitment, producing openings to two distinct secrets gives a hash collision.
+For a symmetric pairing with a common generator and injective pairing against it, the
+single-target BLS experiment equals the computational Diffie–Hellman experiment.
+
+Fix consistent evidence under which a well-formed policy is false or unknown. In a valid sharing
+field, the simulated leaf ciphertexts have the same distribution for every root scalar. In the
+selective game the payload key is generated independently of that scalar. The distance between
+the two challenge branches is bounded by the sum of two hybrid distances, obtained by changing
+the payload and then the commitment.
 -/
 
 @[expose] public section
@@ -195,11 +182,9 @@ private theorem isConsistentB_filter_atts (validAtts : List (SignedAttestation G
   obtain ⟨a, ha, haLit⟩ := hneg
   exact ⟨a, List.mem_of_mem_filter ha, haLit⟩
 
-/-- **Provable Disclosure Completeness Theorem (`⇐` Direction)**:
-Whenever an honestly deposited `ServerBlob` is paired with any candidate witness/attestation list
-`atts` whose verified witnesses are consistent and satisfy `blob.policy` (`eval3 == .true`),
-`BlobProtocol.disclose` deterministically outputs `some proof` recovering the exact `secret` and
-passing public `BlobProtocol.verifyDisclosure`. -/
+/-- For a well-formed policy with a valid sharing field, assume symmetric decryption
+recovers every encrypted payload. For every possible successful deposit of a secret, consistent
+verified literals making the policy true yield an accepted disclosure of that secret. -/
 theorem disclose_deposit_complete
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
     (resolveStmt : SignedLit → Option (LinearPairingStmt G₂ GT))
@@ -345,12 +330,9 @@ theorem disclose_deposit_complete
           exact ⟨⟨⟨⟨hwfB, hallWits⟩, hwitCons⟩, hwitEvalBeq⟩, trivial⟩
 
 omit [DecidableEq F] [SampleableType F] [SampleableType Opening] in
-/-- **Public Verification Soundness (`⇒` Integrity Direction)**:
-Any `proof` accepted by `BlobProtocol.verifyDisclosure` guarantees:
-1. `blob.policy` is well-formed;
-2. Every witness in `proof.attestations` passes `verifyLinearWitness` under `resolveStmt`;
-3. The attested literals `lits` are consistent and satisfy `blob.policy.eval3 (envOf lits) = .true`;
-4. `proof.opening` opens `blob.commitment` to `proof.secret`. -/
+/-- An accepted proof opens the blob commitment to its disclosed secret. The blob policy
+is well formed, every attestation verifies under its resolved statement, and their literals
+are consistent and evaluate the policy to true. -/
 theorem verifyDisclosure_sound
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
     (resolveStmt : SignedLit → Option (LinearPairingStmt G₂ GT))
@@ -381,13 +363,12 @@ end CompletenessAndSoundness
 
 section BindingAndUnforgeability
 
-/-- Adversary attempting to produce a commitment and two verified `DisclosureProof`s for distinct
-secrets `s₁ ≠ s₂` against a hash-based commitment `H.toCommitment`. -/
+/-- An adversary given a hash key that returns a commitment and two candidate disclosures. -/
 def DoubleDisclosureAdversary (K Secret Opening Comm G₁ : Type) : Type :=
   K → ProbComp (Comm × DisclosureProof Secret Opening G₁ × DisclosureProof Secret Opening G₁)
 
-/-- Experiment testing whether `adv` produces two valid openings of a single `blob.commitment`
-to distinct secrets `proof₁.secret ≠ p₂.secret` under keyed hash family `H`. -/
+/-- Test whether the candidate disclosures contain distinct secrets and their two
+(secret, opening) pairs hash to the claimed commitment under the sampled key. -/
 def doubleDisclosureExperiment {K Secret Opening Comm G₁ : Type}
     [DecidableEq Secret] [DecidableEq Comm]
     (H : CollisionResistance.KeyedHashFamily K (Secret × Opening) Comm)
@@ -406,9 +387,9 @@ def doubleDisclosureToBinding {K Secret Opening Comm G₁ : Type}
     let (comm, p₁, p₂) ← adv k
     return (comm, p₁.secret, p₁.opening, p₂.secret, p₂.opening)
 
-/-- **Commitment Binding Bound**: The probability that any adversary produces conflicting accepted
-disclosures (`p₁.secret ≠ p₂.secret`) for the same blob commitment under `H.toCommitment` is
-bounded by `CollisionResistance.keyedCRAdvantage H`. -/
+/-- The probability of producing openings of one keyed hash commitment to distinct secrets
+is at most the collision-finding advantage of the adversary returning the two input pairs. -/
+-- ANCHOR: doubleDisclosure_le_keyedCRAdvantage
 theorem doubleDisclosure_le_keyedCRAdvantage {K Secret Opening Comm G₁ : Type}
     [SampleableType Opening] [DecidableEq Secret] [DecidableEq Opening] [DecidableEq Comm]
     (H : CollisionResistance.KeyedHashFamily K (Secret × Opening) Comm)
@@ -416,7 +397,9 @@ theorem doubleDisclosure_le_keyedCRAdvantage {K Secret Opening Comm G₁ : Type}
     𝒟[doubleDisclosureExperiment H adv] {true} ≤
       CollisionResistance.keyedCRAdvantage H
         (CollisionResistance.bindingAdversary_toKeyedCRAdversary
-          (doubleDisclosureToBinding adv)) := by
+          (doubleDisclosureToBinding adv))
+-- ANCHOR_END: doubleDisclosure_le_keyedCRAdvantage
+    := by
   have heq : doubleDisclosureExperiment H adv =
       (CollisionResistance.KeyedHashFamily.toCommitment H).bindingExperiment
         (doubleDisclosureToBinding adv) := by
@@ -428,11 +411,11 @@ theorem doubleDisclosure_le_keyedCRAdvantage {K Secret Opening Comm G₁ : Type}
   exact CollisionResistance.bindingAdvantage_toCommitment_le_keyedCRAdvantage H
     (doubleDisclosureToBinding adv)
 
-/-- **BLS Single-Target Unforgeability = CDH**: On a symmetric bilinear group `(G, G, GT)` whose
-pairing with generator `g` is injective (`pair P g = pair Q g → P = Q`), an adversary given
-`H₁(lit*) = a • g` and `pk = sk • g` outputs a valid BLS signature `σ` (covering Signers, Time,
-and forging around the Regime C `zkVerifierId` bridge) with probability *equal* to
-`DiffieHellman.cdhExperiment g adv`. -/
+/-- Let a pairing use the same source group and generator in both positions, with pairing
+against that generator injective. For independent uniform scalars `a` and `sk`, verifying the
+adversary's signature on the point `a • g` under the key `sk • g` and testing its answer on
+the same CDH instance are equal Boolean computations. -/
+-- ANCHOR: blsSingleForgery_eq_cdh
 theorem blsSingleForgery_eq_cdh {F G GT : Type} [Field F] [SampleableType F]
     [AddCommGroup G] [Module F G] [DecidableEq G]
     [AddCommGroup GT] [Module F GT] [DecidableEq GT]
@@ -447,7 +430,9 @@ theorem blsSingleForgery_eq_cdh {F G GT : Type} [Field F] [SampleableType F]
       let pk := sk • bp.g₂
       let σ ← adv bp.g₂ hLit pk
       return decide (bp.pair σ bp.g₂ = bp.pair hLit pk)) =
-    DiffieHellman.cdhExperiment (F := F) bp.g₂ adv := by
+    DiffieHellman.cdhExperiment (F := F) bp.g₂ adv
+-- ANCHOR_END: blsSingleForgery_eq_cdh
+    := by
   unfold DiffieHellman.cdhExperiment
   congr 1; funext a
   congr 1; funext sk
@@ -470,10 +455,8 @@ end BindingAndUnforgeability
 
 section SecrecyReductions
 
-/-- **Linear Pairing WE ROM Leaf Masking Lemma**: When `H₂` has not been queried at
-`r • stmt.target`, its output `mask ← $ᵗ F` is uniform, so the leaf ciphertext
-`(stmt.bases.map (r • ·), share + mask)` is identically distributed (`=ᵈ`) to
-`(stmt.bases.map (r • ·), u)` for `u ← $ᵗ F` — completely independent of `share`. -/
+/-- For fixed ephemerals and any share, adding an independent uniform field mask to the
+share gives the same ciphertext distribution as replacing the masked share by a uniform scalar. -/
 theorem linLeaf_rom_mask_evalDistEq {F G₂ GT : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₂] [Module F G₂]
@@ -519,9 +502,10 @@ def simLeafCiphertexts {F G₁ G₂ GT : Type} [Field F] [SampleableType F]
         { ephemerals := (stmtOf lit).bases.map (r • ·), maskedShare := u }
       pure ({ lit := lit, ct := ct } :: tail)
 
-/-- **Idealized Leaf View Independence**: Whenever `Consistent authLits` holds and
-`policy.eval3 (envOf authLits) ≠ .true`, the simulated leaf ciphertext vector generated from
-`shareProb policy.toNNF k₀` has *identical distribution* (`=ᵈ`) for any two `k₀, k₁ : F`. -/
+/-- Fix a well-formed policy over a valid sharing field and consistent literals under
+which it evaluates to false or unknown. For any two root scalars, the complete simulated lists
+of leaf ciphertexts have the same distribution. -/
+-- ANCHOR: idealLeaves_evalDistEq_of_unsatisfied
 theorem idealLeaves_evalDistEq_of_unsatisfied {F G₁ G₂ GT : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]
@@ -542,7 +526,9 @@ theorem idealLeaves_evalDistEq_of_unsatisfied {F G₁ G₂ GT : Type}
     (do
       let tree ← SecretSharing.shareProb policy.toNNF k₁
       simLeafCiphertexts bp hashGTToF stmtOf
-        ((tree.mask (fun l ↦ authLits.contains l)).flattenLeaves)) := by
+        ((tree.mask (fun l ↦ authLits.contains l)).flattenLeaves))
+-- ANCHOR_END: idealLeaves_evalDistEq_of_unsatisfied
+    := by
   have hnnfWf : policy.toNNF.WellFormed := Policy.wellFormed_toNNF hw
   have hnnfUnsat : policy.toNNF.satisfiedB (fun l ↦ authLits.contains l) = false := by
     cases hs : policy.toNNF.satisfiedB (fun l ↦ authLits.contains l) with
@@ -569,7 +555,10 @@ structure SelectiveBlobAdversary (PP Secret Comm G₂ F PayloadCt : Type) where
   /-- Guess hidden bit `b` from `(comm, leafCts, payloadCt)`. -/
   distinguish : State → (Comm × List (EncryptedLeaf G₂ F) × PayloadCt) → ProbComp Bool
 
-/-- Branch `b` of the idealized-leaf selective-policy IND-CPA game. -/
+/-- Ideal challenge branch for a fixed policy and evidence. The adversary chooses two
+secrets after parameter setup. The branch selects a commitment and matching encrypted payload,
+using a fresh symmetric key independent of the scalar shared in the simulated leaves. -/
+-- ANCHOR: selectiveIdealBranch
 def selectiveIdealBranch {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]
@@ -594,6 +583,7 @@ def selectiveIdealBranch {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt
     ((tree.mask (fun l ↦ authLits.contains l)).flattenLeaves)
   let payload ← sym.encrypt k (if b then (s₁, d₁) else (s₀, d₀))
   adv.distinguish st (if b then c₁ else c₀, leaves, payload)
+-- ANCHOR_END: selectiveIdealBranch
 
 /-- Intermediate hybrid: commitment uses `c₁` (`s₁`), while DEM payload encrypts `(s₀, d₀)`. -/
 def selectiveHybridMid {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
@@ -673,11 +663,9 @@ def toCommitmentHidingAdversary {PP F G₁ G₂ GT Secret Opening Comm SymKey Pa
     let payload ← sym.encrypt k (s₀, d₀)
     adv.distinguish st (commChall, leaves, payload)
 
-/-- **Selective-Policy IND-CPA Triangle Bound**:
-Under an unsatisfied consistent literal set `authLits` (`policy.eval3 (envOf authLits) ≠ .true`),
-replacing `k₀ ← $ᵗ F` with `0` preserves both branches (`=ᵈ`), and by `Measure.boolDist_triangle`,
-the distinguishing distance between `selectiveIdealBranch … true` and `selectiveIdealBranch … false`
-is bounded by the DEM hop plus the commitment-hiding hop across all four disclosure regimes. -/
+/-- For a well-formed policy over a valid sharing field, fix consistent evidence under
+which the policy is false or unknown. The distance between the ideal challenge branches is
+bounded by the sum of the payload and commitment hybrid distances with root scalar zero. -/
 theorem selectivePolicy_boolDist_le {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]

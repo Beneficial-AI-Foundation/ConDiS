@@ -288,9 +288,11 @@ mutual
 
 /-- Epistemic monotonicity of Kleene three-valued evaluation: refining `.unknown` atoms in `env₁`
 to concrete truth values in `env₂` preserves all settled `.true` and `.false` evaluations. -/
+-- ANCHOR: eval3_monotone
 theorem Policy.eval3_monotone :
     ∀ (p : Policy) {env₁ env₂ : EventAtom → TriVal},
       EnvRefines env₁ env₂ → (p.eval3 env₁).leInfo (p.eval3 env₂) = Bool.true
+-- ANCHOR_END: eval3_monotone
   | .atom a, _, _, href => href a
   | .not p, _, _, href => by
       have ih := Policy.eval3_monotone p href
@@ -347,10 +349,12 @@ end
 mutual
 
 /-- `shiftAfter d` commutes with `satisfiedB` by pre-composing `auth` with `.after _ d`. -/
+-- ANCHOR: satisfiedB_shiftAfter
 theorem MonotonePolicy.satisfiedB_shiftAfter (d : Nat) (auth : SignedLit → Bool) :
     ∀ mp : MonotonePolicy,
       (mp.shiftAfter d).satisfiedB auth =
         mp.satisfiedB (fun l ↦ auth { l with atom := .after l.atom d })
+-- ANCHOR_END: satisfiedB_shiftAfter
   | .lit _ => rfl
   | .all ps => by
       have hne : (MonotonePolicy.shiftAfterList d ps).isEmpty = ps.isEmpty := by
@@ -431,13 +435,15 @@ private theorem satisfied_shiftAfter_eq (d : Nat) (E : List SignedLit) (mp : Mon
 
 mutual
 
-/-- Simultaneous positive and negative NNF equivalence over any consistent literal set `E`:
-- `p.toNNFPos` is satisfied by `E` iff `p.eval3 (envOf E) = .true`;
-- `p.toNNFNeg` is satisfied by `E` iff `p.eval3 (envOf E) = .false`. -/
+/-- For any well-formed policy and consistent signed evidence, the positive translation
+is satisfied exactly when the policy is true. The negative translation is satisfied exactly
+when the policy is false. -/
+-- ANCHOR: satisfied_toNNF_dual_iff
 theorem Policy.satisfied_toNNF_dual_iff :
     ∀ (p : Policy) {E : List SignedLit}, Consistent E → p.wellFormedB = true →
       (p.toNNFPos.satisfied E = true ↔ p.eval3 (envOf E) = .true) ∧
       (p.toNNFNeg.satisfied E = true ↔ p.eval3 (envOf E) = .false)
+-- ANCHOR_END: satisfied_toNNF_dual_iff
   | .atom a, E, hcons, _ => by
       constructor
       · simp only [Policy.toNNFPos, MonotonePolicy.satisfied, MonotonePolicy.satisfiedB,

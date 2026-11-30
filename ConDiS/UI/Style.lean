@@ -107,6 +107,7 @@ code, .mono {
   gap: 7px;
   transition: all 0.14s ease;
 }
+.docs-link { text-decoration: none; }
 .nav-tab:hover { color: var(--text); }
 .nav-tab.active {
   background: var(--surface);

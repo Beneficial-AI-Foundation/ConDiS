@@ -11,29 +11,20 @@ public import ConDiS.Wire.Proofs
 public import ConDiS.Crypto.Security
 
 /-!
-# Master End-to-End Composition Theorems for `ConDiS`
+# Guarantees for policies constructed in the Studio
 
-Connects all five layers of `ConDiS` — interactive Visual Policy Studio (`EditorState`,
-`UIAction`, SVG `CircuitLayout`), canonical `WireFrame` codecs, Kleene three-valued epistemic
-NNF compilation, hierarchical Lagrange secret sharing, and `VCVio` Multi-Term Linear Pairing
-Witness Encryption (covering Signers, Time, Regime C Stateless zkSNARK Bridge, and Regime A
-Signer-Free KZG WE) — into unified end-to-end theorems:
+Let `s` be the state after a finite sequence of editor actions from the initial state, and
+let `p` be its canvas policy.
 
-1. **Interactive Studio Well-Formedness & SVG Fidelity
-   (`studio_session_wellFormed_and_svg_sound`)**:
-   Starting from `initialEditorState` and applying *any* sequence of user UI actions `acts`,
-   the resulting studio state `s` satisfies `WellFormedEditor s`, its wire-encoded policy
-   round-trips losslessly, and the root SVG node card displays `s.canvas.evalVisual env`.
-2. **End-to-End Visual Disclosure Iff Theorem (`endToEnd_visual_disclosure_iff`)**:
-   - **Completeness (`⇐`)**: Whenever verified linear pairing witnesses/attestations are consistent
-     and evaluate `s.canvas` to `.true`, `BlobProtocol.disclose` deterministically recovers
-     `secret` with a proof accepted by `BlobProtocol.verifyDisclosure`.
-   - **Soundness (`⇒`)**: Conversely, *any* `proof` accepted by `BlobProtocol.verifyDisclosure`
-     for `blob` guarantees that its witnesses pass `verifyLinearWitness`, are consistent, open
-     `blob.commitment` to `proof.secret`, and evaluate `s.canvas` to `.true`.
-   - **Secrecy (`⇒`)**: Whenever consistent witnesses evaluate `s.canvas` to `≠ .true`, the
-     idealized leaf share view is perfectly secret-independent (`=ᵈ`) and the selective IND-CPA
-     distinguishing distance satisfies `Crypto.selectivePolicy_boolDist_le`.
+- **Studio semantics.** The state satisfies the editor invariant, the policy round-trips through
+  its frame codec, and the root layout status equals the three-valued evaluation of `p`.
+- **Disclosure.** Assuming correct symmetric decryption and a valid sharing field for `p`,
+  consistent verified evidence making the canvas true recovers the secret from every possible
+  successful deposit. Every accepted proof for a blob carrying `p` gives a matching opening
+  and consistent, individually verified evidence making the canvas true.
+- **Selective confidentiality.** Fix consistent evidence under which the canvas is false or
+  unknown, and a valid sharing field. In the ideal experiment, the distance between the two
+  challenge branches is bounded by the sum of the payload and commitment hybrid distances.
 -/
 
 @[expose] public section
@@ -54,14 +45,10 @@ theorem foldl_update_preserves_wellFormed :
   | a :: acts, s, hs =>
       foldl_update_preserves_wellFormed acts (s.update a) (update_preserves_wellFormed s a hs)
 
-/-- **End-to-End Studio Session & Codec Integrity**:
-After any sequence of interactive edits `acts : List UIAction` from `initialEditorState`, let
-`s := acts.foldl EditorState.update initialEditorState`. Then:
-1. `WellFormedEditor s` and `s.canvas.toPolicy.WellFormed` hold;
-2. `decodePolicyFrames (encodePolicyFrames s.canvas.toPolicy) = some s.canvas.toPolicy`;
-3. For any valuation `env` and active witness cut `cut`, the root SVG gate/leaf card rendered by
-   `computeLayout env cut s.canvas` displays
-   `s.canvas.evalVisual env = s.canvas.toPolicy.eval3 env`. -/
+/-- Every editor action trace from the initial state leaves a well-formed state and canvas
+policy. The policy round-trips through its frame codec. For every valuation and witness cut,
+the root layout status equals both the canvas evaluation and the policy evaluation. -/
+-- ANCHOR: studio_session_wellFormed_and_svg_sound
 theorem studio_session_wellFormed_and_svg_sound (acts : List UIAction)
     (env : EventAtom → TriVal) (cut : List EventAtom) :
     let s := acts.foldl EditorState.update initialEditorState
@@ -71,7 +58,9 @@ theorem studio_session_wellFormed_and_svg_sound (acts : List UIAction)
     ∃ rootPn rest,
       (computeLayout env cut s.canvas).nodes = rootPn :: rest ∧
       rootPn.status = s.canvas.evalVisual env ∧
-      s.canvas.evalVisual env = s.canvas.toPolicy.eval3 env := by
+      s.canvas.evalVisual env = s.canvas.toPolicy.eval3 env
+-- ANCHOR_END: studio_session_wellFormed_and_svg_sound
+    := by
   intro s
   have hwfEd : WellFormedEditor s :=
     foldl_update_preserves_wellFormed acts initialEditorState initialEditorState_wellFormed
@@ -92,10 +81,14 @@ variable {F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
   [AddCommGroup G₂] [Module F G₂]
   [AddCommGroup GT] [Module F GT]
 
-/-- **Master End-to-End Conditional Secret Disclosure Theorem (`⇐` and `⇒`)**:
-Unifies the Visual Policy Studio with `BlobProtocol` across any `resolveStmt` (in particular
-`hybridStmtResolver` spanning Signers, Time, Regime C Stateless zkSNARK Bridge, and Regime A
-Signer-Free KZG Linear WE). -/
+/-- Fix the canvas policy after any sequence of editor actions from the initial state.
+Assume correct symmetric decryption and a valid sharing field for the compiled policy.
+
+- For any possible successful deposit, consistent verified evidence making the canvas true
+  yields an accepted disclosure of the original secret.
+- For any blob carrying this policy, an accepted proof opens its commitment and supplies
+  consistent, individually verified witnesses making the canvas true. -/
+-- ANCHOR: endToEnd_visual_disclosure_iff
 theorem endToEnd_visual_disclosure_iff
     (acts : List UIAction)
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
@@ -105,7 +98,6 @@ theorem endToEnd_visual_disclosure_iff
       (acts.foldl EditorState.update initialEditorState).canvas.toPolicy.toNNF)
     (secret : Secret) :
     let s := acts.foldl EditorState.update initialEditorState
-    -- (⇐) Completeness from visual `.true` to verified cryptographic disclosure
     (∀ {blob : ServerBlob Comm G₂ F PayloadCt},
       some blob ∈ support
         (BlobProtocol.depositM ($ᵗ F : ProbComp F) ($ᵗ Opening : ProbComp Opening)
@@ -119,7 +111,6 @@ theorem endToEnd_visual_disclosure_iff
           BlobProtocol.disclose suite resolveStmt blob atts = some proof ∧
           proof.secret = secret ∧
           BlobProtocol.verifyDisclosure suite resolveStmt blob proof = true) ∧
-    -- (⇒) Soundness from accepted cryptographic proof back to visual `.true` + binding
     (∀ {blob : ServerBlob Comm G₂ F PayloadCt} {proof : DisclosureProof Secret Opening G₁},
       blob.policy = s.canvas.toPolicy →
       BlobProtocol.verifyDisclosure suite resolveStmt blob proof = true →
@@ -128,7 +119,9 @@ theorem endToEnd_visual_disclosure_iff
       (∀ a ∈ proof.attestations, ∃ stmt, resolveStmt a.lit = some stmt ∧
         suite.bp.verifyLinearWitness stmt a.witness = true) ∧
       suite.commitDet proof.secret proof.opening = blob.commitment ∧
-      s.canvas.evalVisual (envOf proofLits) = .true) := by
+      s.canvas.evalVisual (envOf proofLits) = .true)
+-- ANCHOR_END: endToEnd_visual_disclosure_iff
+    := by
   intro s
   have hwfEd : WellFormedEditor s :=
     foldl_update_preserves_wellFormed acts initialEditorState initialEditorState_wellFormed
@@ -152,10 +145,11 @@ theorem endToEnd_visual_disclosure_iff
     exact ⟨hcons, hwits, hcomm, hvis⟩
 
 omit [DecidableEq F] [DecidableEq GT] [DecidableEq Comm] [SampleableType Opening] in
-/-- **End-to-End Visual Confidentiality Theorem (`⇒` Secrecy before Visual Policy Satisfaction)**:
-Whenever `s := acts.foldl EditorState.update initialEditorState` and a consistent set of literals
-`authLits` does *not* make `s.canvas` evaluate to `.true`, the selective-policy IND-CPA
-distinguishing distance satisfies `selectivePolicy_boolDist_le`. -/
+/-- Fix a reachable canvas and consistent evidence under which it is false or unknown.
+Assume a valid sharing field for the compiled policy. For every selective adversary, the
+difference in acceptance probability between the two ideal branches is bounded by the sum of
+the payload and commitment hybrid distances with root scalar zero. -/
+-- ANCHOR: endToEnd_visual_confidentiality_bound
 theorem endToEnd_visual_confidentiality_bound
     {PP : Type}
     (acts : List UIAction)
@@ -188,7 +182,9 @@ theorem endToEnd_visual_confidentiality_bound
       let payload ← sym.encrypt k (if b then (s₁, d₁) else (s₀, d₀))
       adv.distinguish st (if b then c₁ else c₀, leaves, payload)
     (𝒟[G true]).boolDist (𝒟[G false]) ≤
-      (𝒟[G_zero true]).boolDist (𝒟[G_mid]) + (𝒟[G_mid]).boolDist (𝒟[G_zero false]) := by
+      (𝒟[G_zero true]).boolDist (𝒟[G_mid]) + (𝒟[G_mid]).boolDist (𝒟[G_zero false])
+-- ANCHOR_END: endToEnd_visual_confidentiality_bound
+    := by
   set s := acts.foldl EditorState.update initialEditorState
   have hwfEd : WellFormedEditor s :=
     foldl_update_preserves_wellFormed acts initialEditorState initialEditorState_wellFormed

@@ -1018,6 +1018,7 @@ def starterPolicies : List SavedPolicy := [
       ]
     ] },
   -- Any two of three authorities sign: the `k`-of-`n` gate on its own.
+  -- ANCHOR: starterQuorum
   { id := "quorum"
     title := "Quorum"
     policy := .threshold 2 [
@@ -1025,8 +1026,10 @@ def starterPolicies : List SavedPolicy := [
       .atom (.sig "pk2" blobScopeTag),
       .atom (.sig "pk3" blobScopeTag)
     ] },
+  -- ANCHOR_END: starterQuorum
   -- The owner opens it at any time with a private code; after a waiting period, any two of
   -- three trustees can open it instead.
+  -- ANCHOR: starterVaultRecovery
   { id := "vault_recovery"
     title := "Vault Recovery"
     policy := .or [
@@ -1040,6 +1043,7 @@ def starterPolicies : List SavedPolicy := [
         ]
       ]
     ] }
+  -- ANCHOR_END: starterVaultRecovery
 ]
 
 /-- Whether `sp` is one of the built-in atomic templates, listed under "Atomic": a starter template

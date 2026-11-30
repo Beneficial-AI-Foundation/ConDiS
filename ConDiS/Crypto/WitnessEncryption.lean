@@ -10,29 +10,19 @@ public import Mathlib.Algebra.Polynomial.Div
 public import ConDiS.Crypto.BlobProtocol
 
 /-!
-# Regime A (Trustless KZG Linear Witness Encryption) & Regime C (Stateless zkSNARK Bridge)
+# Pairing statements for commitment openings and verifier attestations
 
-Formalizes and proves both SNARK/proof-gated disclosure regimes in `ConDiS`:
+A literal concerning a polynomial commitment has a public pairing statement for either equality
+or disequality of an evaluation. For a polynomial `f`, evaluation point `z`, and claimed value
+`y`, the honest witness for the true polarity verifies and decrypts the corresponding leaf.
+If `f(z) ≠ y`, the setup scalar `τ ≠ z`, and pairing against `g₂` is injective, an accepted
+equality witness yields `(τ − z)⁻¹ • g₁` (`kzgPos_false_witness_solves_qSDH`).
 
-1. **Regime A — Signer-Free KZG Polynomial Witness Encryption (`kzgPosStmt`, `kzgNegStmt`)**:
-   - **Positive Evaluation (`f(z) = y`)**: Encrypts a leaf share directly under public KZG SRS
-     `srs₂ = τ • g₂` and commitment `C₂ = f(τ) • g₂` via basis `srs₂ - z • g₂` and target
-     `pair g₁ (C₂ - y • g₂)`. Proves completeness (`kzgPos_complete`) for the quotient witness
-     `[(f /ₘ (X - C z)).eval τ • g₁]` with **zero signers**, and proves standard-model `q`-SDH
-     evaluation binding (`kzgPos_false_witness_solves_qSDH`): any witness accepted when `f(z) ≠ y`
-     computes `(τ - z)⁻¹ • g₁` directly.
-   - **Negative Evaluation / Bézout Disequality (`f(z) ≠ y`)**: Encrypts under the 2-element
-     linear pairing statement `bases = [C₂ - y • g₂, srs₂ - z • g₂]`, `target = pair g₁ g₂`.
-     Proves completeness (`kzgNeg_complete`) for the Bézout witness
-     `[(f(z) - y)⁻¹ • g₁, (-(f(z) - y)⁻¹ * q(τ)) • g₁]`.
-2. **Regime C — Stateless zkSNARK Verifier Bridge (`statelessSnarkBridge`)**:
-   - Pure stateless verifier checking an arbitrary NP SNARK proof `snarkVerify cid pub expected π`
-     (without seeing `ServerBlob`, `Policy`, or `Secret`) and emitting a BLS signature under
-     `zkVerifierId` iff verification succeeds. Proves completeness (`statelessSnarkBridge_complete`)
-     and gatekeeper soundness (`statelessSnarkBridge_sound`).
-3. **Hybrid Statement Resolver (`hybridStmtResolver`)**:
-   - Combines oracle public keys (for `.sig`, `.time`, `.snark`) with keyless KZG commitments
-     (for `.kzg`) into a single `SignedLit → Option (LinearPairingStmt G₂ GT)`.
+Three verifiers issue BLS attestations. The private-proof verifier signs a literal accepted by its
+proof predicate. The public-witness verifier signs a positive literal when the revealed witness
+passes its predicate. The relative-time verifier authenticates an inclusion receipt and a beacon
+round and checks that the specified delay has elapsed. The bridge theorems characterize these
+checks and prove leaf decryption for honestly issued attestations.
 -/
 
 @[expose] public section
@@ -41,7 +31,7 @@ namespace ConDiS.Crypto
 
 open Polynomial
 
-/-! ## 1. Regime A: Signer-Free KZG Linear Pairing Witness Encryption -/
+/-! ## Polynomial commitment openings -/
 
 section RegimeAKZG
 
@@ -59,19 +49,21 @@ theorem eval_sub_eval_eq_mul_divByMonic (f : F[X]) (z τ : F) :
   simp only [eval_C, eval_sub, eval_mul, eval_X] at hev
   linear_combination -hev
 
-/-- Public 1-element `LinearPairingStmt` for KZG evaluation `C₂(z) = y`:
-`pair π (srs₂ - z • g₂) = pair g₁ (C₂ - y • g₂)`. -/
+/-- Public one-point pairing statement for the claim `f(z) = y` under commitment `C₂` to `f`. -/
+-- ANCHOR: kzgPosStmt
 def kzgPosStmt (bp : BilinearPairing F G₁ G₂ GT) (srs₂ C₂ : G₂) (z y : F) :
     LinearPairingStmt G₂ GT :=
   { bases := [srs₂ - z • bp.g₂]
     target := bp.pair bp.g₁ (C₂ - y • bp.g₂) }
+-- ANCHOR_END: kzgPosStmt
 
-/-- Public 2-element Bézout `LinearPairingStmt` for KZG disequality `C₂(z) ≠ y`:
-`pair π₁ (C₂ - y • g₂) + pair π₂ (srs₂ - z • g₂) = pair g₁ g₂`. -/
+/-- Public two-point pairing statement for the claim `f(z) ≠ y` under commitment `C₂` to `f`. -/
+-- ANCHOR: kzgNegStmt
 def kzgNegStmt (bp : BilinearPairing F G₁ G₂ GT) (srs₂ C₂ : G₂) (z y : F) :
     LinearPairingStmt G₂ GT :=
   { bases := [C₂ - y • bp.g₂, srs₂ - z • bp.g₂]
     target := bp.pair bp.g₁ bp.g₂ }
+-- ANCHOR_END: kzgNegStmt
 
 /-- Honest KZG quotient witness `[q(τ) • g₁]` for `f(z) = y`. -/
 noncomputable def kzgPosWitness (bp : BilinearPairing F G₁ G₂ GT) (f : F[X]) (z τ : F) :
@@ -86,9 +78,9 @@ noncomputable def kzgNegWitness (bp : BilinearPairing F G₁ G₂ GT) (f : F[X])
   let qτ := (f /ₘ (X - C z)).eval τ
   [c • bp.g₁, (-c * qτ) • bp.g₁]
 
-/-- **Regime A Positive Completeness**: Whenever `f.eval z = y`, `kzgPosWitness` passes
-`verifyLinearWitness` on `kzgPosStmt` and decrypts `linEncryptDet` to `share` — with **zero**
-oracle secret keys. -/
+/-- If polynomial `f` satisfies `f(z) = y`, its quotient witness verifies the equality statement
+and recovers every share encrypted under that statement, for every encryption coin. -/
+-- ANCHOR: kzgPos_complete
 theorem kzgPos_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (f : F[X]) (z y τ share r : F)
     (heval : f.eval z = y) :
@@ -96,7 +88,9 @@ theorem kzgPos_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     let π := kzgPosWitness bp f z τ
     bp.verifyLinearWitness stmt π = true ∧
       BonehFranklin.linDecrypt bp hashGTToF π
-        (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share := by
+        (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share
+-- ANCHOR_END: kzgPos_complete
+    := by
   intro stmt π
   have hver : bp.verifyLinearWitness stmt π = true := by
     simp only [stmt, π, kzgPosStmt, kzgPosWitness, BilinearPairing.verifyLinearWitness,
@@ -113,9 +107,9 @@ theorem kzgPos_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     rw [hmul]
   exact ⟨hver, BonehFranklin.linDecrypt_of_verify bp hashGTToF stmt π share r hver⟩
 
-/-- **Regime A Negative (Bézout Disequality) Completeness**: Whenever `f.eval z ≠ y`,
-`kzgNegWitness` passes `verifyLinearWitness` on `kzgNegStmt` and decrypts `linEncryptDet`
-to `share` — enabling `NOT(KZG)` in Kleene NNF policies with **zero** signers. -/
+/-- If polynomial `f` satisfies `f(z) ≠ y`, its Bézout witness verifies the disequality statement
+and recovers every share encrypted under that statement, for every encryption coin. -/
+-- ANCHOR: kzgNeg_complete
 theorem kzgNeg_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (f : F[X]) (z y τ share r : F)
     (hne : f.eval z ≠ y) :
@@ -123,7 +117,9 @@ theorem kzgNeg_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     let π := kzgNegWitness bp f z y τ
     bp.verifyLinearWitness stmt π = true ∧
       BonehFranklin.linDecrypt bp hashGTToF π
-        (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share := by
+        (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share
+-- ANCHOR_END: kzgNeg_complete
+    := by
   intro stmt π
   have hver : bp.verifyLinearWitness stmt π = true := by
     simp only [stmt, π, kzgNegStmt, kzgNegWitness, BilinearPairing.verifyLinearWitness,
@@ -149,11 +145,10 @@ theorem kzgNeg_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     rw [hbezout, one_smul]
   exact ⟨hver, BonehFranklin.linDecrypt_of_verify bp hashGTToF stmt π share r hver⟩
 
-/-- **Regime A Standard-Model `q`-SDH Evaluation Binding Reduction**:
-Suppose `f.eval z ≠ y` and `τ ≠ z` on a pairing whose right pairing with `g₂` is injective.
-If *any* adversary produces a 1-element witness `[w]` passing `verifyLinearWitness` on
-`kzgPosStmt`, then `(f.eval z - y)⁻¹ • (w - q(τ) • g₁) = (τ - z)⁻¹ • g₁`, directly solving the
-Boneh–Boyen `q`-Strong Diffie–Hellman problem at point `z` with zero reduction loss. -/
+/-- Suppose pairing against `g₂` is injective, the setup scalar `τ` differs from `z`, and
+`f(z) ≠ y`. From any accepted one-point witness for the equality claim one obtains
+`(τ − z)⁻¹ • g₁` by subtracting the quotient witness and scaling by `(f(z) − y)⁻¹`. -/
+-- ANCHOR: kzgPos_false_witness_solves_qSDH
 theorem kzgPos_false_witness_solves_qSDH [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT)
     (hnondeg : ∀ P Q : G₁, bp.pair P bp.g₂ = bp.pair Q bp.g₂ → P = Q)
@@ -161,7 +156,9 @@ theorem kzgPos_false_witness_solves_qSDH [DecidableEq GT]
     (hne : f.eval z ≠ y) (hτ : τ ≠ z)
     (hver : bp.verifyLinearWitness
       (kzgPosStmt bp (τ • bp.g₂) ((f.eval τ) • bp.g₂) z y) [w] = true) :
-    (f.eval z - y)⁻¹ • (w - ((f /ₘ (X - C z)).eval τ) • bp.g₁) = (τ - z)⁻¹ • bp.g₁ := by
+    (f.eval z - y)⁻¹ • (w - ((f /ₘ (X - C z)).eval τ) • bp.g₁) = (τ - z)⁻¹ • bp.g₁
+-- ANCHOR_END: kzgPos_false_witness_solves_qSDH
+    := by
   simp only [kzgPosStmt, BilinearPairing.verifyLinearWitness, BilinearPairing.multiPair,
     List.length_singleton, beq_self_eq_true, Bool.true_and, decide_eq_true_eq, add_zero] at hver
   have hsub1 : τ • bp.g₂ - z • bp.g₂ = (τ - z) • bp.g₂ := (sub_smul τ z bp.g₂).symm
@@ -200,7 +197,7 @@ theorem kzgPos_false_witness_solves_qSDH [DecidableEq GT]
 
 end RegimeAKZG
 
-/-! ## 2. Regime C: Stateless zkSNARK Verifier Bridge -/
+/-! ## Private-proof, public-witness, and relative-time verifiers -/
 
 section RegimeCSnarkBridge
 
@@ -209,10 +206,9 @@ variable {F G₁ G₂ GT SnarkProof : Type} [Field F]
   [AddCommGroup G₂] [Module F G₂]
   [AddCommGroup GT] [Module F GT]
 
-/-- **Stateless zkSNARK Verifier Bridge (Regime C)**:
-Given an arbitrary succinct proof verifier `snarkVerify` for polynomial witness claims
-`(a2, a1, a0, y, expected)`, checks `π` without receiving any `ServerBlob`, `Policy`, or `Secret`,
-and deterministically emits a 1-element BLS `SignedAttestation` under `skZk` iff accepted. -/
+/-- Verifier attestation on a private-proof literal. For the given coefficients, statement, and
+polarity, the verifier signs that literal exactly when `snarkVerify` accepts the supplied proof. -/
+-- ANCHOR: statelessSnarkBridge
 def statelessSnarkBridge (hashToG₁ : SignedLit → G₁) (skZk : F)
     (snarkVerify : Nat → Nat → Nat → Nat → Bool → SnarkProof → Bool)
     (a2 a1 a0 y : Nat) (expected : Bool) (π : SnarkProof) :
@@ -222,10 +218,12 @@ def statelessSnarkBridge (hashToG₁ : SignedLit → G₁) (skZk : F)
     some (SignedAttestation.ofBls lit (BilinearPairing.blsSign hashToG₁ skZk lit))
   else
     none
+-- ANCHOR_END: statelessSnarkBridge
 
-/-- **Regime C Completeness**: Every valid SNARK proof `π` (`snarkVerify ... = true`) produces an
-attestation accepted by `verifyLinearWitness` under `pkZk = bp.blsPubKey skZk` that unlocks any
-encrypted leaf share for `(.snark a2 a1 a0 y, expected)`. -/
+/-- If the supplied verifier accepts the proof for this statement and polarity, the bridge signs
+the claimed literal. Its attestation verifies and recovers any share encrypted for the literal
+under the bridge public key. -/
+-- ANCHOR: statelessSnarkBridge_complete
 theorem statelessSnarkBridge_complete [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
     (skZk : F) (snarkVerify : Nat → Nat → Nat → Nat → Bool → SnarkProof → Bool)
@@ -239,7 +237,9 @@ theorem statelessSnarkBridge_complete [DecidableEq GT]
       att.lit = lit ∧
       bp.verifyLinearWitness stmt att.witness = true ∧
       BonehFranklin.linDecrypt bp hashGTToF att.witness
-        (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share := by
+        (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share
+-- ANCHOR_END: statelessSnarkBridge_complete
+    := by
   intro lit stmt
   refine ⟨SignedAttestation.ofBls lit (BilinearPairing.blsSign hashToG₁ skZk lit), ?_, rfl, ?_, ?_⟩
   · simp [statelessSnarkBridge, lit, hsnark]
@@ -249,28 +249,27 @@ theorem statelessSnarkBridge_complete [DecidableEq GT]
     simp only [SignedAttestation.ofBls, stmt, bp.verifyLinearWitness_blsLinearStmt]
     exact bp.blsVerify_blsSign hashToG₁ skZk lit
 
-/-- **Regime C Gatekeeper Soundness**: `statelessSnarkBridge` emits `some att` *only if*
-`snarkVerify a2 a1 a0 y expected π = true`. Combined with `blsSingleForgery_eq_cdh`, an
-adversary cannot obtain a valid `.snark` witness without either supplying an accepting SNARK proof
-or breaking CDH under `pkZk`. -/
+/-- Whenever the bridge returns an attestation, the supplied verifier accepted the submitted
+proof, and the attested literal has exactly the submitted statement and polarity. -/
+-- ANCHOR: statelessSnarkBridge_sound
 theorem statelessSnarkBridge_sound (hashToG₁ : SignedLit → G₁) (skZk : F)
     (snarkVerify : Nat → Nat → Nat → Nat → Bool → SnarkProof → Bool)
     {a2 a1 a0 y : Nat} {expected : Bool} {π : SnarkProof}
     {att : SignedAttestation G₁}
     (h : statelessSnarkBridge hashToG₁ skZk snarkVerify a2 a1 a0 y expected π = some att) :
     snarkVerify a2 a1 a0 y expected π = true ∧
-      att.lit = { atom := .snark a2 a1 a0 y, expected := expected } := by
+      att.lit = { atom := .snark a2 a1 a0 y, expected := expected }
+-- ANCHOR_END: statelessSnarkBridge_sound
+    := by
   unfold statelessSnarkBridge at h
   split_ifs at h with hs
   simp only [Option.some.injEq] at h
   subst h
   exact ⟨hs, rfl⟩
 
-/-- **Public-Witness Stateless Evaluator Bridge (`pubWitness`)**:
-When `w : Witness` is publicly revealed, the stateless bridge directly evaluates ANY computable
-predicate `evalPred kind target w : Bool` (hash preimages, higher-degree inequalities,
-factorization, Collatz loops, etc.) without zero-knowledge circuit degree limits, and emits a
-1-element BLS attestation iff `evalPred kind target w = true`. -/
+/-- Verifier attestation on a positive public-witness literal. The verifier signs the literal
+exactly when its predicate accepts the revealed witness for this predicate kind and target. -/
+-- ANCHOR: statelessPubWitnessBridge
 def statelessPubWitnessBridge {Witness : Type} (hashToG₁ : SignedLit → G₁) (skPub : F)
     (evalPred : PubPredKind → Nat → Witness → Bool)
     (kind : PubPredKind) (target : Nat) (w : Witness) :
@@ -280,10 +279,12 @@ def statelessPubWitnessBridge {Witness : Type} (hashToG₁ : SignedLit → G₁)
     some (SignedAttestation.ofBls lit (BilinearPairing.blsSign hashToG₁ skPub lit))
   else
     none
+-- ANCHOR_END: statelessPubWitnessBridge
 
-/-- **Public-Witness Bridge Completeness & Soundness**: `statelessPubWitnessBridge` outputs an
-accepting attestation unlocking the leaf share iff the revealed `w` satisfies
-`evalPred kind target w = true`. -/
+/-- A revealed witness satisfying the supplied predicate yields an attestation that verifies
+and recovers every share encrypted for the positive literal. Conversely, every attestation
+returned by the bridge names that literal, and the predicate accepted the witness. -/
+-- ANCHOR: statelessPubWitnessBridge_spec
 theorem statelessPubWitnessBridge_spec [DecidableEq GT] {Witness : Type}
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
     (skPub : F) (evalPred : PubPredKind → Nat → Witness → Bool)
@@ -298,7 +299,9 @@ theorem statelessPubWitnessBridge_spec [DecidableEq GT] {Witness : Type}
           (BonehFranklin.linEncryptDet bp hashGTToF stmt share r) = share) ∧
     (∀ att,
       statelessPubWitnessBridge hashToG₁ skPub evalPred kind target w = some att →
-      evalPred kind target w = true ∧ att.lit = lit) := by
+      evalPred kind target w = true ∧ att.lit = lit)
+-- ANCHOR_END: statelessPubWitnessBridge_spec
+    := by
   intro lit stmt
   constructor
   · intro heval
@@ -316,12 +319,10 @@ theorem statelessPubWitnessBridge_spec [DecidableEq GT] {Witness : Type}
     subst h
     exact ⟨heval, rfl⟩
 
-/-- **Stateless Relative-Time Verifier Bridge (`rel_time_verifier`)**:
-Takes an append-only Timestamp Log inclusion receipt `τLog` attesting that `anchorLit` was
-verified on the ledger at round `r0` (under `pkLog`), together with an oblivious beacon round
-signature `σBeacon` for `r1` (under `pkBeacon`), checks both pairing equations and
-`r0 + delta ≤ r1`, and emits a 1-element BLS attestation unlocking
-`{ atom := .after anchorLit.atom delta, expected := anchorLit.expected }`. -/
+/-- Verifier attestation on an anchor literal shifted by a delay. The verifier checks the log
+receipt on the literal at round `r0`, the beacon signature at round `r1`, and `r0 + delta ≤ r1`.
+On success it signs the shifted literal with the anchor’s polarity. -/
+-- ANCHOR: statelessAfterBridge
 def statelessAfterBridge [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁)
     (hashLog : SignedLit → Nat → G₁) (skRel : F)
@@ -338,11 +339,13 @@ def statelessAfterBridge [DecidableEq GT]
     some (SignedAttestation.ofBls lit (BilinearPairing.blsSign hashToG₁ skRel lit))
   else
     none
+-- ANCHOR_END: statelessAfterBridge
 
-/-- **Relative-Time Bridge Completeness & Soundness**: `statelessAfterBridge` outputs an
-accepting attestation unlocking the shifted leaf share iff the inclusion receipt for `anchorLit`
-at `r0` is valid under `pkLog`, the oblivious beacon signature at `r1` is valid under `pkBeacon`,
-and `r0 + delta ≤ r1`. -/
+/-- Honest log and beacon signatures for rounds `r0` and `r1` yield a verifying attestation
+that decrypts the shifted leaf whenever `r0 + delta ≤ r1`. For arbitrary submitted signatures,
+every attestation returned by the bridge implies both verification equations, the elapsed-time
+inequality, and the stated literal and polarity. -/
+-- ANCHOR: statelessAfterBridge_spec
 theorem statelessAfterBridge_spec [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
     (hashLog : SignedLit → Nat → G₁) (skRel skLog skBeacon : F)
@@ -366,7 +369,9 @@ theorem statelessAfterBridge_spec [DecidableEq GT]
         bp.pair τLog bp.g₂ = bp.pair (hashLog anchorLit r0) pkL ∧
         bp.blsVerify hashToG₁ pkB { atom := .time r1, expected := true } σBeacon = true ∧
         r0 + delta ≤ r1 ∧
-        att.lit = lit) := by
+        att.lit = lit)
+-- ANCHOR_END: statelessAfterBridge_spec
+    := by
   intro lit stmt pkL pkB τL σB
   constructor
   · intro hel
@@ -391,7 +396,7 @@ theorem statelessAfterBridge_spec [DecidableEq GT]
 
 end RegimeCSnarkBridge
 
-/-! ## 3. Unified Hybrid Statement Resolver Across All Condition Classes -/
+/-! ## Resolving literals to public pairing statements -/
 
 section HybridResolver
 
@@ -400,8 +405,9 @@ variable {F G₁ G₂ GT : Type} [Field F]
   [AddCommGroup G₂] [Module F G₂]
   [AddCommGroup GT] [Module F GT]
 
-/-- Resolve any `SignedLit` across all `ConDiS` classes into its public
-`LinearPairingStmt`. -/
+/-- Public pairing statement for a signed literal. A commitment literal uses the evaluation or
+disequality statement of its named commitment. Each other literal uses its authority’s BLS
+public key. A missing commitment or key yields `none`. -/
 def hybridStmtResolver (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : SignedLit → G₁)
     (lookupOraclePk : OracleId → Option G₂)
