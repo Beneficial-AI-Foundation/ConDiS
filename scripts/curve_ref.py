@@ -87,7 +87,7 @@ def hash_to_curve(seed):
     return gen()
 
 G = gen()
-H = hash_to_curve(b'VeriDisclose.PedersenH.v1|')
+H = hash_to_curve(b'ConDiS.PedersenH.v1|')
 
 def to_bytes(P):
     if P is INF: return b'\x00'
@@ -107,7 +107,7 @@ def poly(a2, a1, a0, w): return (a2 * w * w + a1 * w + a0) % q
 def statement(a2, a1, a0, w): return mul(poly(a2, a1, a0, w), G)
 
 def challenge(a2, a1, a0, Y, C, A1, A2):
-    tr = ('VeriDisclose.FS.PolyWitness.v3|%d|%d|%d|' % (a2, a1, a0)).encode() + \
+    tr = ('ConDiS.FS.PolyWitness.v3|%d|%d|%d|' % (a2, a1, a0)).encode() + \
          to_bytes(Y) + to_bytes(C) + to_bytes(A1) + to_bytes(A2)
     return int.from_bytes(mgf1(tr, 48), 'big') % q
 def prove(a2, a1, a0, Y, w, r, kw, kr, ka):

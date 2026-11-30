@@ -177,10 +177,10 @@ def main : IO Unit := do
         "1191f4ed3e9968e7a4b45955ce6c6026ba4afbc80e4a3ede66a9c9d5a5adce7ac8e2ba2a3a6e6be1" ++
         "9829a9fb751a8275cf169b" &&
       bytesToHex pedersenH.toBytes ==
-        "0100028b1ff3d42dd4ae6999f46cd39631abe63141a1f18612751f3252fc1b8cfbf603e3b9cfb4f5" ++
-        "cf8fe89a76c94ece85fd2b6f66e641ddd7fe05c724b60b9f1a5100c42dbc30a2aee006e991b5b2cc" ++
-        "2f0cc82d45183ee8531335257acc12f7355107846bb508a3e8380f1e12671febdf12e08065e651f6" ++
-        "d1c906aeb3b3974d7ac95a" &&
+        "0100655348450e2d0340c3361d9805203b8ccca52df836aa192ae04ac297654b70bc53a9b3fc827d" ++
+        "c46be662f42592b1157a64cf3d5e9c166b21c26a46b361699077008e09b519f3a559e19776f3bae6" ++
+        "87acb3a08807473f133397bc2bf23b904f0ae0396c2529081eaaf7d12e3569dfeb1cff6df3ac4a22" ++
+        "7b8a9884cd91f7547d0f6f" &&
       bytesToHex recPoint.toBytes ==
         "0100a6f41efa30480be393547f5db619f9a97d91d9c683bec9cd8ca0dc7c43b1102243f0468a1b1b" ++
         "dfc048c919a2c0a14a66803b699b3b4fbae9bac3b149cca35c7e00b982f3d46c8f3cc0341f59fec9" ++
@@ -221,13 +221,13 @@ def main : IO Unit := do
         "190ee9d066d16125b86eb66e45748a8128c454c1f4eb5960a7f9638503da67c13ccccc20ef193b1d" ++
         "3754e0e1b9075beab8d840" &&
       bytesToHex pf.commW.toBytes ==
-        "010050d6bad45ca0437fd88ca5e11adfbff23687993f6868c4fb5cb05d51a079a088fd26721c52a3" ++
-        "81195c09ed0f73b6d5b9ce82a6f7da6972fd12076b0ad5e60bb8001a78adda6d91898ce5700c65c9" ++
-        "6615a6d50d3ea3668fde4a3615af670e0d3b8f11095b9c2ee3a85a546d10de94d19d804dafe31f42" ++
-        "3d83481dcd87bc7459295e" &&
-      pf.zW == 28458149780581086744371938206485707023164495802100167800441457771436540467763 &&
-      pf.zR == 46916238630711540208863801994665409713443805639906048270489266615528611923537 &&
-      pf.zAlpha == 57248997820526951053886749115348564305115747395735443634632423144230707980360 &&
+        "01001aaec57f61efef282d8b31d2bc629a25fefdd4eae960c0514e77a99800f14ffef6c8e5110aa6" ++
+        "0ab2a7a861ce8489448fb208770778f723861df091ed29235d7600c586a8054dcd6c7c9dd8d004de" ++
+        "c265009046347ec9b3a829b3a6fecd131ffb1e67b93de710c1c678d92fe60c262990cce75ca99f4e" ++
+        "f0764e48f2f082495e279c" &&
+      pf.zW == 30748589196762399499545216076277308208032746201778082463474204203484609851982 &&
+      pf.zR == 2979800408306723812736144852804316936831353513173197926365436927421180121358 &&
+      pf.zAlpha == 9581370035100470499236989986714360031983416663663996261353083845337032880652 &&
       zkStatementNat 1 97 1337 w0 == yN &&
       execVerifyR1csNizk 1 97 1337 yN pf &&
       execVerifyR1csNizk 1 97 1337 yN pfIO &&
@@ -399,13 +399,16 @@ def main : IO Unit := do
       (htmlLedger.splitOn "Policy Tree · Oracle + Proof Gate").length ≥ 2)
 
   -- 8. Realistic Public Proof Predicates & On-the-Fly Template Editing on `Lock Secret`
+  -- 321 is the 3-digit tag of 42 under the prefix `ConDiS.PubWitness.Hash|`, computed outside Lean
+  -- (Python `hashlib`); the same search there finds answers to puzzle #7 (the first is 436).
   let hTag42 := sha256TagMod1000 42
   let powSols := solvePubWitnessBounded .powNonce 7
-  assertCond "Public Proof evaluates Factor(2021), SHA256(343), DiscreteLog(48694), and PoW(#7)"
-    (hTag42 == 343 &&
+  assertCond "Public Proof evaluates Factor(2021), SHA256(321), DiscreteLog(48694), and PoW(#7)"
+    (hTag42 == 321 &&
       evalPubWitnessPred .factor 2021 43 &&
       !evalPubWitnessPred .factor 2021 2021 &&
-      evalPubWitnessPred .hashMod 343 42 &&
+      evalPubWitnessPred .hashMod 321 42 &&
+      powSols.head? == some 436 &&
       evalPubWitnessPred .discreteLog 48694 19 &&
       !powSols.isEmpty &&
       execIsPubWitnessUnsatisfiable .factor 97 &&

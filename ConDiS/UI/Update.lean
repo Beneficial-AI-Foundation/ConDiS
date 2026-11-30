@@ -167,7 +167,7 @@ def defaultTimeLeaf : CanvasNode :=
 def defaultSnarkLeaf : CanvasNode :=
   .leaf defaultZkAtom
 
-/-- Default `Public Proof` leaf (`HTLC Preimage SHA256≡343`). -/
+/-- Default `Public Proof` leaf (the starter claim code, `defaultPwAtom`). -/
 def defaultPubWitnessLeaf : CanvasNode :=
   .leaf defaultPwAtom
 
@@ -886,7 +886,7 @@ def nextZkEntry (s : EditorState) (rawTitle : String) (a2 a1 a0 : Nat) :
   let a1q := a1 % ss512Q
   let a0q := a0 % ss512Q
   if a2q == 0 && a1q == 0 && a0q == 0 then
-    let h := Sha256.sha256 s!"VeriDisclose.ZKConstraint|{nextIdx}:{cleanTitle}".toUTF8
+    let h := Sha256.sha256 s!"ConDiS.ZKConstraint|{nextIdx}:{cleanTitle}".toUTF8
     (cleanTitle, (h[0]!.toNat % 7) + 1, (h[1]!.toNat % 97) + 3,
       ((h[2]!.toNat * 256 + h[3]!.toNat) % 9000) + 101)
   else

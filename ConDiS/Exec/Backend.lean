@@ -412,7 +412,7 @@ def serializeEventAtom : EventAtom → ByteArray
 so distinct regimes never alias. -/
 def serializeSignedLit (l : SignedLit) : ByteArray :=
   let polStr := if l.expected then "|1".toUTF8 else "|0".toUTF8
-  "VeriDisclose.Lit.v6|".toUTF8 ++ serializeEventAtom l.atom ++ polStr
+  "ConDiS.Lit.v6|".toUTF8 ++ serializeEventAtom l.atom ++ polStr
 
 /-- Deterministic try-and-increment hash-to-curve `H₁ : ByteArray → E(𝔽_p)[q]`. -/
 def hashLitToCurveLoop (seed : ByteArray) : Nat → CurvePoint
@@ -433,25 +433,25 @@ def hashLitToCurveLoop (seed : ByteArray) : Nat → CurvePoint
 
 /-- Hash a `SignedLit` into the order-`q` subgroup `G₁ = E(𝔽_p)[q]`. -/
 def hashToG1 (l : SignedLit) : CurvePoint :=
-  hashLitToCurveLoop ("VeriDisclose.H1|".toUTF8 ++ serializeSignedLit l) 64
+  hashLitToCurveLoop ("ConDiS.H1|".toUTF8 ++ serializeSignedLit l) 64
 
 /-- Independent nothing-up-my-sleeve Pedersen blinding generator `H ∈ E(𝔽_p)[q]` (unknown dlog). -/
 def pedersenH : CurvePoint :=
-  hashLitToCurveLoop "VeriDisclose.PedersenH.v1|".toUTF8 64
+  hashLitToCurveLoop "ConDiS.PedersenH.v1|".toUTF8 64
 
 /-- Hash a pairing target element `z ∈ 𝔽_{p²}` into a scalar in `0 .. ss512Q - 1`. -/
 def hashGTToScalar (z : Fp2) : Nat :=
-  let digest := Sha256.mgf1 ("VeriDisclose.H2|".toUTF8 ++ z.toBytes) 48
+  let digest := Sha256.mgf1 ("ConDiS.H2|".toUTF8 ++ z.toBytes) 48
   bytesToNatBE digest % ss512Q
 
 /-- Derive a 32-byte symmetric encryption key and 32-byte MAC key from root scalar `k₀`. -/
 def deriveSymKeys (k0 : Nat) : ByteArray × ByteArray :=
-  let material := Sha256.mgf1 ("VeriDisclose.KDF|".toUTF8 ++ natToBytesBE (k0 % ss512Q) 32) 64
+  let material := Sha256.mgf1 ("ConDiS.KDF|".toUTF8 ++ natToBytesBE (k0 % ss512Q) 32) 64
   (material.extract 0 32, material.extract 32 64)
 
-/-- Compute 32-byte binding commitment `HMAC-SHA256(opening, "VeriDisclose.Commit|" || secret)`. -/
+/-- Compute 32-byte binding commitment `HMAC-SHA256(opening, "ConDiS.Commit.v1|" || secret)`. -/
 def commitSecret (secret opening : ByteArray) : ByteArray :=
-  Sha256.hmacSha256 opening ("VeriDisclose.Commit.v1|".toUTF8 ++ secret)
+  Sha256.hmacSha256 opening ("ConDiS.Commit.v1|".toUTF8 ++ secret)
 
 /-- Authenticated payload ciphertext (`MGF1-SHA256` stream XOR + `HMAC-SHA256` tag). -/
 structure ExecPayloadCt where
@@ -465,18 +465,18 @@ structure ExecPayloadCt where
 def encryptPayload (k0 : Nat) (secret opening : ByteArray) : ExecPayloadCt :=
   let (encKey, macKey) := deriveSymKeys k0
   let plain := Sha256.u32be secret.size.toUInt32 ++ secret ++ opening
-  let stream := Sha256.mgf1 ("VeriDisclose.Stream|".toUTF8 ++ encKey) plain.size
+  let stream := Sha256.mgf1 ("ConDiS.Stream|".toUTF8 ++ encKey) plain.size
   let ct := xorBytes plain stream
-  let tag := Sha256.hmacSha256 macKey ("VeriDisclose.MAC|".toUTF8 ++ ct)
+  let tag := Sha256.hmacSha256 macKey ("ConDiS.MAC|".toUTF8 ++ ct)
   { ciphertext := ct, macTag := tag }
 
 /-- Verify MAC tag and decrypt `(secret, opening)` under `k₀`. -/
 def decryptPayload (k0 : Nat) (payload : ExecPayloadCt) : Option (ByteArray × ByteArray) := do
   let (encKey, macKey) := deriveSymKeys k0
-  let expectedTag := Sha256.hmacSha256 macKey ("VeriDisclose.MAC|".toUTF8 ++ payload.ciphertext)
+  let expectedTag := Sha256.hmacSha256 macKey ("ConDiS.MAC|".toUTF8 ++ payload.ciphertext)
   guard (expectedTag == payload.macTag)
   guard (payload.ciphertext.size ≥ 36)
-  let stream := Sha256.mgf1 ("VeriDisclose.Stream|".toUTF8 ++ encKey) payload.ciphertext.size
+  let stream := Sha256.mgf1 ("ConDiS.Stream|".toUTF8 ++ encKey) payload.ciphertext.size
   let plain := xorBytes payload.ciphertext stream
   let secLen :=
     (plain[0]!.toNat * 16777216) + (plain[1]!.toNat * 65536) +
@@ -657,7 +657,7 @@ def mkKzgCatalogFromPowers (powers : List CurvePoint)
 
 /-- Deterministic public KZG SRS and blinded `Commitment` catalog, discarding `τ`. -/
 def defaultKzgRegistry : ExecKzgPublicParams × List ExecKzgEntry :=
-  let digest := Sha256.mgf1 "VeriDisclose.DemoKzgCeremony.v2".toUTF8 48
+  let digest := Sha256.mgf1 "ConDiS.DemoKzgCeremony.v2".toUTF8 48
   let tau := 5 + (bytesToNatBE digest % (ss512Q - 6))
   let tauG := CurvePoint.smulQ tau ss512Gen
   let powers := mkKzgG1Powers tau 7 ss512Gen
@@ -666,7 +666,7 @@ def defaultKzgRegistry : ExecKzgPublicParams × List ExecKzgEntry :=
     srsG2 := tauG
   }
   let bSeed := fun tag ↦
-    bytesToNatBE (Sha256.mgf1 ("VeriDisclose.KzgBlind|" ++ tag).toUTF8 48) % ss512Q
+    bytesToNatBE (Sha256.mgf1 ("ConDiS.KzgBlind|" ++ tag).toUTF8 48) % ss512Q
   (srs, mkKzgCatalogFromPowers powers 1 42 250 742 2
     (bSeed "trial") (bSeed "exam") (bSeed "offer") (bSeed "draw") (bSeed "audit"))
 
@@ -751,7 +751,7 @@ over the domain string, the coefficients in decimal, and the serializations of `
 and `A₂`. Callers pass coefficients below `q`. -/
 def r1csFiatShamirChallenge (a2 a1 a0 : Nat) (Y commW ann1 ann2 : CurvePoint) : Nat :=
   let tr :=
-    s!"VeriDisclose.FS.PolyWitness.v3|{a2}|{a1}|{a0}|".toUTF8 ++
+    s!"ConDiS.FS.PolyWitness.v3|{a2}|{a1}|{a0}|".toUTF8 ++
       Y.toBytes ++ commW.toBytes ++ ann1.toBytes ++ ann2.toBytes
   bytesToNatBE (Sha256.mgf1 tr 48) % ss512Q
 
@@ -852,17 +852,17 @@ def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
 
 /-! ## Public-Witness Cryptographic Predicates (Factoring, SHA-256 Preimage, Discrete Log, PoW) -/
 
-/-- 3-digit SHA-256 hashlock tag `SHA256("VeriDisclose.PubWitness.Hash|" || w) mod 1000`. -/
+/-- 3-digit SHA-256 hashlock tag `SHA256("ConDiS.PubWitness.Hash|" || w) mod 1000`. -/
 def sha256TagMod1000 (w : Nat) : Nat :=
-  let h := Sha256.sha256 ("VeriDisclose.PubWitness.Hash|" ++ toString w).toUTF8
+  let h := Sha256.sha256 ("ConDiS.PubWitness.Hash|" ++ toString w).toUTF8
   ((h[0]!.toNat * 65536) + (h[1]!.toNat * 256) + (h[2]!.toNat)) % 1000
 
-/-- Check `≥ 9` leading zero bits on `SHA256("VeriDisclose.PubWitness.PoW|" || challenge || ":" || w)`
+/-- Check `≥ 9` leading zero bits on `SHA256("ConDiS.PubWitness.PoW|" || challenge || ":" || w)`
 (`challenge == 0` is reserved as an unsatisfiable sentinel for negative-proof testing). -/
 def verifyPowNonce9Bits (challenge w : Nat) : Bool :=
   if challenge == 0 then false
   else
-    let h := Sha256.sha256 s!"VeriDisclose.PubWitness.PoW|{challenge}:{w}".toUTF8
+    let h := Sha256.sha256 s!"ConDiS.PubWitness.PoW|{challenge}:{w}".toUTF8
     h[0]!.toNat == 0 && h[1]!.toNat < 128
 
 /-! ### Claim codes (`PubPredKind.hashLock`)
@@ -965,7 +965,7 @@ structure ExecOracleKey where
 /-- Derive a deterministic simulated external entity keypair (`sk ∈ 1 .. q - 1` per IETF BLS
 KeyGen; never used for client deposit randomness). -/
 def mkDemoOracle (id displayName : String) : ExecOracleKey :=
-  let digest := Sha256.mgf1 ("VeriDisclose.DemoOracleKey|" ++ id).toUTF8 48
+  let digest := Sha256.mgf1 ("ConDiS.DemoOracleKey|" ++ id).toUTF8 48
   let sk := 1 + (bytesToNatBE digest % (ss512Q - 1))
   { id := id
     displayName := displayName
@@ -1052,8 +1052,8 @@ def execBeaconSignRound (oracles : List ExecOracleKey) (r : Nat) : Option ExecAt
 Timestamp / Inclusion Receipts `τ_log = sk_log • H₁(lit, r₀)`. -/
 def hashInclusionReceiptToG1 (lit : SignedLit) (r0 : Nat) : CurvePoint :=
   let litBytes := serializeSignedLit lit
-  let msg := s!"VeriDisclose.InclusionLog.v2|{r0}|{litBytes.size}:".toUTF8 ++ litBytes
-  hashLitToCurveLoop ("VeriDisclose.H1|".toUTF8 ++ msg) 64
+  let msg := s!"ConDiS.InclusionLog.v2|{r0}|{litBytes.size}:".toUTF8 ++ litBytes
+  hashLitToCurveLoop ("ConDiS.H1|".toUTF8 ++ msg) 64
 
 /-- Append-only Ledger Inclusion Receipt `(lit, r₀, sig)` issued when a valid witness for `lit`
 is verified and published on the bulletin at beacon round `r₀` (prevents backdating across ALL
