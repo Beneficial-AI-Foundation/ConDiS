@@ -57,7 +57,7 @@ def mkInitialStudioStateIO : IO EditorState := do
   return initialEditorState.update (.resetWorld kp ke now)
 
 /-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Proofs Chain`,
-`Public Proofs Chain`, and `Relative Time` in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
+`Public Proofs Chain`, and a Time gate in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
 def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let pOffer : Policy := .atom (.kzg "offer" 0 250)
   let pRecov : Policy := .atom defaultZkAtom
@@ -118,7 +118,7 @@ yet. Locking then would fill in an authority, entry, waiting time, or comparison
 chose. -/
 def unsetConditionNotice? (st : EditorState) : Option String :=
   match st.canvas.collectAfterPaths.find? (fun (aPath, _, _) ↦ !st.selectedFeedPaths.contains aPath) with
-  | some _ => some "Enter the waiting time for Relative Time before locking."
+  | some _ => some "Enter the waiting time for the Time gate before locking."
   | none =>
       st.canvas.collectLeafPaths.findSome? fun (p, a) ↦
         match a with
@@ -376,6 +376,12 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
               let pid := (j.getObjValAs? String "polyId").toOption.getD "trial"
               let z := (j.getObjValAs? Nat "z").toOption.getD 0
               return curState.update (.switchLeafFeed path (.kzg pid z 0) true)
+      | "clearLeafChoice" =>
+          -- The chain entry a condition uses, clicked a second time: the condition stays and is
+          -- unchosen again (its typed value, if any, is cleared too).
+          match curState.canvas.nodeAt? path with
+          | some (.leaf atom) => return curState.update (.switchLeafFeed path atom false)
+          | _ => return curState
       | "usePolicyToLock" =>
           return curState.update .usePolicyToLock
       | "selectNode" =>

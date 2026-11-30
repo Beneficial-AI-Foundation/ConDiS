@@ -68,6 +68,15 @@ def mathParts (publicHtml witnessHtml : String) : String :=
   s!"<span class=\"math-part\"><b>Public:</b> {publicHtml}</span>" ++
     s!"<span class=\"math-part\"><b>Witness:</b> {witnessHtml}</span>"
 
+/-- `a₂·v² + a₁·v + a₀` with the variable written as a word, as in
+`witness² + 97·witness + 1337`: a coefficient 0 leaves its term out, 1 is not written, and any
+other number is joined to the word by `·`. -/
+def formatQuadPolyWord (v : String) (a2 a1 a0 : Nat) : String :=
+  let t2 := if a2 == 0 then [] else if a2 == 1 then [s!"{v}²"] else [s!"{a2}·{v}²"]
+  let t1 := if a1 == 0 then [] else if a1 == 1 then [v] else [s!"{a1}·{v}"]
+  let t0 := if a0 == 0 && !(t2.isEmpty && t1.isEmpty) then [] else [toString a0]
+  String.intercalate " + " (t2 ++ t1 ++ t0)
+
 /-- Exact statement of a `Private Proof` for the math view, as HTML: the public point, and the
 witness, which is never published. Rows show a short label of the point; `full` (Details) prints
 both coordinates. The coordinates are read off the number by arithmetic: the point is never
@@ -75,32 +84,34 @@ decoded here. -/
 def zkMathText (a2 a1 a0 y : Nat) (full : Bool := false) : String :=
   let coord := fun (c : Nat) ↦ "0x" ++ bytesToHex (natToBytesBE (c % (1 <<< 520)) 65)
   let pointHtml :=
-    if full then s!"the point Y = (x, y) with x = {coord (y >>> 520)} and y = {coord y}"
-    else s!"the point Y = <span style=\"white-space:nowrap;\">{zkPointShort y}</span>"
+    if full then s!"the point with x = {coord (y >>> 520)} and y = {coord y}"
+    else s!"the point <span style=\"white-space:nowrap;\">{zkPointShort y}</span>"
   mathParts pointHtml
-    (s!"the number w made from the private code, with " ++
-      s!"({escapeHtml (formatQuadPoly "w" a2 a1 a0)})·G = Y. It is never " ++
+    (s!"a number made from the private code, with " ++
+      s!"({escapeHtml (formatQuadPolyWord "witness" a2 a1 a0)})·G = point. It is never " ++
       "published: a zero-knowledge proof shows that its holder knows it.")
 
 /-- What is public about a `Public Proof` statement, for the math view (HTML). -/
 def pwPublicMath (k : PubPredKind) (t : Nat) : String :=
   match k with
-  | .hashLock => s!"the lock y = 0x{bytesToHex (natToBytesBE t 32)}"
-  | .factor => s!"the number N = {t}"
-  | .powNonce => s!"the puzzle number s = {t}"
-  | .hashMod => s!"the tag t = {t % 1000}"
-  | .discreteLog => s!"the value y = {t % 65537}"
+  | .hashLock => s!"the lock 0x{bytesToHex (natToBytesBE t 32)}"
+  | .factor => s!"the number {t}"
+  | .powNonce => s!"the puzzle number {t}"
+  | .hashMod => s!"the tag {t % 1000}"
+  | .discreteLog => s!"the value {t % 65537}"
 
 /-- The witness of a `Public Proof` statement, for the math view (HTML): what has to be
 published, and the check it must pass. -/
 def pwWitnessMath (k : PubPredKind) (t : Nat) : String :=
   match k with
-  | .hashLock => s!"a code (text) with SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = y"
-  | .factor => "a number w with 1 &lt; w &lt; N that divides N"
+  | .hashLock => s!"a code (text) with SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = lock"
+  | .factor => s!"a factor with 1 &lt; factor &lt; {t} that divides {t}"
   | .powNonce =>
-      s!"a number w ≤ 4096 with SHA-256(“{t}:” ‖ w) &lt; 2^247 (nine leading zero bits)"
-  | .hashMod => "a number w ≤ 2000 with SHA-256(w) mod 1000 = t"
-  | .discreteLog => "a number w ≤ 2000 with 5^w mod 65537 = y"
+      s!"a number with 1 ≤ number ≤ 4096 and SHA-256(“{t}:” ‖ number) &lt; 2^247 " ++
+        "(nine leading zero bits)"
+  | .hashMod => s!"a number with 1 ≤ number ≤ 2000 and SHA-256(number) mod 1000 = {t % 1000}"
+  | .discreteLog =>
+      s!"an exponent with 1 ≤ exponent ≤ 2000 and 5^exponent mod 65537 = {t % 65537}"
 
 /-- Exact statement of a `Public Proof` for the math view, as HTML: the public object, and the
 witness that meets the condition once it is published. -/
@@ -183,6 +194,8 @@ structure PickEntry where
   chosen : Bool
   clickJs : String
   tile : String
+  /-- Hover text of the entry's button (none when empty). -/
+  tip : String := ""
 
 /-- An entry as a button with its data tile on the rail beside it, as on the Ledger. `ends` are
 the classes that end the rail's line at this entry. -/
@@ -192,7 +205,8 @@ def pickItem (ends : String) (e : PickEntry) : String :=
     if e.status.isEmpty then ""
     else s!"<span class=\"chip chip-sm chip-ok\">✓ {escapeHtml e.status}</span>"
   let used := if e.chosen then "<span class=\"pick-used\">in use</span>" else ""
-  s!"<div class=\"chain-item\"><button type=\"button\" class=\"{cls}\" onclick=\"{e.clickJs}\"><span class=\"pick-name\"><span class=\"chain-idx mono\">#{e.num}</span><span class=\"entry-name\">{escapeHtml e.name}</span>{status}</span>{used}</button><div class=\"blob-rail{ends}\">{e.tile}</div></div>"
+  let tip := if e.tip.isEmpty then "" else s!" data-tip=\"{escapeHtml e.tip}\""
+  s!"<div class=\"chain-item\"><button type=\"button\" class=\"{cls}\"{tip} onclick=\"{e.clickJs}\"><span class=\"pick-name\"><span class=\"chain-idx mono\">#{e.num}</span><span class=\"entry-name\">{escapeHtml e.name}</span>{status}</span>{used}</button><div class=\"blob-rail{ends}\">{e.tile}</div></div>"
 
 /-- A run of entries; `firstEnd` / `lastEnd` say whether the rail's line stops at the run's ends. -/
 def pickItems (firstEnd lastEnd : Bool) (es : List PickEntry) : String :=
@@ -207,13 +221,17 @@ shows little by default: the entry the condition uses, or, while none is chosen,
 `Show … earlier`, then `Show fewer`); the page keeps that choice across refreshes because the
 folded part has an id, and picking an entry folds the chain again. `tone` colours the chosen entry
 by kind, `titleHtml` is the chain's name, `caption` says what the tiles are, `footHtml` holds the
-link that makes a new entry. -/
-def chainPicker (boxId tone titleHtml caption footHtml : String) (entries : List PickEntry) :
-    String :=
+link that makes a new entry. `unpickJs`, when given, is what clicking the entry in use does: the
+condition stops using it and is unchosen again. -/
+def chainPicker (boxId tone titleHtml caption footHtml : String) (entries : List PickEntry)
+    (unpickJs : String := "") : String :=
   let n := entries.length
   let allId := s!"{boxId}-all"
   let entries := entries.map fun e ↦
-    { e with clickJs := s!"var d=document.getElementById('{allId}');if(d)d.open=false;{e.clickJs}" }
+    let fold := s!"var d=document.getElementById('{allId}');if(d)d.open=false;"
+    if e.chosen && !unpickJs.isEmpty then
+      { e with clickJs := fold ++ unpickJs, tip := "In use. Click again to deselect it." }
+    else { e with clickJs := fold ++ e.clickJs }
   -- The folded part of the chain and the link that opens and closes it.
   let fold (label inner : String) : String × String :=
     (s!"<details id=\"{allId}\" class=\"pick-all\"><summary>Whole chain</summary><div class=\"chain-list\">{inner}</div></details>",
@@ -246,9 +264,9 @@ def newEntryLink (newBoxId text : String) : String :=
   s!"<button type=\"button\" class=\"link-btn\" onclick=\"var b=document.getElementById('{newBoxId}');if(b)b.open=!b.open;\">{text}</button>"
 
 /-- The Commitments Chain inside a `Commitment Match` box. `clickOf` gives the `onclick` that makes
-the condition use the commitment with that id. -/
-def commitChain (s : EditorState) (boxId newBoxId chosenPid : String) (clickOf : String → String) :
-    String :=
+the condition use the commitment with that id; `unpickJs`, what clicking the one in use does. -/
+def commitChain (s : EditorState) (boxId newBoxId chosenPid : String) (clickOf : String → String)
+    (unpickJs : String := "") : String :=
   let entries := (List.zipIdx s.kzgEntries).map fun (e, i) ↦
     let opened := s.bulletin.any fun a ↦
       match a.lit.atom with
@@ -261,11 +279,11 @@ def commitChain (s : EditorState) (boxId newBoxId chosenPid : String) (clickOf :
          "On this chain: the sealed commitment to the value. The pattern is drawn from its bytes."
          e.commitment.toBytes } : PickEntry)
   chainPicker boxId "pick-com" (ledgerChainTitle "Commitments Chain") "public data"
-    (newEntryLink newBoxId "+ New commitment") entries
+    (newEntryLink newBoxId "+ New commitment") entries unpickJs
 
 /-- The Private Proofs Chain inside a `Private Proof` box. -/
-def zkChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : String → String) :
-    String :=
+def zkChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : String → String)
+    (unpickJs : String := "") : String :=
   let entries := (List.zipIdx s.zkConstraints).map fun (t, i) ↦
     let state := blobStateOf s (.snark t.a2 t.a1 t.a0 t.sampleY)
     ({ num := i + 1, name := t.title
@@ -275,11 +293,11 @@ def zkChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : Stri
          "On this chain: the point made from the private code. The pattern is drawn from it."
          (zkBlobData t) } : PickEntry)
   chainPicker boxId "pick-zk" (ledgerChainTitle "Private Proofs Chain") "public data"
-    (newEntryLink newBoxId "+ New private code") entries
+    (newEntryLink newBoxId "+ New private code") entries unpickJs
 
 /-- The Public Proofs Chain inside a `Public Proof` box. -/
-def pwChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : String → String) :
-    String :=
+def pwChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : String → String)
+    (unpickJs : String := "") : String :=
   let entries := (List.zipIdx s.pubWitnessEntries).map fun (p, i) ↦
     let state := blobStateOf s (.pubWitness p.kind p.target)
     ({ num := i + 1, name := p.title
@@ -290,14 +308,14 @@ def pwChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : Stri
          "On this chain: the lock or the puzzle. The pattern is drawn from it."
          (pwBlobData p) } : PickEntry)
   chainPicker boxId "pick-pw" (ledgerChainTitle "Public Proofs Chain") "public data"
-    (newEntryLink newBoxId "+ New claim code") entries
+    (newEntryLink newBoxId "+ New claim code") entries unpickJs
 
 /-- The registered authorities inside a `Single Signature` box, drawn like a chain: each with its
 public key as the tile. Signatures themselves are asked for only once a secret is locked, so
 there is no chain of them to pick from yet. Choosing goes through the box's own (hidden) select
 `selectId`, so the page's existing handler does the work. -/
-def authChain (oracles : List ExecOracleKey) (boxId newBoxId chosenOid selectId : String) :
-    String :=
+def authChain (oracles : List ExecOracleKey) (boxId newBoxId chosenOid selectId : String)
+    (unpickJs : String := "") : String :=
   let entries := (List.zipIdx (signerOracles oracles)).map fun (o, i) ↦
     ({ num := i + 1, name := o.displayName, status := ""
        chosen := o.id == chosenOid
@@ -306,94 +324,19 @@ def authChain (oracles : List ExecOracleKey) (boxId newBoxId chosenOid selectId 
          "The authority's public key. The pattern is drawn from its bytes."
          o.pubKey.toBytes } : PickEntry)
   chainPicker boxId "pick-sig" "<span class=\"pick-title\">Authorities</span>" "public keys"
-    (newEntryLink newBoxId "+ New authority") entries
+    (newEntryLink newBoxId "+ New authority") entries unpickJs
 
-/-- The strip itself, the same in the plain view and in the math view. `hidden` picks the witness
-chip (struck-out eye, never published) over the default (open eye, published to meet the
-condition); `tone` is an extra class that gives the chip its kind's colour (`""`, `"pf-sig"`,
-`"pf-com"`); `mark` follows the witness's name (dots for a hidden one, `✓` once published, or the
-controls that compare it); `verb` says in a word or two how the witness relates to the public
-value; `chainHtml` is the chain the arrow leads into (see `chainPicker`). `mathHtml`, when not
-empty, is the exact statement: the math view adds it on a line under the strip and takes nothing
-away. `mark`, `chainHtml` and `mathHtml` are inserted as they are; the other texts are escaped
-here. -/
-def proofStrip (hidden : Bool) (tone mark witWord witTip verb relTip chainHtml mathHtml : String) :
-    String :=
-  let witCls := (if hidden then "pf-chip pf-hidden" else "pf-chip pf-shown") ++
-    (if tone.isEmpty then "" else " " ++ tone)
-  let icon := if hidden then eyeOffIcon else eyeIcon
-  let markHtml := if mark.isEmpty then "" else s!"<span class=\"pf-mark\">{mark}</span>"
-  let math := if mathHtml.isEmpty then "" else mathLine mathHtml
+/-- The body of a condition's box: the chain to pick from (`chainHtml`, see `chainPicker`), under
+an optional line of controls (`controlsHtml`; a commitment has one, for the value it must show). A
+box has no sentence of its own: the policy's sentence above the diagram says what must happen
+(`renderPolicyHeadProse`) and its formula states it exactly (`policyHeadFormula`), so a line here
+would only repeat them. Both arguments are inserted as they are. -/
+def conditionBody (controlsHtml chainHtml : String) : String :=
+  let ctl := if controlsHtml.isEmpty then "" else s!"<div class=\"pf-ctl\">{controlsHtml}</div>"
   s!"<div class=\"pf-strip pf-has-chain\">
-      <span class=\"{witCls}\" data-tip=\"{escapeHtml witTip}\">{icon}<span>{escapeHtml witWord}</span>{markHtml}</span>
-      <span class=\"pf-rel\" data-tip=\"{escapeHtml relTip}\">{escapeHtml verb}{stripArrow}</span>
+      {ctl}
       {chainHtml}
-    </div>{math}"
-
-/-- The words of a public proof's strip: the witness, the verb, its hover text, and the exact
-statement for the math line. A math line under a strip is one statement and nothing after it: the
-public value it names (`y`, `Y`, `pk₁`, a commitment) is the chain entry in use, whose bytes are
-on the Ledger and in Details. -/
-def pwStripWords (k : PubPredKind) (t : Nat) : String × String × String × String :=
-  match k with
-  | .hashLock =>
-      ("code", "hashes to", "The hash of the code must equal the lock",
-        s!"SHA-256(“{claimCodeDomain}” ‖ code) = y")
-  | .factor =>
-      ("factor", "divides", "The factor must divide the number",
-        s!"w divides {t}, 1 < w < {t}")
-  | .powNonce =>
-      ("number", "solves", "The number must pass the puzzle's hash test",
-        s!"SHA-256(“{t}:” ‖ w) < 2^247, w ≤ 4096")
-  | .hashMod =>
-      ("number", "solves", "The hash of the number must give the tag",
-        s!"SHA-256(w) mod 1000 = {t % 1000}, w ≤ 2000")
-  | .discreteLog =>
-      ("exponent", "solves", "Five raised to the exponent must give the value",
-        s!"5^w mod 65537 = {t % 65537}, w ≤ 2000")
-
-/-- Strip of a `Public Proof` condition, leading into `chainHtml` (the Public Proofs Chain). -/
-def pwStrip (revealed : List (EventAtom × Nat)) (chosen : Bool) (k : PubPredKind) (t : Nat)
-    (chainHtml : String) : String :=
-  if !chosen then
-    proofStrip false "" "" "code or answer"
-      "A code or an answer. Publishing it meets the condition."
-      "matches" "The published code or answer must match what was posted"
-      chainHtml "R(statement, w)"
-  else
-    let (witWord, verb, relTip, math) := pwStripWords k t
-    let met := revealed.any fun (a, _) ↦ a == .pubWitness k t
-    let witTip :=
-      if k == .hashLock then "The code. Publishing it meets the condition."
-      else "The answer. Publishing it meets the condition."
-    proofStrip false "" (if met then "✓" else "") witWord witTip verb relTip chainHtml
-      (escapeHtml math)
-
-/-- Strip of a `Private Proof` condition, leading into `chainHtml` (the Private Proofs Chain): the
-code stays hidden, only the point made from it is public. -/
-def zkStrip (chosen : Bool) (a2 a1 a0 : Nat) (chainHtml : String) : String :=
-  let witTip := "The private code. It is never published: its holder proves they know it."
-  let relTip := "The point is computed from the code and does not reveal it"
-  if !chosen then
-    proofStrip true "" "••••" "code" witTip "gives" relTip chainHtml "P(w)·G = Y"
-  else
-    proofStrip true "" "••••" "code" witTip "gives" relTip chainHtml
-      (escapeHtml s!"({formatQuadPoly "w" a2 a1 a0})·G = Y")
-
-/-- Strip of a `Single Signature` condition, leading into `chainHtml` (the authorities): the
-signature is published on the Signatures Chain and is checked with the authority's public key. -/
-def sigStrip (oracles : List ExecOracleKey) (oid chainHtml : String) : String :=
-  let witTip :=
-    "The authority's signature on the blob of this secret. It is published when the authority signs."
-  let relTip := "Anyone can check the signature with the authority's public key"
-  match (signerOracles oracles).find? (·.id == oid) with
-  | none =>
-      proofStrip false "pf-sig" "" "signature" witTip "checked with" relTip chainHtml
-        ("verify(pk, " ++ blobIcon ++ ", σ)")
-  | some o =>
-      let sym := oraclePkSymbol o.id
-      proofStrip false "pf-sig" "" "signature" witTip "checked with" relTip chainHtml
-        (escapeHtml s!"verify({sym}, " ++ blobIcon ++ ", σ)")
+    </div>"
 
 /-- Look up the human-friendly display name of a sealed KZG batch (`"audit"` → `"Sealed Audit Report"`). -/
 def recordDisplayName (entries : List ExecKzgEntry) (pid : String) : String :=
@@ -441,34 +384,41 @@ def formulaHtml (f : List FormulaTok) : String :=
       | .slot n => s!"<i class=\"fslot\">{escapeHtml n}</i>"
       | .blob => blobIcon) ""
 
-/-- The words of a commitment condition: `open(C)[i] = v`, "commitment `C`, once opened, shows `v`
-in position `i`". `C` is the commitment's name as its chain shows it; the position is left out
-when the commitment holds one value; a part not chosen yet (`pid` empty, `value` absent) is a
-named slot. `rel` is `" = "` or `" ≠ "`. -/
+/-- The binder that opens a condition in the policy formula: `∃name ∈ Ledger : `, "something
+called `name` is on the Ledger such that". `name` is a short word for what is posted to meet the
+condition (a signature, an opening, a proof, a code or an answer) and takes the colour of the
+condition's kind. -/
+def onLedger (kind name : String) : List FormulaTok :=
+  fText "∃" ++ fWord kind name ++ fText " ∈ Ledger : "
+
+/-- The words of a commitment condition: `∃opening ∈ Ledger : open(C, opening)[i] = v`, "an
+opening of commitment `C` is on the Ledger and shows `v` in position `i`". `C` is the commitment's
+name as its chain shows it; the position is left out when the commitment holds one value; a part
+not chosen yet (`pid` empty, `value` absent) is a named slot. `rel` is `" = "` or `" ≠ "`. -/
 def commitWords (entries : List ExecKzgEntry) (pid : String) (z : Nat) (value : Option Nat)
     (rel : String) : List FormulaTok :=
-  let op := fWord "commit" "open" ++ fText "("
   let rhs :=
     match value with
     | some y => fText (toString y)
     | none => fSlot "value"
-  if pid.isEmpty then op ++ fSlot "commitment" ++ fText s!"){rel}" ++ rhs
+  let lhs (name : List FormulaTok) (idx : String) : List FormulaTok :=
+    onLedger "commit" "opening" ++ fText "open(" ++ name ++ fText ", " ++
+      fWord "commit" "opening" ++ fText s!"){idx}{rel}"
+  if pid.isEmpty then lhs (fSlot "commitment") "" ++ rhs
   else
     let len := (entries.find? (·.id == pid)).map (fun e ↦ e.tableEntries.length) |>.getD 1
     let idx := if z == 0 && len ≤ 1 then "" else s!"[{z}]"
-    op ++ fText s!"{recordDisplayName entries pid}){idx}{rel}" ++ rhs
+    lhs (fText (recordDisplayName entries pid)) idx ++ rhs
 
-/-- Strip of a `Commitment Match` condition, leading into `chainHtml` (the Commitments Chain): the
-value shown when the commitment is opened, with the comparison it must pass (`controlsHtml`: the
-`=` / `≠` choice and the value field). The math line is the condition in the words of the policy
-formula (`commitWords`), so a row can be matched with its part of the formula above; the
-commitment's bytes and the kind of opening proof are on the Ledger and in Details. -/
-def commitStrip (entries : List ExecKzgEntry) (chosenPid : String) (z : Nat) (value : Option Nat)
-    (isNeg : Bool) (controlsHtml chainHtml : String) : String :=
-  let witTip := "The value shown when the commitment is opened. It must pass this comparison."
-  let relTip := "Opening the commitment shows its value and proves it is the committed one"
-  proofStrip false "pf-com" controlsHtml "value" witTip "opened from" relTip chainHtml
-    (formulaHtml (commitWords entries chosenPid z value (if isNeg then " ≠ " else " = ")))
+/-- Body of a `Commitment Match` box: the value the opened commitment must show, with its
+comparison (`controlsHtml`: the `=` / `≠` choice and the value field), above the Commitments Chain
+(`chainHtml`). The condition itself, `open(C, opening) = v`, is in the policy's formula above the
+diagram (`commitWords`); the commitment's bytes and the kind of opening proof are on the Ledger. -/
+def commitStrip (controlsHtml chainHtml : String) : String :=
+  let tip := "The value shown when the commitment is opened. It must pass this comparison."
+  conditionBody
+    s!"<span class=\"pf-chip pf-shown pf-com\" data-tip=\"{escapeHtml tip}\">{eyeIcon}<span>value</span><span class=\"pf-mark\">{controlsHtml}</span></span>"
+    chainHtml
 
 /-- Short human-readable commitment label (`"trial"` → `"Trial"`, `"exam"` → `"Contest"`,
 `"offer"` → `"Offer"`, `"draw"` → `"Ticket"`, `"audit"` → `"Audit"`, or custom name). -/
@@ -613,9 +563,9 @@ def renderSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
         | .notGate => ("NOT", "#7c3aed", 108, 82)
         | .afterGate d =>
             let lbl :=
-              if isTemplate then "AFTER a delay"
-              else if !hasFeed then "AFTER +?"
-              else s!"AFTER +{formatDuration d}"
+              if isTemplate then "TIME + a delay"
+              else if !hasFeed then "TIME +?"
+              else s!"TIME +{formatDuration d}"
             (lbl, "#4338ca", 128, 104)
         | .thresholdGate k => (s!"{k} of {cs.length}", "#b45309", 108, 82)
       let borderCol :=
@@ -805,7 +755,7 @@ def renderEvalSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntr
         | .andGate => ("AND", "#0f766e", 108, 58)
         | .orGate => ("OR", "#2563eb", 108, 58)
         | .notGate => ("NOT", "#7c3aed", 108, 58)
-        | .afterGate d => (s!"AFTER +{formatDuration d}", "#4338ca", 128, 78)
+        | .afterGate d => (s!"TIME +{formatDuration d}", "#4338ca", 128, 78)
         | .thresholdGate k => (s!"{k} of {cs.length}", "#b45309", 108, 58)
       let leftX := pn.cx - outerW / 2
       let badgeX := leftX + 8
@@ -904,7 +854,7 @@ def renderStructureToolbar (s : EditorState) : String :=
         | .gate .notGate _ =>
             s!"<button type=\"button\" class=\"btn btn-danger\" onclick=\"sendAction(\{kind:'deleteNode', path:'root'})\">Unwrap NOT</button>"
         | .gate (.afterGate _) _ =>
-            s!"<button type=\"button\" class=\"btn btn-danger\" onclick=\"sendAction(\{kind:'deleteNode', path:'root'})\">Unwrap AFTER</button>"
+            s!"<button type=\"button\" class=\"btn btn-danger\" onclick=\"sendAction(\{kind:'deleteNode', path:'root'})\">Unwrap Time</button>"
         | _ => ""
     match selected with
     | .gate kind cs =>
@@ -925,7 +875,7 @@ def renderStructureToolbar (s : EditorState) : String :=
                  <span class=\"pill pill-info mono\">{k} of {cs.length}</span>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'adjustThreshold', path:'{pathStr}', delta:1})\">+</button>"
           | .afterGate d =>
-              s!"<span class=\"pill pill-info mono\">AFTER +{formatDuration d}</span>
+              s!"<span class=\"pill pill-info mono\">TIME +{formatDuration d}</span>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:60})\">+1m</button>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:21600})\">+6h</button>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'after', delta:86400})\">+24h</button>"
@@ -937,20 +887,16 @@ def renderStructureToolbar (s : EditorState) : String :=
               s!"<span class=\"row-label\">Gate:</span>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'and'})\">AND</button>
                  <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'or'})\">OR</button>
-                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'thresh'})\">k-of-n</button>"
+                 <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'setGateKind', path:'{pathStr}', gate:'thresh'})\">k-of-n</button>
+                 <button type=\"button\" class=\"btn\" data-tip=\"Put this gate under a Time gate: met a waiting time after this gate is met\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:21600})\">Time</button>"
         -- There is no NOT button: a policy cannot wait for something not to happen. The one
         -- opposite outcome that can be shown, a commitment that opens to another value, is a
         -- choice on the commitment's row (`=` or `≠`).
-        let gateAfterBtn :=
-          match kind with
-          | .afterGate _ => ""
-          | _ => s!"<button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:21600})\">+ Relative Time (+6h)</button>"
         let addRow := if addBtns.isEmpty then "" else s!"<div class=\"toolbar-row\">{addBtns}</div>"
         s!"<div class=\"editor-toolbar\">
           <div class=\"toolbar-row\" style=\"margin-top:0;\">
             {switchBtns}
             {threshControls}
-            {gateAfterBtn}
             {deleteBtn}
           </div>
           {addRow}
@@ -968,10 +914,12 @@ def renderStructureToolbar (s : EditorState) : String :=
         let timeTabBtn :=
           if underNot then ""
           else s!"<button type=\"button\" class=\"{clsTime}\" onclick=\"sendAction(\{kind:'updateLeafTime', path:'{pathStr}', epoch:86400})\">Time</button>"
-        let leafAfterBtn :=
+        -- `+ Time` puts the condition under a Time gate, met a waiting time after the condition
+        -- is. A time since locking is a time already and is not wrapped again.
+        let leafTimeBtn :=
           match atom with
           | .time _ => ""
-          | _ => s!"<button type=\"button\" class=\"btn btn-indigo\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:21600})\">+ Relative Time (+6h)</button>"
+          | _ => s!"<button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'after', delta:21600})\">+ Time</button>"
         s!"<div class=\"editor-toolbar\">
           <div class=\"toolbar-row\" style=\"margin-top:0;\">
             <span class=\"row-label\">Type:</span>
@@ -987,8 +935,7 @@ def renderStructureToolbar (s : EditorState) : String :=
             <span class=\"row-label\">Combine:</span>
             <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'and'})\">+ AND</button>
             <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'wrapNode', path:'{pathStr}', gate:'or'})\">+ OR</button>
-            {leafAfterBtn}
-            <button type=\"button\" class=\"btn\" onclick=\"sendAction(\{kind:'wrapWithTime', path:'{pathStr}'})\">+ Time</button>
+            {leafTimeBtn}
             {deleteBtn}
           </div>
         </div>"
@@ -1027,8 +974,8 @@ def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (Ev
 
 /-- Status badge of a `Commitment Match` condition `(pid, z, y)`: "Not opened yet" until index `z` is
 opened on the Ledger, then the opened value and, once a value is typed, whether it meets the
-condition (the empty field itself asks for the value). The commitment itself and the proof mode
-are in the row's strip (`commitStrip`). -/
+condition (the empty field itself asks for the value). The commitment is picked in the row's
+chain (`commitStrip`); the exact condition is in the policy's formula above the diagram. -/
 def renderRecordMatchBadge (entries : List ExecKzgEntry) (bulletin : List ExecAttestation)
     (pid : String) (z y : Nat) (isNeg hasVal : Bool) : String :=
   match entries.find? (fun e ↦ e.id == pid) with
@@ -1051,24 +998,6 @@ def renderRecordMatchBadge (entries : List ExecKzgEntry) (bulletin : List ExecAt
           else
             s!"<span class=\"pill pill-false\">✗ Cannot be met · opened: {actual}</span>"
 
-/-- Trigger-kind dropdown shown on leaves inside an `AFTER` subtree so any instance of
-`Relative Time` can switch its trigger event across all 4 atomic classes in one click. -/
-def renderTriggerKindSelector (underAfter : Bool) (pathStr : String) (idx : Nat)
-    (curKind : String) : String :=
-  if !underAfter then ""
-  else
-    let sSig := if curKind == "sig" then "selected" else ""
-    let sKzg := if curKind == "kzg" then "selected" else ""
-    let sZk := if curKind == "snark" then "selected" else ""
-    let sPub := if curKind == "pub" then "selected" else ""
-    s!"<span style=\"font-size:11.5px;color:#64748b;font-weight:700;\">Trigger:</span>
-       <select aria-label=\"Kind of event\" id=\"inst-trigkind-{idx}\" class=\"select-sm\" onchange=\"onInstTriggerKindChange('{pathStr}', {idx})\">
-         <option value=\"sig\" {sSig}>Signature</option>
-         <option value=\"kzg\" {sKzg}>Commitment</option>
-         <option value=\"snark\" {sZk}>Private Proof</option>
-         <option value=\"pub\" {sPub}>Public Proof</option>
-       </select>"
-
 /-- Reusable `+ New commitment` form (`Name` + the value), shaped like the proof strip: the value
 goes in on the left and stays hidden; only the blinded commitment made from it is posted to the
 `Commitments Chain`. -/
@@ -1086,7 +1015,7 @@ def renderNewCommitmentDrawer (boxId prefixId submitJs : String) : String :=
         <span class=\"pf-chip pf-slot\" data-tip=\"Only the commitment is posted. It is made when you post.\">commitment</span>
         <button type=\"button\" class=\"btn btn-sky\" onclick=\"{submitJs}\">Post commitment</button>
       </div>
-      {mathLine "C = F(τ)·G, a blinded KZG commitment"}
+      {mathLine "commitment = F(τ)·G, blinded KZG"}
     </div>
   </details>"
 
@@ -1107,7 +1036,7 @@ def renderNewZkConstraintDrawer (boxId prefixId submitJs : String) : String :=
         <span class=\"pf-chip pf-slot\" data-tip=\"Only the point is posted. It is made when you post.\">point</span>
         <button type=\"button\" class=\"btn btn-purple\" onclick=\"{submitJs}\">Post point</button>
       </div>
-      {mathLine "Y = P(w)·G, with w made from the code"}
+      {mathLine "point = P(witness)·G, with the witness made from the code"}
     </div>
   </details>"
 
@@ -1128,7 +1057,7 @@ def renderNewPubWitnessDrawer (boxId prefixId submitJs : String) : String :=
         <span class=\"pf-chip pf-slot\" data-tip=\"Only the lock is posted. It is made when you post.\">lock</span>
         <button type=\"button\" class=\"btn btn-cyan\" onclick=\"{submitJs}\">Post lock</button>
       </div>
-      {mathLine s!"SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = y"}
+      {mathLine s!"SHA-256(“{escapeHtml claimCodeDomain}” ‖ code) = lock"}
     </div>
   </details>"
 
@@ -1156,7 +1085,7 @@ def renderNewAuthorityDrawer (boxId prefixId submitJs : String) : String :=
         <span class=\"pf-chip pf-slot\" data-tip=\"Only the public key is shown. It is made when you add the authority.\">public key</span>
         <button type=\"button\" class=\"btn btn-primary\" onclick=\"{submitJs}\">Add Authority</button>
       </div>
-      {mathLine "Key generation: samples secret key sk ∈ {1, …, q − 1} and sets public key pk = sk·G in E(𝔽ₚ)[q]."}
+      {mathLine "Key generation: key = secret·G in E(𝔽ₚ)[q], with the secret drawn from {1, …, q − 1}."}
     </div>
   </details>"
 
@@ -1175,7 +1104,9 @@ def renderAuthoritySigControls (oracles : List ExecOracleKey)
   s!"<span hidden style=\"font-size:12px;color:#64748b;font-weight:600;\">Authority:</span>
      <select hidden aria-label=\"Authority\" id=\"{oidId}\" data-prev=\"{escapeHtml oid}\" class=\"select-sm\" onchange=\"{onAuthJs}\">{unchosen}{authOpts}<option value=\"__new__\">+ New authority...</option></select>"
 
-/-- Composer for `Elapsed Time` (atomic `Now + Δ`) and `Relative Time` (composed `AFTER +Δ (Event)`). -/
+/-- Composer for the atomic `Time` template (`Now + Δ`), the only caller. Its event row (a waiting
+time after an event of a chosen kind) served the removed `Relative Time` template and is no longer
+reached. -/
 def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suffix : String)
     (showDurationRow : Bool) : String :=
   let cleanD := EditorState.extractCanvasElapsedMinutes targetCanvas
@@ -1231,7 +1162,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                     s!"elapsed-sig-{suffix}-oid"
                     s!"onElapsedSigAuthChange('{suffix}')"
                     chosenOid ++
-                    sigStrip s.oracles chosenOid
+                    conditionBody ""
                       (authChain s.oracles s!"elapsed-pick-{suffix}" s!"elapsed-newauth-box-{suffix}"
                         chosenOid s!"elapsed-sig-{suffix}-oid"))
             | .leaf (.kzg pid _ y) =>
@@ -1257,7 +1188,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                       s!"sendAction(\{kind:'elapsedTrigKzgAuto', polyId:'{escapeHtml (escapeJsSingle cid)}', z:0, negated:false})"
                 ("data_check",
                   s!"<select hidden aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
-                     {commitStrip s.kzgEntries selPid 0 (if hasTrigVal then some y else none) false controls chain}")
+                     {commitStrip controls chain}")
             | .gate .notGate [.leaf (.kzg pid _ y)] =>
                 let selPid := if hasTrigFeed then pid else ""
                 let unchosen :=
@@ -1281,7 +1212,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                       s!"sendAction(\{kind:'elapsedTrigKzgAuto', polyId:'{escapeHtml (escapeJsSingle cid)}', z:0, negated:true})"
                 ("data_check",
                   s!"<select hidden aria-label=\"Commitment\" id=\"elapsed-kpid-{suffix}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onElapsedKzgFeedChange('{suffix}')\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
-                     {commitStrip s.kzgEntries selPid 0 (if hasTrigVal then some y else none) true controls chain}")
+                     {commitStrip controls chain}")
             | .leaf (.snark a2 a1 a0 y) =>
                 let curId := if hasTrigFeed then zkEntryId s.zkConstraints a2 a1 a0 y else ""
                 let pl := if hasTrigFeed then "(unlisted statement)" else "Choose private proof..."
@@ -1290,7 +1221,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                     s!"sendAction(\{kind:'elapsedTrigSnark', zkId:'{escapeHtml (escapeJsSingle zid)}'})"
                 ("secret_proof",
                   s!"<select hidden aria-label=\"Private proof\" id=\"elapsed-zktpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedSnarkPresetChange('{suffix}')\">{renderZkOptions s.zkConstraints curId pl}</select>
-                     {zkStrip hasTrigFeed a2 a1 a0 chain}")
+                     {conditionBody "" chain}")
             | .leaf (.pubWitness k t) =>
                 let curId := if hasTrigFeed then pwEntryId s.pubWitnessEntries k t else ""
                 let pl := if hasTrigFeed then k.describe t else "Choose public proof..."
@@ -1299,14 +1230,14 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
                     s!"sendAction(\{kind:'elapsedTrigPubWitness', pwId:'{escapeHtml (escapeJsSingle wid)}'})"
                 ("pub_witness",
                   s!"<select hidden aria-label=\"Public proof\" id=\"elapsed-pwtpl-{suffix}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onElapsedPubPresetChange('{suffix}')\">{renderPwOptions s.pubWitnessEntries curId pl}</select>
-                     {pwStrip s.revealedWitnesses hasTrigFeed k t chain}")
+                     {conditionBody "" chain}")
             | _ =>
                 ("single_sig",
                   renderAuthoritySigControls s.oracles
                     s!"elapsed-sig-{suffix}-oid"
                     s!"onElapsedSigAuthChange('{suffix}')"
                     "" ++
-                    sigStrip s.oracles ""
+                    conditionBody ""
                       (authChain s.oracles s!"elapsed-pick-{suffix}" s!"elapsed-newauth-box-{suffix}"
                         "" s!"elapsed-sig-{suffix}-oid"))
         let sSig := if curKind == "single_sig" then "selected" else ""
@@ -1354,7 +1285,7 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
 
 /-- Live parameter controls for `AFTER (+Δ)` gates and leaves of the active policy draft/instance. -/
 def renderInstanceLeafRows (s : EditorState) : String :=
-  if s.activePolicyId == "timelock" || s.activePolicyId == "relative_time" then
+  if s.activePolicyId == "timelock" then
     renderElapsedTimeComposer s s.canvas "pol" true
   else
   let afterRows := List.zipIdx (s.canvas.collectAfterPaths) |>.map fun ((aPath, delta, _), aIdx) ↦
@@ -1367,7 +1298,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
     s!"<div class=\"param-row\">
       <div class=\"param-row-top\">
         <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
-          <span class=\"pill pill-info\">Relative Time</span>
+          <span class=\"pill pill-info\">Time</span>
           <span style=\"font-size:12.5px;font-weight:600;color:#4338ca;\">After event +</span>
           <input aria-label=\"Waiting time\" id=\"inst-after-amt-{aIdx}\" class=\"input-sm mono\" type=\"number\" min=\"1\" {aValAttr} style=\"width:82px;\" onchange=\"submitInstAfter('{aPathStr}', {aIdx})\"/>
           <select aria-label=\"Unit of the waiting time\" id=\"inst-after-unit-{aIdx}\" class=\"select-sm\" onchange=\"submitInstAfter('{aPathStr}', {aIdx})\">{aUnitOpts}</select>
@@ -1377,13 +1308,13 @@ def renderInstanceLeafRows (s : EditorState) : String :=
   let leafPaths := s.canvas.collectLeafPaths
   let leafRows := List.zipIdx leafPaths |>.map fun ((path, atom), idx) ↦
     let pathStr := formatNodePath path
+    -- Clicking the chain entry this condition uses, a second time, unchooses it.
+    let unpick := s!"sendAction(\{kind:'clearLeafChoice', path:'{pathStr}'})"
     let hasFeed := s.selectedFeedPaths.contains path
-    let underAfter := s.canvas.isUnderAfterGate path
     let underNot :=
       match if !path.isEmpty then s.canvas.nodeAt? path.dropLast else none with
       | some (.gate .notGate _) => true
       | _ => false
-    let canSwitchTrigger := underAfter && !underNot
     -- A row whose leaf sits under a NOT in the diagram says so.
     let notTag :=
       if underNot then
@@ -1391,7 +1322,6 @@ def renderInstanceLeafRows (s : EditorState) : String :=
       else ""
     match atom with
     | .sig oid _ =>
-        let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "sig"
         let authHtml :=
           renderAuthoritySigControls s.oracles
             s!"inst-oid-{idx}"
@@ -1399,7 +1329,8 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             (if hasFeed then oid else "")
         let boxId := s!"inst-newauth-box-{idx}"
         let chosenOid := if hasFeed then oid else ""
-        let chain := authChain s.oracles s!"inst-pick-{idx}" boxId chosenOid s!"inst-oid-{idx}"
+        let chain :=
+          authChain s.oracles s!"inst-pick-{idx}" boxId chosenOid s!"inst-oid-{idx}" (unpickJs := unpick)
         let newAuthHtml :=
           renderNewAuthorityDrawer boxId s!"inst-newauth-{idx}"
             s!"submitNewAuthority('{pathStr}', {idx})"
@@ -1408,11 +1339,10 @@ def renderInstanceLeafRows (s : EditorState) : String :=
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               {notTag}
               <span class=\"pill pill-sig\" data-tip=\"Signed on the Signatures Chain once the secret is locked\">Signature</span>
-              {trigSel}
               {authHtml}
             </div>
           </div>
-          {sigStrip s.oracles chosenOid chain}
+          {conditionBody "" chain}
           <div class=\"pf-newbox\">{newAuthHtml}</div>
         </div>"
     | .time delta =>
@@ -1474,7 +1404,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
                   <option value=\"neq\" {neqSel}>≠</option>
                 </select>
                 <input aria-label=\"Value to compare with\" id=\"inst-ky-{idx}\" class=\"input-sm mono\" type=\"text\" {valAttr} style=\"width:112px;\" onchange=\"submitAtomicCommMatch(true, {idx})\"/>"
-          let chain := commitChain s s!"inst-pick-{idx}" boxId selPid fun cid ↦
+          let chain := commitChain s s!"inst-pick-{idx}" boxId selPid (unpickJs := unpick) fun cid ↦
             s!"sendAction(\{kind:'setCommitmentMatchAuto', onSecretTab:false, polyId:'{escapeHtml (escapeJsSingle cid)}', negated:{if isNeg then "true" else "false"}})"
           s!"<div class=\"param-row\">
             <div class=\"param-row-top\">
@@ -1484,7 +1414,7 @@ def renderInstanceLeafRows (s : EditorState) : String :=
               </div>
               {badge}
             </div>
-            {commitStrip s.kzgEntries selPid z (if hasVal then some y else none) isNeg controls chain}
+            {commitStrip controls chain}
             <div class=\"pf-newbox\">{newCommHtml}</div>
           </div>"
         else
@@ -1497,7 +1427,6 @@ def renderInstanceLeafRows (s : EditorState) : String :=
                   let sel := if fIdx == z then "selected" else ""
                   s!"<option value=\"{fIdx}\" {sel}>[#{fIdx}]</option>"
               s!"<select aria-label=\"Which value of the commitment\" id=\"inst-kz-{idx}\" class=\"select-sm mono\" onchange=\"onInstKzgFeedChange('{pathStr}', {idx})\">{fieldOpts}</select>"
-          let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "kzg"
           let boxId := s!"inst-newkzg-box-{idx}"
           let newCommHtml :=
             renderNewCommitmentDrawer boxId s!"inst-newkzg-{idx}"
@@ -1505,43 +1434,40 @@ def renderInstanceLeafRows (s : EditorState) : String :=
           let controls :=
             s!"<span class=\"mono\" style=\"font-weight:700;\">{relSym}</span>
                 <input aria-label=\"Value to compare with\" id=\"inst-ky-{idx}\" class=\"input-sm mono\" type=\"text\" {valAttr} style=\"width:112px;\" onchange=\"submitInstKzg('{pathStr}', {idx})\"/>"
-          let chain := commitChain s s!"inst-pick-{idx}" boxId selPid fun cid ↦
+          let chain := commitChain s s!"inst-pick-{idx}" boxId selPid (unpickJs := unpick) fun cid ↦
             s!"sendAction(\{kind:'instActiveKzgAuto', path:'{pathStr}', polyId:'{escapeHtml (escapeJsSingle cid)}', z:0})"
           s!"<div class=\"param-row\">
             <div class=\"param-row-top\">
               <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
                 <span class=\"pill pill-com\" data-tip=\"{escapeHtml commitmentTip}\">Commitment</span>
-                {trigSel}
                 <select hidden aria-label=\"Commitment\" id=\"inst-kpid-{idx}\" data-prev=\"{escapeHtml selPid}\" class=\"select-sm\" onchange=\"onInstKzgFeedChange('{pathStr}', {idx})\">{unchosen}{polyOpts}<option value=\"__new__\">+ New commitment...</option></select>
                 {fieldSelHtml}
               </div>
               {badge}
             </div>
-            {commitStrip s.kzgEntries selPid z (if hasVal then some y else none) isNeg controls chain}
+            {commitStrip controls chain}
             <div class=\"pf-newbox\">{newCommHtml}</div>
           </div>"
     | .snark a2 a1 a0 y =>
         let curId := if hasFeed then zkEntryId s.zkConstraints a2 a1 a0 y else ""
         let pl := if hasFeed then "(unlisted statement)" else "Choose private proof..."
         let badge := if hasFeed then renderPrivateProofBadge s.bulletin a2 a1 a0 y else ""
-        let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "snark"
         let boxId := s!"inst-newzk-box-{idx}"
         let newZkHtml :=
           renderNewZkConstraintDrawer boxId s!"inst-newzk-{idx}"
             s!"submitNewZkConstraint('{pathStr}', {idx})"
-        let chain := zkChain s s!"inst-pick-{idx}" boxId curId fun zid ↦
+        let chain := zkChain s s!"inst-pick-{idx}" boxId curId (unpickJs := unpick) fun zid ↦
           s!"sendAction(\{kind:'instActiveSnark', path:'{pathStr}', zkId:'{escapeHtml (escapeJsSingle zid)}'})"
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               {notTag}
               <span class=\"pill pill-code\" data-tip=\"{escapeHtml privateCodeTip}\">Private Proof</span>
-              {trigSel}
               <select hidden aria-label=\"Private proof\" id=\"inst-zktpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstSnarkPresetChange('{pathStr}', {idx})\">{renderZkOptions s.zkConstraints curId pl}</select>
             </div>
             {badge}
           </div>
-          {zkStrip hasFeed a2 a1 a0 chain}
+          {conditionBody "" chain}
           <div class=\"pf-newbox\">{newZkHtml}</div>
         </div>"
     | .pubWitness k t =>
@@ -1549,24 +1475,22 @@ def renderInstanceLeafRows (s : EditorState) : String :=
         let pl := if hasFeed then k.describe t else "Choose public proof..."
         let badge :=
           if hasFeed then renderPubWitnessBadge s.bulletin s.revealedWitnesses k t else ""
-        let trigSel := renderTriggerKindSelector canSwitchTrigger pathStr idx "pub"
         let boxId := s!"inst-newpw-box-{idx}"
         let newPwHtml :=
           renderNewPubWitnessDrawer boxId s!"inst-newpw-{idx}"
             s!"submitNewPubWitness('{pathStr}', {idx})"
-        let chain := pwChain s s!"inst-pick-{idx}" boxId curId fun wid ↦
+        let chain := pwChain s s!"inst-pick-{idx}" boxId curId (unpickJs := unpick) fun wid ↦
           s!"sendAction(\{kind:'instActivePubWitness', path:'{pathStr}', pwId:'{escapeHtml (escapeJsSingle wid)}'})"
         s!"<div class=\"param-row\">
           <div class=\"param-row-top\">
             <div style=\"display:flex;gap:7px;align-items:center;flex-wrap:wrap;\">
               {notTag}
               <span class=\"pill pill-wit\" data-tip=\"{escapeHtml (publicWitnessTip k)}\">Public Proof</span>
-              {trigSel}
               <select hidden aria-label=\"Public proof\" id=\"inst-pwtpl-{idx}\" data-prev=\"{escapeHtml curId}\" class=\"select-sm\" onchange=\"onInstPubPresetChange('{pathStr}', {idx})\">{renderPwOptions s.pubWitnessEntries curId pl}</select>
             </div>
             {badge}
           </div>
-          {pwStrip s.revealedWitnesses hasFeed k t chain}
+          {conditionBody "" chain}
           <div class=\"pf-newbox\">{newPwHtml}</div>
         </div>"
   String.intercalate "\n" (afterRows ++ leafRows)
@@ -1792,9 +1716,12 @@ def renderPolicyHeadProse (s : EditorState) : String :=
 /-! ### Policy formula (math view)
 
 The formula under the policy header is built from pieces, so that one description gives both the
-plain text the tests compare and the HTML the page shows. Every condition reads as a statement:
-`pk₁ signs` the blob, `time ≥ t₀ + 24h`, `open(Trial)[2] = 7`, `knows w : …` (a private proof: `w` is
-never shown), `shows w : …` (a public proof: met by publishing `w`). A part not chosen yet is a
+plain text the tests compare and the HTML the page shows. Every condition reads as a statement
+about the Ledger, with short words where a formula would use a letter: what is posted to meet it
+is bound first, `∃signature ∈ Ledger : verify(pk₁, blob, signature)`, `∃opening ∈ Ledger :
+open(Trial, opening)[2] = 7`, `∃proof ∈ Ledger : verify(P(witness)·G = point, proof)` (a private proof: the
+witness is never posted), `∃code ∈ Ledger : …` (a public proof: met by posting the code or
+answer); a time reads the Ledger's clock, `time(Ledger) ≥ now + 24h`. A part not chosen yet is a
 slot that names its role, never a bare `?`. -/
 
 /-- Join the parts of a `∧` / `∨` group; a group inside another group is parenthesised. -/
@@ -1806,46 +1733,57 @@ def formulaGroup (nested : Bool) (sep : String) (parts : List (List FormulaTok))
       let body := List.intercalate (fText sep) parts
       if nested then fText "(" ++ body ++ fText ")" else body
 
-/-- A signature condition: `pk₁ signs` followed by the blob mark. What is signed is the blob of the
-secret being locked (its identifier), never the secret itself. -/
+/-- A signature condition: `∃signature ∈ Ledger : verify(pk₁, blob, signature)`, "a signature is
+on the Ledger (the Signatures Chain) and verifies under the authority's public key `pk₁` for the
+blob of the secret being locked". What is signed names the blob (its identifier), never the secret
+itself. The check run is the BLS equation of `execBlsVerify`. -/
 def sigFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) (oid : OracleId)
     (tag : String) : List FormulaTok :=
-  let rest := fText " " ++ fWord "sig" "signs" ++ fText " "
-  if isSchematic then fText "pk" ++ rest ++ fBlob
-  else if !s.selectedFeedPaths.contains path then fSlot "authority" ++ rest ++ fBlob
+  let check (pk scope : List FormulaTok) : List FormulaTok :=
+    onLedger "sig" "signature" ++ fText "verify(" ++ pk ++ fText ", " ++ scope ++
+      fText ", " ++ fWord "sig" "signature" ++ fText ")"
+  if isSchematic then check (fText "key") fBlob
+  else if !s.selectedFeedPaths.contains path then check (fSlot "authority") fBlob
   else
     let scope := if tag == blobScopeTag || tag.isEmpty then fBlob else fText s!"“{tag}”"
-    fText (oracleMathSym oid) ++ rest ++ scope
+    check (fText (oracleMathSym oid)) scope
 
-/-- A waiting-period condition: `time ≥ t₀ + 24h`, where `t₀` is the moment the secret is locked. -/
+/-- A waiting-period condition: `time(Ledger) ≥ now + 24h`, "the Ledger's clock shows at least 24h
+after the moment the secret is locked" (the diagram's `Now + 24h`). `‹delay›` stands for a waiting
+time not chosen yet. -/
 def timeFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) (d : Nat) :
     List FormulaTok :=
-  let lhs := fWord "time" "time" ++ fText " ≥ t₀ + "
-  if isSchematic then lhs ++ fText "Δ"
-  else if !s.selectedFeedPaths.contains path then lhs ++ fSlot "wait"
+  let lhs := fWord "time" "time" ++ fText "(Ledger) ≥ now + "
+  if isSchematic then lhs ++ fText "delay"
+  else if !s.selectedFeedPaths.contains path then lhs ++ fSlot "delay"
   else lhs ++ fText (formatDuration d)
 
 /-- A commitment condition in the policy formula (see `commitWords`). `rel` is `" = "`, or
 `" ≠ "` when the row asks for a different value. -/
 def commitFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) (pid : String)
     (z y : Nat) (rel : String) : List FormulaTok :=
-  if isSchematic then fWord "commit" "open" ++ fText s!"(C){rel}v"
+  if isSchematic then onLedger "commit" "opening" ++ fText "open(commitment, " ++
+    fWord "commit" "opening" ++ fText s!"){rel}value"
   else if !s.selectedFeedPaths.contains path then commitWords s.kzgEntries "" z none rel
   else
     commitWords s.kzgEntries pid z (if s.editedValuePaths.contains path then some y else none) rel
 
-/-- `6h after (…)`: the inner condition, then a waiting period (`wait` is its text once chosen). -/
+/-- `6h after (…)`: the inner condition, then a waiting period (`wait` is its text once chosen;
+`‹delay›` before). -/
 def afterFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) (wait : String)
     (inner : List FormulaTok) : List FormulaTok :=
   let w :=
-    if isSchematic then fText "Δ"
-    else if !s.selectedFeedPaths.contains path then fSlot "wait"
+    if isSchematic then fText "delay"
+    else if !s.selectedFeedPaths.contains path then fSlot "delay"
     else fText wait
   w ++ fText " " ++ fWord "time" "after" ++ fText " (" ++ inner ++ fText ")"
 
-/-- Whether an atom's formula starts by naming a witness (`knows w : …`, `shows w : …`). Inside a
-larger formula such an atom is parenthesised, so that the reach of the name is plain. -/
+/-- Whether an atom's formula starts with a binder (`∃signature ∈ Ledger : …`, `∃opening ∈ Ledger :
+…`, `∃proof ∈ Ledger : …`, `∃code ∈ Ledger : …`). Inside a larger formula such an atom is
+parenthesised, so that the reach of the binder is plain. -/
 def atomNamesWitness : EventAtom → Bool
+  | .sig .. => true
+  | .kzg .. => true
   | .snark .. => true
   | .pubWitness .. => true
   | _ => false
@@ -1856,23 +1794,45 @@ def canvasAtomFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) :
   | .sig oid tag => sigFormula s isSchematic path oid tag
   | .time d => timeFormula s isSchematic path d
   | .kzg pid z y => commitFormula s isSchematic path pid z y " = "
-  | .snark a2 a1 a0 _ =>
-      let knows := fWord "priv" "knows" ++ fText " w : "
-      if isSchematic then knows ++ fText "P(w)·G = Y"
-      else if !s.selectedFeedPaths.contains path then knows ++ fText "P(w)·G = " ++ fSlot "point"
-      else knows ++ fText s!"({formatQuadPoly "w" a2 a1 a0})·G = Y"
-  | .pubWitness k t =>
-      let shows := fun (name : String) ↦ fWord "pub" "shows" ++ fText s!" {name} : "
-      if isSchematic then shows "w" ++ fText "R(y, w)"
+  | .snark a2 a1 a0 y =>
+      -- A proof is on the Ledger; the witness itself never is.
+      let proves (rel : List FormulaTok) : List FormulaTok :=
+        onLedger "priv" "proof" ++ fText "verify(" ++ rel ++ fText ", " ++
+          fWord "priv" "proof" ++ fText ")"
+      if isSchematic then proves (fText "P(witness)·G = point")
       else if !s.selectedFeedPaths.contains path then
-        shows "w" ++ fText "R(" ++ fSlot "statement" ++ fText ", w)"
+        proves (fText "P(witness)·G = " ++ fSlot "point")
+      else
+        let title := statementTitle s.zkConstraints s.pubWitnessEntries (.snark a2 a1 a0 y)
+        proves (fText s!"({formatQuadPolyWord "witness" a2 a1 a0})·G = point({title})")
+  | .pubWitness k t =>
+      -- The witness itself is published on the Ledger: the code, or the puzzle's answer.
+      if isSchematic then onLedger "pub" "witness" ++ fText "relation(statement, " ++
+        fWord "pub" "witness" ++ fText ")"
+      else if !s.selectedFeedPaths.contains path then
+        onLedger "pub" "witness" ++ fText "relation(" ++ fSlot "statement" ++ fText ", " ++
+          fWord "pub" "witness" ++ fText ")"
       else
         match k with
-        | .hashLock => shows "code" ++ fText "SHA-256(code) = y"
-        | .factor => shows "w" ++ fText s!"w divides {t}"
-        | .discreteLog => shows "w" ++ fText s!"5^w ≡ {t % 65537} (mod 65537)"
-        | .hashMod => shows "w" ++ fText s!"SHA-256(w) ≡ {t % 1000} (mod 1000)"
-        | .powNonce => shows "w" ++ fText s!"SHA-256({t} ‖ w) < 2^247"
+        | .hashLock =>
+            let title := statementTitle s.zkConstraints s.pubWitnessEntries (.pubWitness k t)
+            onLedger "pub" "code" ++ fText s!"SHA-256(“{claimCodeDomain}” ‖ " ++
+              fWord "pub" "code" ++ fText s!") = lock({title})"
+        | .factor =>
+            let w := fWord "pub" "factor"
+            onLedger "pub" "factor" ++ w ++ fText s!" divides {t}, 1 < " ++ w ++ fText s!" < {t}"
+        | .discreteLog =>
+            let w := fWord "pub" "exponent"
+            onLedger "pub" "exponent" ++ fText "5^" ++ w ++
+              fText s!" ≡ {t % 65537} (mod 65537), 1 ≤ " ++ w ++ fText " ≤ 2000"
+        | .hashMod =>
+            let w := fWord "pub" "number"
+            onLedger "pub" "number" ++ fText "SHA-256(" ++ w ++
+              fText s!") ≡ {t % 1000} (mod 1000), 1 ≤ " ++ w ++ fText " ≤ 2000"
+        | .powNonce =>
+            let w := fWord "pub" "number"
+            onLedger "pub" "number" ++ fText s!"SHA-256(“{t}:” ‖ " ++ w ++
+              fText ") < 2^247, 1 ≤ " ++ w ++ fText " ≤ 4096"
   | .after anchor d =>
       afterFormula s isSchematic path (formatDuration d)
         (canvasAtomFormula s isSchematic path anchor)
@@ -1888,7 +1848,8 @@ def canvasFormulaAux (s : EditorState) (isSchematic : Bool) (path : NodePath)
       let f := canvasAtomFormula s isSchematic path a
       if nested && atomNamesWitness a then fText "(" ++ f ++ fText ")" else f
   | .gate .notGate [.leaf (.kzg pid z y)] =>
-      commitFormula s isSchematic (path ++ [0]) pid z y " ≠ "
+      let f := commitFormula s isSchematic (path ++ [0]) pid z y " ≠ "
+      if nested then fText "(" ++ f ++ fText ")" else f
   | .gate .notGate [.leaf a] =>
       fText "¬(" ++ canvasAtomFormula s isSchematic (path ++ [0]) a ++ fText ")"
   | .gate .notGate [c] =>
@@ -1938,18 +1899,21 @@ def renderPolicyHeadFormulaHtml (s : EditorState) : String :=
 /-- Render Panel 1: `Lock Secret` — merges `Policy Templates` + on-the-fly `Policy` editor on top
 with the `Lock Secret` box directly below (no separate instance list or save-instance clutter). -/
 def renderLockSecretPage (s : EditorState) : String :=
-  -- A built-in atomic template is fixed: nothing to edit. Any other policy has one Edit button
-  -- for its name and its structure; while editing, the button reads Done and the policy's entry
-  -- in the template list is the field for its name. The open policy is named only in that list.
+  -- Built-in templates, atomic and composed, are fixed: nothing to edit. A custom policy (made
+  -- with `+ New`) has one Edit button for its name and its structure; while editing, the button
+  -- reads Done and the policy's entry in the template list is the field for its name. The open
+  -- policy is named only in that list.
   let fixedPol := s.activePolicyIsFixed
   let editing := s.structureMode && !fixedPol
   let editingName? := if editing then some s.policyNameDraft else none
   let atomicPols := s.savedPolicies.filter SavedPolicy.isAtomic
-  let composedPols := s.savedPolicies.filter (fun sp ↦ !sp.isAtomic)
-  let atomicHtml :=
-    String.intercalate "\n" (atomicPols.map (renderPolicyDockBtn s.activePolicyId editingName?))
-  let composedHtml :=
-    String.intercalate "\n" (composedPols.map (renderPolicyDockBtn s.activePolicyId editingName?))
+  let composedPols := s.savedPolicies.filter (fun sp ↦ !sp.isCustom && !sp.isAtomic)
+  let customPols := s.savedPolicies.filter (·.isCustom)
+  let dockHtml (pols : List SavedPolicy) : String :=
+    String.intercalate "\n" (pols.map (renderPolicyDockBtn s.activePolicyId editingName?))
+  let atomicHtml := dockHtml atomicPols
+  let composedHtml := dockHtml composedPols
+  let customHtml := dockHtml customPols
   let showSchematic := s.structureMode
   let editBtnHtml :=
     if fixedPol then ""
@@ -2001,16 +1965,19 @@ def renderLockSecretPage (s : EditorState) : String :=
       <div class=\"card-head\">
         <h2>Policy Templates</h2>
       </div>
-      <div style=\"padding:12px 12px 4px;display:flex;gap:6px;\">
-        <input aria-label=\"Name of the new policy\" id=\"new-pol-name\" class=\"input-sm\" type=\"text\" placeholder=\"New policy...\" style=\"flex:1;min-width:0;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitNewPolicy(); }\"/>
-        <button type=\"button\" class=\"btn btn-primary\" onclick=\"submitNewPolicy()\">+ New</button>
-      </div>
       <div class=\"dock-list\">
         <div class=\"dock-section-lbl\">Atomic</div>
         {atomicHtml}
         <div class=\"dock-divider\"></div>
         <div class=\"dock-section-lbl\">Composed</div>
         {composedHtml}
+        <div class=\"dock-divider\"></div>
+        <div class=\"dock-section-lbl\">Custom</div>
+        {customHtml}
+        <div class=\"dock-new\">
+          <input aria-label=\"Name of the new policy\" id=\"new-pol-name\" class=\"input-sm\" type=\"text\" placeholder=\"New policy...\" style=\"flex:1;min-width:0;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitNewPolicy(); }\"/>
+          <button type=\"button\" class=\"btn btn-primary\" onclick=\"submitNewPolicy()\">+ New</button>
+        </div>
       </div>
     </div>
 
@@ -2135,7 +2102,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
         | .kzg p fIdx _ => p == e.id && fIdx == z
         | _ => false)
     let rowCls := if allOpened then "chain-row resolved" else "chain-row"
-    let comLines := mathLine s!"Com {escapeHtml e.commitment.shortLabel} · blinded KZG commitment"
+    let comLines := mathLine s!"commitment {escapeHtml e.commitment.shortLabel} · blinded KZG"
     if e.tableEntries.length ≤ 1 then
       let actionHtml :=
         if allOpened then
@@ -2188,7 +2155,7 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Hidden values, posted sealed. Open shows a value to everyone.\">Commitments Chain</span></h2>
-        {mathLine "Blinded KZG commitments <code>C = F(τ)·G</code>"}
+        {mathLine "Blinded KZG commitments <code>commitment = F(τ)·G</code>"}
       </div>
       <span class=\"pill pill-unknown\">{s.kzgEntries.length}</span>
     </div>
@@ -2240,7 +2207,7 @@ def renderLedgerZkConstraintsChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks made from private codes. Prove needs the code and never shows it.\">Private Proofs Chain</span></h2>
-        {mathLine "Public points <code>Y = P(w)·G</code> · a NIZK is verified, <code>w</code> is never revealed"}
+        {mathLine "Public points <code>point = P(witness)·G</code> · a NIZK is verified, the witness is never revealed"}
       </div>
       <span class=\"pill pill-unknown\">{s.zkConstraints.length}</span>
     </div>
@@ -2309,7 +2276,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
     <div class=\"card-head\">
       <div>
         <h2 class=\"chain-heading\">{chainGlyph}<span class=\"tip-text\" data-tip=\"Locks and puzzles. Reveal or Solve publishes the code or the answer.\">Public Proofs Chain</span></h2>
-        {mathLine "Public statements <code>R(x, w)</code>, checked on the revealed <code>w</code>"}
+        {mathLine "Public statements <code>relation(statement, witness)</code>, checked on the revealed witness"}
       </div>
       <span class=\"pill pill-unknown\">{s.pubWitnessEntries.length}</span>
     </div>
@@ -2475,7 +2442,7 @@ def renderLedgerPage (s : EditorState) : String :=
           match entry.unlockedAt? with
           | some t => s!" · unlocked {formatBeaconFriendly t}"
           | none => ""
-        let comMath := mathInline s!"Com 0x{shortCom}{unlockInfo}"
+        let comMath := mathInline s!"commitment 0x{shortCom}{unlockInfo}"
         let secretZone :=
           match entry.unlockedProof? with
           | some proof =>
@@ -2584,6 +2551,14 @@ def brandLogoSvg : String := r#"<svg class="brand-logo" viewBox="-32 -26 359.4 1
         </g>
       </svg>"#
 
+/-- A short tag naming this build's page script and styles: the first 12 hex digits of the SHA-256
+of `studioCss` and `studioClientJs`. The page carries it (`<html data-build>`), and so does every
+answer to an action (`#ui-ctx`); when an answer carries another tag, the studio was restarted with
+a different script or style, and the page loads itself again (`condisSend`). Without this, an open
+tab kept its old script after a restart and new buttons called functions it did not have. -/
+def studioAssetsTag : String :=
+  ((bytesToHex (Sha256.sha256 (studioCss ++ studioClientJs).toUTF8)).take 12).toString
+
 /-- Render the inner `#studio-root` HTML for `s : EditorState`. -/
 def renderStudioInner (s : EditorState) : String :=
   let tab1Cls := if s.activeTab == 1 then "nav-tab active" else "nav-tab"
@@ -2618,7 +2593,7 @@ def renderStudioInner (s : EditorState) : String :=
     </div>
     <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas and hex tags under each row\">Show math</button>
   </div>
-  <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" data-clock-run=\"{clockRun}\" hidden></span>
+  <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" data-clock-run=\"{clockRun}\" data-build=\"{studioAssetsTag}\" hidden></span>
   {noticeHtml}
 
   {pageBody}"
@@ -2626,7 +2601,7 @@ def renderStudioInner (s : EditorState) : String :=
 /-- Render the full standalone HTML5 document served at `GET /` and `GET /studio`. -/
 def renderFullStudioPage (s : EditorState) : String :=
   s!"<!DOCTYPE html>
-<html lang=\"en\">
+<html lang=\"en\" data-build=\"{studioAssetsTag}\">
 <head>
   <meta charset=\"UTF-8\"/>
   <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/>

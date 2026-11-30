@@ -502,19 +502,6 @@ structure SavedPolicy where
   isCustom : Bool := false
   deriving DecidableEq, Inhabited
 
-/-- Whether `sp` is listed under "Atomic" in the template list: one condition, possibly negated.
-`Relative Time` is listed with the composed templates. -/
-def SavedPolicy.isAtomic (sp : SavedPolicy) : Bool :=
-  sp.id != "relative_time" &&
-    match sp.policy with
-    | .atom _ | .not (.atom _) => true
-    | _ => false
-
-/-- Whether `sp` is one of the built-in atomic templates. These are fixed: `Lock Secret` offers
-neither renaming them nor editing their structure. A policy made with `+ New` is never fixed. -/
-def SavedPolicy.isFixedAtomic (sp : SavedPolicy) : Bool :=
-  !sp.isCustom && sp.isAtomic
-
 /-- Named concrete instance of a Policy Template (`templateId`), selectable in `Secret`. -/
 structure PolicyInstance where
   /-- Unique instance slug (`"inst_sig_board"`, `"inst_custom_1"`, etc.). -/
@@ -997,9 +984,12 @@ def starterPolicies : List SavedPolicy := [
   { id := "pub_witness"
     title := "Public Proof"
     policy := .atom defaultPwAtom },
-  { id := "relative_time"
-    title := "Relative Time"
+  { id := "time_after_sig"
+    title := "Time after Signature"
     policy := .after 21600 (.atom (.sig "pk1" blobScopeTag)) },
+  { id := "time_after_reveal"
+    title := "Time after Reveal"
+    policy := .after 21600 (.atom defaultPwAtom) },
   { id := "htlc_swap"
     title := "Hash-Locked Swap"
     policy := .or [
@@ -1028,6 +1018,19 @@ def starterPolicies : List SavedPolicy := [
       ]
     ] }
 ]
+
+/-- Whether `sp` is one of the built-in atomic templates, listed under "Atomic": a starter template
+whose starter policy is one condition, possibly negated. The other starter templates are listed
+under "Composed", and policies made with `+ New` under "Custom". This is decided from
+`starterPolicies` and `isCustom`, not from `sp.policy`, so editing a policy never moves it to
+another group. -/
+def SavedPolicy.isAtomic (sp : SavedPolicy) : Bool :=
+  !sp.isCustom &&
+    starterPolicies.any fun t ↦
+      t.id == sp.id &&
+        match t.policy with
+        | .atom _ | .not (.atom _) => true
+        | _ => false
 
 /-- Zero pre-baked trivial instances: policies are instantiated on the fly directly inside
 `Lock Secret` (or from live `Commitments` and `ZK Constraints` on the `Ledger`). -/
@@ -1156,11 +1159,12 @@ def initialEditorState : EditorState :=
     ledger := []
     expandedBlobIds := [] }
 
-/-- Whether the policy open on `Lock Secret` is a built-in atomic template
-(`SavedPolicy.isFixedAtomic`). -/
+/-- Whether the policy open on `Lock Secret` is a built-in template, atomic or composed. Built-in
+templates are fixed: `Lock Secret` offers neither renaming them nor editing their structure. Only
+policies made with `+ New` (the "Custom" group) can be edited. -/
 def EditorState.activePolicyIsFixed (s : EditorState) : Bool :=
   match s.savedPolicies.find? (·.id == s.activePolicyId) with
-  | some sp => sp.isFixedAtomic
+  | some sp => !sp.isCustom
   | none => false
 
 /-- The events a policy depends on: the base event of each of its conditions (a waiting period

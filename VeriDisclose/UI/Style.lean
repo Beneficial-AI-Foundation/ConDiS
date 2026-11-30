@@ -184,6 +184,12 @@ code, .mono {
   background: var(--border);
   margin: 7px 2px 5px;
 }
+/* `+ New` at the end of the Custom group. */
+.dock-new {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
 .dock-item {
   width: 100%;
   text-align: left;
@@ -881,14 +887,16 @@ span.math { flex-basis: 100%; }
 }
 /* The exact statement, which the math view adds under a strip. */
 .pf-strip + .math { flex-basis: 100%; margin-top: 6px; }
-/* The chain a condition draws on sits inside the condition's box, under the strip (whose arrow
-   points down into it), drawn as on the Ledger. It is the picker: clicking an entry makes the
+/* The chain a condition draws on sits inside the condition's box: its name follows the strip's
+   arrow on the same line and its entries come below, drawn as on the Ledger. It is the picker: clicking an entry makes the
    condition use it. A long chain shows only the entry in use (or its latest few); a link at the
    foot shows the rest. */
-.pf-has-chain .pf-arr { transform: rotate(90deg); width: 18px; margin: 0 -2px; }
-.pf-chain { flex: 1 1 100%; min-width: 0; max-width: 560px; }
-.pf-chain .chain-list { gap: 6px; }
-.pick-head { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
+.pf-has-chain { max-width: 560px; }
+.pf-ctl { flex: 1 1 100%; display: flex; }
+.pf-chain { display: contents; }
+.pf-chain .chain-list { gap: 6px; flex: 1 1 100%; min-width: 0; }
+.pf-chain .pick-foot { flex: 1 1 100%; margin-top: 0; }
+.pick-head { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0; }
 .pick-head .blob-caption { margin-left: auto; margin-bottom: 0; }
 .pick-title { font-size: 12px; font-weight: 700; color: var(--text-2); }
 .chain-pick {
@@ -1101,6 +1109,14 @@ async function condisSend(payload, resetIds) {
       return;
     }
     const html = await res.text();
+    // The studio was restarted with another page script or style (`studioAssetsTag`): this tab
+    // still runs the old script, so load the page again rather than draw new buttons it lacks.
+    const build = (html.match(/data-build="([^"]*)"/) || [])[1];
+    const pageBuild = document.documentElement.dataset.build;
+    if (build && pageBuild && build !== pageBuild) {
+      window.location.reload();
+      return;
+    }
     if (isTick && condisLastServerHtml &&
         condisStripClock(html) === condisStripClock(condisLastServerHtml)) {
       const m = html.match(/id="world-clock">([^<]*)/);
@@ -1399,11 +1415,6 @@ function submitInstAfter(pathStr, idx) {
   if (!inp || inp.value.trim() === '') return;
   const delta = durationMinsFromInputs('inst-after-amt-' + idx, 'inst-after-unit-' + idx, 21600);
   sendAction({ kind: 'instActiveAfter', path: pathStr, delta: delta });
-}
-
-function onInstTriggerKindChange(pathStr, idx) {
-  const kind = document.getElementById('inst-trigkind-' + idx)?.value || 'sig';
-  sendAction({ kind: 'switchTriggerKind', path: pathStr, trigKind: kind });
 }
 
 function onInstSnarkPresetChange(pathStr, idx) {
