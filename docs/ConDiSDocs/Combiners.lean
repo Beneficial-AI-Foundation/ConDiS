@@ -165,6 +165,8 @@ def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
 :::
 
 ::::definition "def-threshold" (lean := "ConDiS.SecretSharing.shamirEvaluations, ConDiS.SecretSharing.lagrangeAtZero") (uses := "def-policy-evaluation")
+The threshold scheme of {Informal.citet Sha79}[].
+
 - *Value:* true if at least $`k` children are true, false if at least $`n-k+1` are false,
   unknown otherwise.
 - *Shares* of $`s\in F`, for $`a_1,\ldots,a_{k-1}` uniform in $`F`: child $`i` receives
@@ -376,6 +378,9 @@ theorem MonotonePolicy.satisfiedB_shiftAfter (d : Nat) (auth : SignedLit → Boo
 :::
 
 ::::definition "def-share-tree" (lean := "ConDiS.SecretSharing.shareProb, ConDiS.ShareTree.mask, ConDiS.SecretSharing.reconstructTree, ConDiS.SecretSharing.ValidFieldFor") (uses := "def-and, def-or, def-threshold")
+Secret sharing for monotone functions, of which a negation-free policy is one, is the
+subject of {Informal.citet BL88}[].
+
 - $`T_s` is the random tree of shares of $`s\in F` under a negation-free policy, with one
   share per leaf.
 - $`M_A(T_s)` keeps the shares of the leaves whose literal satisfies the predicate $`A`, and

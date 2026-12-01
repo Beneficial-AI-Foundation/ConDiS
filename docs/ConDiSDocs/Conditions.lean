@@ -11,12 +11,19 @@ open Verso.Genre Verso.Genre.Manual Verso.Code.External Informal
 Each condition has a public statement and a witness. A witness is a list of points of $`G_1`
 that satisfies a pairing equation, and it decrypts the share encrypted at its leaf.
 
+Encryption to a statement, with decryption by a witness, is witness encryption
+{Informal.citep GGSW13}[]. The starting point of ConDiS is {Informal.citet GHKKP25}[], who
+build witness encryption for relations induced by linearly verifiable arguments.
+
 # Signature
 
 :::defTitle "def-signature" "Signature condition (BLS)"
 :::
 
 ::::definition "def-signature" (lean := "ConDiS.BilinearPairing.blsSign, ConDiS.BilinearPairing.blsVerify, ConDiS.BilinearPairing.blsLinearStmt")
+The signature scheme of {Informal.citet BLS01}[], with signatures in $`G_1` and keys in
+$`G_2`.
+
 Let $`e:G_1\times G_2\to G_T` be a bilinear pairing over a field $`F`, with points
 $`g_1,g_2`, and $`H_1` a hash from literals to $`G_1`.
 
@@ -84,6 +91,10 @@ and coin $`r`, the ciphertext $`(U,V)=(rg_2,\ s+H_2(r\,e(H_1(\ell),X)))` satisfi
 
 $$`V-H_2(e(\sigma,U))=s.`
 
+This is decryption in the BasicIdent scheme of {Informal.citet BF01}[], stated here for an
+asymmetric pairing and with the mask added in $`F`: $`\ell` is the identity, $`X` the master
+public key and $`\sigma` the private key.
+
 :::leanPillCaption "bfDecrypt_of_blsVerify"
 ```anchor bfDecrypt_of_blsVerify (project := ".") (module := ConDiS.Crypto.BonehFranklin)
 theorem bfDecrypt_of_blsVerify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
@@ -138,6 +149,9 @@ theorem blsSingleForgery_eq_cdh {F G GT : Type} [Field F] [SampleableType F]
   locking time and $`d` the waiting time; the key of the {tip "time-source"}[time source].
 - *Witness:* the time source's {bpref "def-signature"}[signature] on that literal.
 
+Encrypting to a future signature of a time source follows {Informal.citet GMR23}[], whose
+time source is a threshold BLS network that signs round numbers.
+
 :::leanPillCaption "resolveNow"
 ```anchor EventAtom_resolveNow (project := ".") (module := ConDiS.Policy.Syntax)
 def resolveNow (nowRound : Nat) : EventAtom → EventAtom
@@ -171,6 +185,9 @@ def execBeaconSignRound (oracles : List ExecOracleKey) (r : Nat) : Option ExecAt
 :::
 
 :::::::definition "def-kzg" (lean := "ConDiS.Crypto.kzgPosStmt, ConDiS.Crypto.kzgNegStmt")
+The commitment and its equality opening are those of {Informal.citet KZG10}[], with
+commitments in $`G_2` and openings in $`G_1`.
+
 Let $`C=f(\tau)g_2` commit to $`f\in F[X]`, and let $`S=\tau g_2` be the public point of the
 {tip "setup"}[setup]. The literal of a claim on $`f(z)` has one of two statements.
 
@@ -285,7 +302,8 @@ then the following identity holds:
 
 $$`(f(z)-y)^{-1}(W-Q)=(\tau-z)^{-1}g_1.`
 
-{tip "sdh"}[An identity; no game is defined.]
+{tip "sdh"}[An identity; no game is defined.] The strong Diffie–Hellman problem is due to
+{Informal.citet BB04}[].
 
 :::leanPillCaption "kzgPos_false_witness_solves_qSDH"
 ```anchor kzgPos_false_witness_solves_qSDH (project := ".") (module := ConDiS.Crypto.WitnessEncryption)
@@ -333,7 +351,9 @@ def statelessSnarkBridge (hashToG₁ : SignedLit → G₁) (skZk : F)
 :::
 
 ::::definition "impl-private-proof" (lean := "ConDiS.Exec.execVerifyR1csNizk, ConDiS.Exec.execStatelessSnarkBridgePos") (uses := "def-private-proof")
-{tip "program"}[Program code.] A Fiat–Shamir sigma protocol over a Pedersen commitment.
+{tip "program"}[Program code.] A sigma protocol over a Pedersen commitment
+{Informal.citep Ped91}[], made non-interactive by the Fiat–Shamir transform
+{Informal.citep FS86}[].
 
 - *Statement:* $`Y=(a_2w^2+a_1w+a_0)G`, for a public point $`Y` and a hidden $`w`.
 - *Proof:* $`\pi=(C_w,A_1,A_2,z_w,z_r,z_\alpha)` with $`C_w=wG+r_wH`.

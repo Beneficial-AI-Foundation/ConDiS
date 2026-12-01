@@ -1,5 +1,6 @@
 import VersoManual
 import VersoBlueprint
+import ConDiSDocs.Bibliography
 
 /-! Mathematical titles, cryptographic algorithms, and checked Lean excerpts for the manual. -/
 
