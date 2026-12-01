@@ -18,7 +18,7 @@
   &nbsp;·&nbsp;
   <a href="https://codespaces.new/Beneficial-AI-Foundation/ConDiS">Run it in GitHub Codespaces</a>
   &nbsp;·&nbsp;
-  <a href="https://beneficial-ai-foundation.github.io/ConDiS/docs/">Spec docs</a>
+  <a href="https://beneficial-ai-foundation.github.io/ConDiS/docs/">Specifications</a>
 </p>
 
 <p align="center">
