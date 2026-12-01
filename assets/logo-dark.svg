@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="359.4" height="112" viewBox="-32 -26 359.4 112" role="img" aria-label="ConDiS" fill="none" stroke="#e2e8f0" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+<g stroke-width="2.4" stroke-linecap="butt" stroke="#94a3b8">
+<path d="M-30 0H325.4M-30 60H325.4M61.2 -24V84M124.4 -24V84M163.4 -24V84M195.4 -24V84M242.4 -24V0M242.4 60V84"/>
+<circle cx="30" cy="30" r="30"/>
+<circle cx="92.4" cy="30" r="30"/>
+<circle cx="195.4" cy="30" r="30"/>
+<circle cx="282.4" cy="15" r="15"/>
+<circle cx="272.4" cy="45" r="15"/>
+</g>
+<path d="M30 0A30 30 0 0 0 30 60"/>
+<circle cx="92.4" cy="30" r="24"/>
+<path d="M127.9 54V6L159.9 54V6"/>
+<path d="M195.4 0V60A30 30 0 0 0 195.4 0"/>
+<path d="M242.4 27V60"/>
+<path d="M282.4 0A15 15 0 0 0 273.4 27L281.4 33A15 15 0 0 1 272.4 60"/>
+<path stroke-width="4.4" stroke="#34d399" d="M235.9 13L240.4 17.5L248.9 7.5"/>
+<g stroke-width="2.6" stroke-linecap="butt" stroke-linejoin="miter">
+<path d="M23 18H38V42H23M23 30H38"/>
+<path d="M81.4 20L92.4 42L103.4 20M85.9 29H98.9"/>
+</g>
+</svg>
