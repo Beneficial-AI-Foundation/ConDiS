@@ -1,4 +1,5 @@
 import ConDiSDocs.Common
+import ConDiSDocs.ReferenceList
 import ConDiS.Policy.Proofs
 import ConDiS.SecretSharing.Privacy
 import ConDiS.Crypto.WitnessEncryption
@@ -15,6 +16,8 @@ open Informal
 
 A gate combines the values of its children and shares a secret among them. The app has four
 gates (and, or, k of n, time gate) and negation.
+
+{pageReferences}
 
 # Evaluation and compilation
 
@@ -93,6 +96,8 @@ theorem Policy.satisfied_toNNF_dual_iff :
 :::
 ::::
 
+{pageReferences}
+
 # And
 
 :::defTitle "def-and" "And: additive sharing"
@@ -136,6 +141,8 @@ theorem splitAdditiveM_zeroAt_evalDistEq {F : Type} [Field F] [SampleableType F]
 :::
 ::::
 
+{pageReferences}
+
 # Or
 
 :::defTitle "def-or" "Or: replication"
@@ -158,6 +165,8 @@ def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
 ```
 :::
 ::::
+
+{pageReferences}
 
 # k of n
 
@@ -202,6 +211,8 @@ theorem lagrangeAtZero_eq_secret {s : F} {coeffs : List F} {k : Nat} {pts : List
 :::
 ::::
 
+{pageReferences}
+
 # Not
 
 :::defTitle "def-not" "Not: the opposite outcome"
@@ -239,6 +250,8 @@ def toNNFNeg : Policy → MonotonePolicy
 ```
 :::
 ::::
+
+{pageReferences}
 
 # Time gate
 
@@ -371,6 +384,8 @@ theorem MonotonePolicy.satisfiedB_shiftAfter (d : Nat) (auth : SignedLit → Boo
 ```
 :::
 ::::
+
+{pageReferences}
 
 # Reconstruction and share privacy
 
@@ -526,3 +541,5 @@ theorem evalDist_share_unauthorized_eq {mp : MonotonePolicy} {auth : SignedLit �
 ```
 :::
 ::::
+
+{pageReferences}

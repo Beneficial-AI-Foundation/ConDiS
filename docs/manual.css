@@ -185,6 +185,38 @@ header .header-title-wrapper { display: flex; align-items: center; gap: .8rem; }
   #search-wrapper ul[role="listbox"] { right: 0; }
 }
 
+/* The papers a page cites, listed at its foot (`{pageReferences}`). */
+.page-refs {
+  margin-top: 2.5rem;
+  padding-top: .8rem;
+  border-top: 1px solid var(--manual-line);
+}
+.page-refs-title {
+  margin: 0 0 .35rem;
+  font: 600 .85rem/1.4 var(--verso-structure-font-family);
+  color: var(--manual-muted);
+}
+.page-refs-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  max-width: 82ch;
+  font: normal .95rem/1.45 var(--verso-text-font-family);
+  color: var(--manual-ink);
+}
+.page-refs-list li { margin: .3rem 0; }
+.page-refs-list a, .bp_bibliography_list .citation a {
+  color: var(--manual-accent);
+  text-decoration-color: #8db4aa;
+  text-underline-offset: .15em;
+}
+/* The page "References": its title names the list, so the list's own fold line is hidden. */
+.bp_bibliography_section > summary { display: none; }
+.bp_bibliography_section { padding-top: .6rem; }
+.bp_bibliography_list > li {
+  font: normal 1rem/1.45 var(--verso-text-font-family);
+  color: var(--manual-ink);
+}
+
 /* Hover explanations. An element with a data-tip attribute shows its text in one bubble (see
    manual.js). A phrase that explains itself this way has a dotted underline. */
 .tip-text {

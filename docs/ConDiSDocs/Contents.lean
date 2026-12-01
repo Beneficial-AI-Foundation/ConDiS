@@ -1,8 +1,9 @@
 import ConDiSDocs.Guarantees
 import ConDiSDocs.PolicyReference
+import ConDiSDocs.References
 
 /-! The ConDiS manual, in two parts: the app as a whole, then policies and their cryptography.
-The bibliography follows them. -/
+The references follow them. -/
 
 open Verso.Genre Manual
 open Informal
@@ -19,4 +20,4 @@ This manual states what Lean proves about it.
 
 {include 0 ConDiSDocs.PolicyReference}
 
-{blueprint_bibliography}
+{include 0 ConDiSDocs.References}

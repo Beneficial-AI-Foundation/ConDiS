@@ -1,4 +1,5 @@
 import ConDiSDocs.Common
+import ConDiSDocs.ReferenceList
 import ConDiS.Crypto.Security
 import ConDiS.UI.Update
 
@@ -14,6 +15,8 @@ that satisfies a pairing equation, and it decrypts the share encrypted at its le
 Encryption to a statement, with decryption by a witness, is witness encryption
 {Informal.citep GGSW13}[]. The starting point of ConDiS is {Informal.citet GHKKP25}[], who
 build witness encryption for relations induced by linearly verifiable arguments.
+
+{pageReferences}
 
 # Signature
 
@@ -139,6 +142,8 @@ theorem blsSingleForgery_eq_cdh {F G GT : Type} [Field F] [SampleableType F]
 :::
 ::::
 
+{pageReferences}
+
 # Time
 
 :::defTitle "def-time" "Time condition"
@@ -178,6 +183,8 @@ def execBeaconSignRound (oracles : List ExecOracleKey) (r : Nat) : Option ExecAt
 ```
 :::
 ::::
+
+{pageReferences}
 
 # Commitment
 
@@ -319,6 +326,8 @@ theorem kzgPos_false_witness_solves_qSDH [DecidableEq GT]
 :::
 ::::
 
+{pageReferences}
+
 # Private Proof
 
 :::defTitle "def-private-proof" "Private Proof condition"
@@ -418,6 +427,8 @@ theorem statelessSnarkBridge_sound (hashToG₁ : SignedLit → G₁) (skZk : F)
 :::
 ::::
 
+{pageReferences}
+
 # Public Proof
 
 :::defTitle "def-public-proof" "Public Proof condition"
@@ -501,3 +512,5 @@ theorem statelessPubWitnessBridge_spec [DecidableEq GT] {Witness : Type}
 ```
 :::
 ::::
+
+{pageReferences}

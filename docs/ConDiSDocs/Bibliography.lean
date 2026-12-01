@@ -2,7 +2,8 @@ import VersoManual
 import VersoBlueprint
 
 /-! The papers the manual cites. Each entry has a label for `Informal.citet` and
-`Informal.citep`; `{blueprint_bibliography}` in `ConDiSDocs.Contents` lists them. -/
+`Informal.citep`. `ConDiSDocs.ReferenceList` lists them: all of them on the page
+"References", and on each page the ones cited there. -/
 
 open Verso.Genre Manual
 
