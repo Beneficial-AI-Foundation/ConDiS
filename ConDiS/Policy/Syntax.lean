@@ -24,13 +24,16 @@ secret-sharing compiler.
 
 namespace ConDiS
 
-/-- Identifier of a trusted real-world data source (oracle public-key alias). -/
+/-- Identifier of an entity whose key attests events: a signing authority or one of the reserved
+entities below. -/
 abbrev OracleId : Type := String
 
 /-- Reserved identifier of the dedicated Time Beacon entity (`pk_time`). -/
 def timeBeaconId : OracleId := "time_beacon"
 
-/-- Reserved identifier of the Stateless zkSNARK Verifier Bridge entity (`pk_zk`, private `w`). -/
+/-- Reserved identifier of the private-proof verifier (`pk_zk`): the entity that checks a
+Fiat–Shamir proof of knowledge of `w` (`execVerifyR1csNizk`) and signs the statement when it
+passes. -/
 def zkVerifierId : OracleId := "zk_verifier"
 
 /-- Reserved identifier of the Stateless Public-Witness Verifier entity (`pk_pub`, revealed `w`). -/
@@ -39,21 +42,24 @@ def pubWitnessId : OracleId := "pub_witness_verifier"
 /-- Reserved identifier of the Stateless Relative-Time Verifier entity (`pk_rel`). -/
 def relTimeId : OracleId := "rel_time_verifier"
 
-/-- Reserved identifier of the Append-Only Ledger Timestamp / Inclusion Log (`pk_log`). -/
+/-- Reserved identifier of the Timestamp Log (`pk_log`), which signs a receipt `(literal, round)`
+for an attestation it has checked. -/
 def logAuthorityId : OracleId := "timestamp_log"
 
-/-- Reserved pseudo-identifier for Trustless Linear Witness Encryption (`Regime A`, no signer). -/
+/-- Placeholder that `EventAtom.oracleId` returns for a `.kzg` atom. No entity signs a commitment
+opening: it is checked by a pairing equation against the commitment and the KZG parameters
+(`execResolveLinearStmt`). -/
 def linWitnessId : OracleId := "lin_we"
 
-/-! ## `drand` / `tlock` Wall-Clock Beacon Schedule (`UTC ↔ Round r`, `1 round = 1 minute`) -/
+/-! ## Time-beacon rounds and UTC (a round number is a Unix time in seconds) -/
 
-/-- Genesis day count since `1970-01-01` for `round = 0` (`2026-11-24`). -/
+/-- Days from `1970-01-01` to `2026-11-24`, the date of `defaultStartUnixSec`. -/
 def beaconGenesisDays : Nat := 20781
 
-/-- Genesis UTC hour (`09:00 UTC`) for `round = 0` (`2026-11-24 09:00 UTC`, 1 round = 1 minute). -/
+/-- UTC hour (`09`) of `defaultStartUnixSec`. -/
 def beaconGenesisHour : Nat := 9
 
-/-- Total hours since `1970-01-01 00:00 UTC` at `round = 0`. -/
+/-- Hours from `1970-01-01 00:00 UTC` to `2026-11-24 09:00 UTC`. -/
 def beaconGenesisTotalHours : Nat := beaconGenesisDays * 24 + beaconGenesisHour
 
 /-- Total minutes since `1970-01-01 00:00 UTC` at deterministic test start (`2026-11-24 09:00 UTC`). -/
@@ -173,20 +179,23 @@ def parseDateYMD (s : String) : Option (Nat × Nat × Nat) :=
       some (yr, mo, dy)
   | _ => none
 
-/-- Realistic computable predicate families for `Public Proof` (where `w : Nat` is publicly
-revealed on-ledger, unlocking non-quadratic trapdoor, hashlock, discrete-log, and PoW checks). -/
+/-- Kinds of `Public Proof` statement: a predicate on `(target, w)` that anyone can evaluate once
+`w` is revealed on the Ledger (`evalPubWitnessPred`). For the four puzzle kinds the server
+searches a bounded domain (`solvePubWitnessBounded`); for `hashLock` it does not search. -/
 inductive PubPredKind where
-  /-- Semiprime factorization bounty: `1 < w ∧ w < target ∧ target % w == 0`. -/
+  /-- Factoring: `1 < w ∧ w < target ∧ target % w == 0`. -/
   | factor
-  /-- Cryptographic SHA-256 preimage hashlock: `sha256Tag(w) == target % 1000`. -/
+  /-- Three-digit hash tag: `1 ≤ w ≤ 2000` and `sha256TagMod1000 w == target % 1000`. -/
   | hashMod
-  /-- Modular discrete logarithm trapdoor (`5^w ≡ target (mod 65537)`). -/
+  /-- Discrete logarithm modulo 65537: `1 ≤ w ≤ 2000` and `5^w ≡ target (mod 65537)`. -/
   | discreteLog
-  /-- SHA-256 Proof-of-Work puzzle (`SHA256(challenge ‖ w)` has `≥ 9` leading zero bits). -/
+  /-- Proof-of-work puzzle: `target ≠ 0`, `1 ≤ w ≤ 4096`, and the SHA-256 of
+  `"ConDiS.PubWitness.PoW|{target}:{w}"` starts with at least 9 zero bits. -/
   | powNonce
   /-- Claim-code hash lock: `target` is the full 256-bit SHA-256 digest of a claim code, and the
-  revealed `w` encodes the code's bytes. Unlike the bounded puzzles above, no search finds `w` and
-  a wrong code never passes; only someone who knows the code can reveal it. -/
+  revealed `w` encodes the code's bytes. Unlike the puzzles above it has no bounded domain:
+  `solvePubWitnessBounded` returns nothing for it and it is never reported unsatisfiable. A short
+  or common code can still be guessed. -/
   | hashLock
   deriving DecidableEq, Repr, Inhabited, Hashable
 
@@ -208,7 +217,8 @@ def ofSlug : String → PubPredKind
   | "code" => .hashLock
   | _ => .factor
 
-/-- Concise human description of `PubPredKind` at `target` (`≤ 13` chars for SVG pills). -/
+/-- Short description of `PubPredKind` at `target`. `compactPubWitnessLabel` cuts it when it is
+longer than 13 characters. -/
 def describe (k : PubPredKind) (target : Nat) : String :=
   match k with
   | .factor => s!"Factor({target})"
@@ -219,7 +229,7 @@ def describe (k : PubPredKind) (target : Nat) : String :=
 
 end PubPredKind
 
-/-- Format a degree-`≤ 2` polynomial `a₂·v² + a₁·v + a₀` cleanly (e.g. `"w² + w"`, `"2w² + 3w + 1"`). -/
+/-- Format a degree-`≤ 2` polynomial `a₂·v² + a₁·v + a₀` (e.g. `"w²+w"`, `"2w²+3w+1"`). -/
 def formatQuadPoly (v : String) (a2 a1 a0 : Nat) : String :=
   let t2 :=
     if a2 == 0 then []
@@ -263,9 +273,11 @@ inductive EventAtom where
   | snark (a2 a1 a0 y : Nat)
   /-- Publicly revealed witness `w` satisfying computable predicate `(kind, target)`. -/
   | pubWitness (kind : PubPredKind) (target : Nat)
-  /-- Signer-free evaluation opening `polyId[z] = y` on a KZG-committed public record. -/
+  /-- Opening of value `z` of the KZG commitment `polyId`, compared with `y`. No entity signs
+  it. -/
   | kzg (polyId : String) (z : Nat) (y : Nat)
-  /-- Past-shifted modality: `anchor` was logged at `r₀` and `r_now ≥ r₀ + deltaHours`. -/
+  /-- Relative time: `anchor` was logged at round `r₀` and the beacon has signed a round
+  `≥ r₀ + deltaHours`. `deltaHours` counts rounds, that is seconds, despite its name. -/
   | after (anchor : EventAtom) (deltaHours : Nat)
   deriving DecidableEq, Repr, Inhabited, Hashable
 
@@ -278,9 +290,10 @@ structure SignedLit where
   expected : Bool
   deriving DecidableEq, Repr, Inhabited, Hashable
 
-/-- Design-time signature tag placeholder (`"@blob"`) resolved at secret-deposit time to the
-locked secret's unique `blobId` (`"blob-" ++ SHA256(Com ‖ macTag)[0..12]`), preventing
-cross-secret signature replay. -/
+/-- Design-time signature tag placeholder (`"@blob"`). When a secret is locked it is replaced by
+that secret's `blobId` (`"blob-"` and the first 12 hex digits of `SHA256(Com ‖ macTag)`), so a
+signature given for one secret names that secret's id and does not meet the condition of another,
+unless two ids collide (an id has 48 bits). -/
 def blobScopeTag : String := "@blob"
 
 namespace EventAtom
@@ -304,7 +317,8 @@ def resolveBlob (blobId : String) : EventAtom → EventAtom
   | .after anchor d => .after (anchor.resolveBlob blobId) d
   | other => other
 
-/-- Underlying entity identifier (`linWitnessId` for signer-free Regime A leaves). -/
+/-- Identifier of the entity whose key the atom's attestation is checked against. A `.kzg` atom
+has none and gets the placeholder `linWitnessId`. -/
 def oracleId : EventAtom → OracleId
   | .sig oid _ => oid
   | .time _ => timeBeaconId
@@ -322,7 +336,8 @@ def pretty : EventAtom → String
   | .kzg pid z y => s!"Record({pid}[{z}]={y})"
   | .after anchor d => s!"After(+{formatDuration d},{pretty anchor})"
 
-/-- Intuitive human-readable label with explicit event class tag. -/
+/-- Label of an atom that begins with its class (`Sign`, `Elapsed Time`, `Private Proof`,
+`Public Proof`, `Sealed`, `Relative Time`). -/
 def prettyHuman : EventAtom → String
   | .sig oid tag =>
       if tag == blobScopeTag then s!"Sign · {oid}(blob)"
@@ -347,7 +362,8 @@ def negate (l : SignedLit) : SignedLit :=
 def pretty (l : SignedLit) : String :=
   if l.expected then s!"+{l.atom.pretty}" else s!"!{l.atom.pretty}"
 
-/-- Intuitive human-readable label for a literal requirement on the Ledger (with explicit class). -/
+/-- Label of a signed literal, with its class. A negated time is marked `Unprovable` and a negated
+private proof `Never met`. -/
 def prettyHuman : SignedLit → String
   | { atom := .sig oid tag, expected := true } => s!"Sign · {oid}:\"{tag}\""
   | { atom := .sig oid tag, expected := false } => s!"¬Sign · {oid}:\"{tag}\""
@@ -440,7 +456,8 @@ instance : DecidableEq Policy := Policy.decEq
 
 /-- Monotone disclosure policy in Negation Normal Form over signed oracle literals. -/
 inductive MonotonePolicy where
-  /-- Leaf requiring an oracle signature on `l`. -/
+  /-- Leaf requiring an attestation of `l`: a signature, or for a `.kzg` literal a commitment
+  opening. -/
   | lit (l : SignedLit)
   /-- Conjunction requiring all children (`AND`). -/
   | all (ps : List MonotonePolicy)
@@ -520,7 +537,8 @@ def WellFormed (p : Policy) : Prop :=
 instance (p : Policy) : Decidable p.WellFormed :=
   inferInstanceAs (Decidable (p.wellFormedB = true))
 
-/-- Whether a surface `Policy` belongs to the `Atomic` primitive family (`true`) or `Composed` (`false`). -/
+/-- Whether a policy is a single atom, possibly under one `after`. Not used: the page's "Atomic"
+group is decided by `SavedPolicy.isAtomic`. -/
 def isAtomic : Policy → Bool
   | .atom _ => true
   | .after _ (.atom _) => true
@@ -565,7 +583,7 @@ end
 
 mutual
 
-/-- Render a surface policy using intuitive human-readable condition labels. -/
+/-- Render a surface policy with the labels of `EventAtom.prettyHuman`. -/
 def prettyHuman : Policy → String
   | .atom a => a.prettyHuman
   | .not p => s!"¬({prettyHuman p})"
@@ -669,7 +687,10 @@ def leafCount (mp : MonotonePolicy) : Nat :=
 
 mutual
 
-/-- Exact number of uniform scalar field draws consumed by `SecretSharing.shareM` on `mp`. -/
+/-- Number of scalars that `execShareTree` pops from its coin tape on `mp`, summed over its gates:
+`n − 1` for an `all` of `n` parts, `k − 1` for a threshold `k`, none for an `any`.
+`sampleDepositCoinsIO` draws this many, and `execDepositWithCoins` fails if any are left over.
+No theorem states this count. -/
 def shareCoinCount : MonotonePolicy → Nat
   | .lit _ => 0
   | .all ps => (ps.length - 1) + shareCoinCountList ps

@@ -34,7 +34,18 @@ public import ConDiS.EndToEnd
 /-!
 # ConDiS
 
-End-to-end verified conditional secret disclosure combining BLS oracle Boneh–Franklin IBE,
-tree-based linear secret sharing over finite fields, hash-based commitments, `VCVio`
-security reductions, and a Lean-verified MVU/SVG visual policy studio over `Std.Http`.
+ConDiS stands for conditional disclosure of secrets. `BlobProtocol` shares a scalar along a
+policy, encrypts each leaf share under the pairing statement of its literal, and encrypts the
+secret under a key derived from the scalar. In this model, evidence that satisfies the policy
+recovers the secret.
+
+Theorems about code the program runs: policy logic (`ConDiS.Policy.Proofs`), the editor and
+its layout (`ConDiS.UI.Proofs`), and the scalar filter of `ConDiS.Exec.Backend`
+(`ConDiS.Crypto.SamplerProofs`). The frame codec has round-trip theorems (`ConDiS.Wire.Proofs`);
+the program calls only its blob encoder, to report a size. Theorems about a mathematical model
+(an abstract pairing, with the hashes, the commitment and the cipher as parameters): secret
+sharing (`ConDiS.SecretSharing`), deposit and disclosure, and a bound in an idealised secrecy
+game (`ConDiS.Crypto.Security`). `ConDiS.EndToEnd` states the latter for the policy on the
+editor's canvas. Apart from the scalar filter, `ConDiS.Exec.Backend`, the cryptography the
+program runs, has no theorems, and no theorem relates it to the model.
 -/

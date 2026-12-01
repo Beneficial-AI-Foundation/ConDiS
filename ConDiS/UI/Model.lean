@@ -51,7 +51,8 @@ inductive GateKind where
   | orGate
   /-- Unary negation inverter (`NOT`). -/
   | notGate
-  /-- Unary relative-time operator (`AFTER +deltaHours`). -/
+  /-- Unary relative-time gate: met `deltaHours` after its child is. `deltaHours` counts seconds,
+  despite its name. -/
   | afterGate (deltaHours : Nat)
   /-- `k`-of-`n` threshold gate (`THRESHOLD k`). -/
   | thresholdGate (k : Nat)
@@ -59,7 +60,7 @@ inductive GateKind where
 
 /-- Visual policy circuit node rendered on the interactive SVG canvas. -/
 inductive CanvasNode where
-  /-- Atomic leaf condition (`.sig`, `.time`, `.snark`, or `.kzg`). -/
+  /-- Atomic leaf condition: any `EventAtom`. -/
   | leaf (atom : EventAtom)
   /-- Logic gate combining child circuit nodes. -/
   | gate (kind : GateKind) (children : List CanvasNode)
@@ -101,7 +102,7 @@ namespace CanvasNode
 mutual
 
 /-- Boolean structural well-formedness check on a visual `CanvasNode`:
-- `notGate` has exact arity `1`;
+- `notGate` and `afterGate` have exactly one child;
 - `andGate` and `orGate` are non-empty;
 - `thresholdGate k` satisfies `1 ≤ k ≤ children.length`. -/
 def wellFormedB : CanvasNode → Bool
@@ -125,7 +126,8 @@ def WellFormed (n : CanvasNode) : Prop :=
 
 mutual
 
-/-- Translate a visual `CanvasNode` into its underlying cryptographic `Policy`. -/
+/-- Translate a `CanvasNode` into a `Policy`. A `notGate` or `afterGate` with several children is
+read as that gate over their `and`. -/
 def toPolicy : CanvasNode → Policy
   | .leaf a => .atom a
   | .gate .notGate [c] => .not (toPolicy c)
@@ -283,8 +285,9 @@ def isUnderAfterGate (root : CanvasNode) (targetPath : NodePath) : Bool :=
 
 mutual
 
-/-- Whether `n` contains any monotonic `.time` or `AFTER` node (cannot be wrapped in `NOT`
-in non-interactive Witness Encryption). -/
+/-- Whether `n` contains a `.time` leaf, an `.after` leaf or an `AFTER` gate. `wrapNodeOp` puts
+no `NOT` around such a node. For a `.time` leaf the negation could never be met: the time beacon
+signs only that a round has been reached (`execBeaconSignRound`). -/
 def containsTimeAtom : CanvasNode → Bool
   | .leaf (.time _) => true
   | .leaf (.after _ _) => true
@@ -325,23 +328,25 @@ structure PositionedNode where
   node : CanvasNode
   /-- Evaluated three-valued signal badge shown on the SVG card. -/
   status : TriVal
-  /-- Whether this node participates in the active minimal witness cut. -/
+  /-- Whether this node is on the witness cut: the literals that `MonotonePolicy.minimalWitness`
+  selects among those attested. -/
   onWitnessCut : Bool
   deriving DecidableEq, Repr, Inhabited
 
-/-- Positioned Bezier wire connecting a parent gate to a child node in SVG. -/
+/-- Positioned Bezier wire from a child node to its parent gate, or from the root to the `Secret`
+node. -/
 structure PositionedWire where
-  /-- Parent center X. -/
+  /-- Start X: the right edge of the child (for the last wire, of the root). -/
   x1 : Nat
-  /-- Parent bottom Y. -/
+  /-- Start Y: the center of that node. -/
   y1 : Nat
-  /-- Child center X. -/
+  /-- End X: 3 units left of the left edge of the parent (for the last wire, of `Secret`). -/
   x2 : Nat
-  /-- Child top Y. -/
+  /-- End Y: the center of the parent (for the last wire, of the root). -/
   y2 : Nat
   /-- Signal carried by the child onto the parent input pin. -/
   signal : TriVal
-  /-- Whether this wire lies on the active minimal witness cut. -/
+  /-- Whether this wire lies on that witness cut. -/
   highlighted : Bool
   deriving DecidableEq, Repr, Inhabited
 
@@ -351,13 +356,13 @@ structure CircuitLayout where
   width : Nat
   /-- Total SVG canvas height. -/
   height : Nat
-  /-- Positioned nodes in top-down order. -/
+  /-- Positioned nodes in pre-order: a gate, then its children. The root is first. -/
   nodes : List PositionedNode
   /-- Positioned Bezier wires connecting gates to inputs. -/
   wires : List PositionedWire
   deriving DecidableEq, Repr, Inhabited
 
-/-- Horizontal half-width (in pixels) of a rendered SVG gate or leaf card. -/
+/-- Half-width, in SVG user units, of a gate or leaf card. -/
 def nodeHalfWidth : CanvasNode → Nat
   | .leaf _ => 92
   | .gate (.afterGate _) _ => 64
@@ -365,7 +370,7 @@ def nodeHalfWidth : CanvasNode → Nat
 
 mutual
 
-/-- Vertical pixel span required by a `CanvasNode` subtree in left-to-right circuit layout. -/
+/-- Height, in SVG user units, that a `CanvasNode` subtree takes in the left-to-right layout. -/
 def subtreeSpan : CanvasNode → Nat
   | .leaf _ => 62
   | .gate _ cs => max 62 (subtreeSpanList cs)
@@ -393,7 +398,7 @@ end
 
 mutual
 
-/-- Check whether any leaf in a subtree belongs to the active minimal witness cut `cutAtoms`. -/
+/-- Check whether any leaf in a subtree belongs to the witness cut `cutAtoms`. -/
 def touchesCut (cutAtoms : List EventAtom) : CanvasNode → Bool
   | .leaf a => cutAtoms.contains a
   | .gate (.afterGate d) cs =>
@@ -490,11 +495,11 @@ def computeLayout (env : EventAtom → TriVal) (cutAtoms : List EventAtom)
 
 /-! ## Saved Policy Library, Sealed Ledger Entries, and World Simulation Events -/
 
-/-- Named policy template stored in the user's Policy Library (starter or custom). -/
+/-- Policy template in the `Policy Templates` list: a starter, or one made with `+ New`. -/
 structure SavedPolicy where
   /-- Unique policy template slug (`"single_sig"`, `"custom_1"`, etc.). -/
   id : String
-  /-- Intuitive human-readable template name. -/
+  /-- Template name shown in the list. -/
   title : String
   /-- Canonical template `Policy` structure (`WellFormed` invariant). -/
   policy : Policy
@@ -502,13 +507,15 @@ structure SavedPolicy where
   isCustom : Bool := false
   deriving DecidableEq, Inhabited
 
-/-- Named concrete instance of a Policy Template (`templateId`), selectable in `Secret`. -/
+/-- A policy saved under a name, made from the template `templateId`. No control on the page
+creates or selects one, so there `policyInstances` stays empty; the `update` actions for it
+remain. -/
 structure PolicyInstance where
-  /-- Unique instance slug (`"inst_sig_board"`, `"inst_custom_1"`, etc.). -/
+  /-- Unique instance id (`"inst_custom_1"`, …). -/
   id : String
   /-- Parent template `SavedPolicy.id`. -/
   templateId : String
-  /-- Concise human-readable instance name (`"Board Approval"`, `"Factor of 91"`, etc.). -/
+  /-- Instance name: the one typed, or the one `suggestInstanceName` proposes. -/
   name : String
   /-- Concrete instantiated `Policy` (`WellFormed` invariant). -/
   policy : Policy
@@ -520,7 +527,7 @@ structure LedgerEntry where
   secretName : String
   /-- Human-readable name of the policy under which this secret was sealed. -/
   policyName : String
-  /-- Cryptographic `ExecServerBlob` stored on the untrusted ledger. -/
+  /-- The blob as stored on the Ledger (`ExecServerBlob`). -/
   blob : ExecServerBlob
   /-- Populated automatically when `execDisclose` recovers the secret and passes verification. -/
   unlockedProof? : Option ExecDisclosureProof := none
@@ -530,7 +537,8 @@ structure LedgerEntry where
   unlockedAt? : Option Nat := none
   deriving DecidableEq, Inhabited
 
-/-- Browsable polynomial template `a₂·w² + a₁·w + a₀ = y` for `Witness Proof` conditions. -/
+/-- Entry of the `Private Proofs Chain`: the coefficients of `P(w) = a₂·w² + a₁·w + a₀` and the
+public point `Y = P(w)·G` (`sampleY`). -/
 structure WitnessPolyTemplate where
   /-- Template slug. -/
   id : String
@@ -547,7 +555,8 @@ structure WitnessPolyTemplate where
   /-- Public statement: the point `Y = (a₂·w² + a₁·w + a₀)·G` as one number
   (`CurvePoint.toNat`), for the holder's number `w`. -/
   sampleY : Nat
-  /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
+  /-- Short label for the 184-unit diagram cards (a truncated `title` is used when this is
+  empty). -/
   shortTitle : String := ""
   /-- Public demo code of a starter entry. Empty for entries registered by a user: their code
   is never stored. -/
@@ -601,7 +610,9 @@ def shortNat (n : Nat) : String :=
   if s.length ≤ 14 then s
   else (s.take 4).toString ++ "…" ++ (s.drop (s.length - 4)).toString
 
-/-- Clean mathematical statement for a `Public Proof` condition `(kind, target)`. -/
+/-- Formula label of a `Public Proof` statement `(kind, target)`. It is a label, not the exact
+check: the hash formulas leave out the domain prefix that `evalPubWitnessPred` hashes, and the
+lock is shortened. -/
 def formatPubWitnessFormula (kind : PubPredKind) (target : Nat) : String :=
   match kind with
   | .hashMod => s!"SHA-256(w) mod 1000 = {target % 1000}"
@@ -629,11 +640,13 @@ structure PublicWitnessTemplate where
   title : String
   /-- Underlying computable predicate kind. -/
   kind : PubPredKind
-  /-- Public target parameter (`y`, composite `N`, or challenge seed). -/
+  /-- Public target: the tag or value to match, the number to factor, the puzzle number, or the
+  SHA-256 lock of a claim code. -/
   target : Nat
   /-- Mathematical relation label displayed in monospace. -/
   formula : String
-  /-- Short label for the 184px diagram cards (a truncated `title` is used when this is empty). -/
+  /-- Short label for the 184-unit diagram cards (a truncated `title` is used when this is
+  empty). -/
   shortTitle : String := ""
   /-- Public demo code of a starter claim-code entry. Empty for entries registered by a user:
   their code is never stored. -/
@@ -643,8 +656,8 @@ structure PublicWitnessTemplate where
 /-- Public demo claim code behind the starter entry `Swap Claim Code`. -/
 def demoSwapCode : String := "swap-alpha"
 
-/-- Starter entry `Swap Claim Code`: a real hash lock on `demoSwapCode`, and the default
-`Public Proof` wherever one is needed. -/
+/-- Starter entry `Swap Claim Code`: a hash lock on `demoSwapCode` (full SHA-256 digest), and the
+default `Public Proof` wherever one is needed. -/
 def swapClaimCode : PublicWitnessTemplate :=
   { id := "pw_code"
     title := "Swap Claim Code"
@@ -654,8 +667,8 @@ def swapClaimCode : PublicWitnessTemplate :=
     shortTitle := "Swap code"
     demoSecret := demoSwapCode }
 
-/-- Starter public statements on the `Public Proofs Chain`: one claim code (only its holder can
-reveal it) and two open puzzles (anyone can compute the answer). -/
+/-- Starter public statements on the `Public Proofs Chain`: one claim code (its code is the public
+`demoSwapCode`) and two open puzzles (anyone can compute an answer). -/
 def pubWitnessTemplates : List PublicWitnessTemplate := [
   swapClaimCode,
   { id := "pw_factor"
@@ -686,8 +699,8 @@ def findPwEntry? (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) 
   pws.find? (fun p ↦ p.kind == k && p.target == t)
 
 /-- Name a private-proof or public-witness statement by its chain entry title, so that pages, logs
-and policy names never have to print a 255-bit number. Other atoms, and statements that are not
-listed, get a generic name. -/
+and policy names never have to print the statement's number (a point encoded in 1041 bits, or a
+256-bit lock). Other atoms, and statements that are not listed, get a generic name. -/
 def statementTitle (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate) :
     EventAtom → String
   | .snark a2 a1 a0 y =>
@@ -805,8 +818,9 @@ def plainMonotoneList (describe : SignedLit → String) : List MonotonePolicy �
 
 end
 
-/-- What can be done next about one condition of a locked secret. The Ledger page draws a control
-for it and the server performs it, both from this one description, so they cannot disagree. -/
+/-- What could be done next about one condition of a locked secret. Only `policyCanStillOpen` uses
+it, and only to tell a condition settled the wrong way (`dead`) from the rest. No control on the
+page and no server action is derived from it. -/
 inductive NextStep where
   /-- The condition is already met on the Ledger. -/
   | done
@@ -820,7 +834,7 @@ inductive NextStep where
   | prove (a2 a1 a0 y : Nat)
   /-- Reveal a claim code, or solve a puzzle. -/
   | reveal (kind : PubPredKind) (target : Nat)
-  /-- Let this many minutes pass. -/
+  /-- Let this many seconds pass. -/
   | advance (minutes : Nat)
   /-- Nothing a person can do: the condition needs something proved wrong that nothing can
   disprove, or a "no answer" certificate that only the solver of an open puzzle can give. -/
@@ -884,17 +898,23 @@ def policyCanStillOpen (valid : List SignedLit) (incLog : List ExecInclusionRece
     (pol : Policy) : Bool :=
   canStillHold (fun l ↦ nextStepAtom valid incLog now l.expected l.atom == .dead) pol.toNNF
 
-/-- Real-world witness event arising during a randomized **Time Arrow** tick (`stepWorld`). -/
+/-- An event put on the Ledger by an action (`emitWorldEventsNow`, `stepWorld`, `stepWorldBy`):
+a signature, a proof, a revealed witness, a no-answer claim or a commitment opening.
+`applyWorldEvent` checks it or computes its attestation. -/
 inductive WorldEvent where
   /-- Signer `oid` attests `(tag, expected)`. -/
   | sigEvent (oid : OracleId) (tag : String) (expected : Bool)
-  /-- Network prover submits a zero-knowledge proof `zkProof` for `a₂w²+a₁w+a₀=y` (without `w`). -/
+  /-- A proof `zkProof` for the statement `(a₂·w² + a₁·w + a₀)·G = Y`, where `y` is the number of
+  the point `Y`. The event does not carry `w`. -/
   | snarkPos (a2 a1 a0 y : Nat) (zkProof : ExecR1csZkProof)
   /-- Solver publicly reveals `w : Nat` satisfying computable predicate `(kind, target)`. -/
   | pubWitnessPos (kind : PubPredKind) (target w : Nat)
-  /-- Auditor certifies `(kind, target)` has no witness on its domain. -/
+  /-- Claim that `(kind, target)` has no witness. It is accepted only if the search over the
+  kind's bounded domain finds none (`execStatelessPubWitnessNeg`). -/
   | pubWitnessNeg (kind : PubPredKind) (target : Nat)
-  /-- Data availability node publishes signer-free KZG witness for `polyId(z)` vs `y`. -/
+  /-- Open value `z` of commitment `polyId` and compare it with `y`: `execProveKzgOpening` computes
+  the KZG witness for "equals `y`" or for "differs from `y`" from the stored polynomial. No key
+  signs it. -/
   | kzgEvent (polyId : String) (z : Nat) (y : Nat)
   deriving DecidableEq, Repr, Inhabited
 
@@ -926,22 +946,23 @@ def oraclePkSymbol (oid : OracleId) : String :=
     else oid
   else oid
 
-/-- Compact authority role name used inside 184px SVG leaf cards so labels never overflow. -/
+/-- Short role name of a starter authority (`"pk1"` → `"Board"`). Not used: diagram cards take
+their label from `authorityCardBadge`. -/
 def authoritySvgName : OracleId → String
   | "pk1" => "Board"
   | "pk2" => "Auditor"
   | "pk3" => "Oracle"
   | other => other
 
-/-- Compact key label (`Board (pk₁)`, `Auditor (pk₂)`, `Oracle (pk₃)`) displayed inside `SIGN`
-cards when signing the secret lock itself. -/
+/-- Short key label of a starter authority (`Board (pk₁)`, `Auditor (pk₂)`, `Oracle (pk₃)`). Not
+used: `authorityCardBadge` gives the same labels and also covers registered authorities. -/
 def authorityKeyBadge : OracleId → String
   | "pk1" => "Board (pk₁)"
   | "pk2" => "Auditor (pk₂)"
   | "pk3" => "Oracle (pk₃)"
   | other => other
 
-/-- Compact key label displayed inside `184px` `SIGN` cards, resolving user-registered authorities
+/-- Compact key label displayed inside 184-unit `SIGN` cards, resolving user-registered authorities
 from `oracles` while preserving the canonical starter labels (`Board (pk₁)`, etc.). -/
 def authorityCardBadge (oracles : List ExecOracleKey) (oid : OracleId) : String :=
   match oid with
@@ -957,7 +978,8 @@ def authorityCardBadge (oracles : List ExecOracleKey) (oid : OracleId) : String 
           let short := if base.length ≤ 7 then base else (base.take 6).toString ++ "…"
           s!"{short} ({sym})"
 
-/-- Only the operational public-key signer entities (`pk₁, pk₂, pk₃`). -/
+/-- The signing authorities: `oracles` without the five reserved entities (time beacon,
+private-proof verifier, public-proof verifier, relative-time verifier, Timestamp Log). -/
 def signerOracles (oracles : List ExecOracleKey) : List ExecOracleKey :=
   oracles.filter (fun o ↦
     o.id != timeBeaconId && o.id != zkVerifierId && o.id != pubWitnessId &&
@@ -1055,16 +1077,17 @@ def SavedPolicy.isAtomic (sp : SavedPolicy) : Bool :=
         | .atom _ | .not (.atom _) => true
         | _ => false
 
-/-- Zero pre-baked trivial instances: policies are instantiated on the fly directly inside
-`Lock Secret` (or from live `Commitments` and `ZK Constraints` on the `Ledger`). -/
+/-- No starter instances: the parameters of a policy are chosen on `Lock Secret` when a secret is
+locked. -/
 def starterInstances : List PolicyInstance := []
 
 /-- Deduplicate a list of `SignedLit`s while preserving first-seen order. -/
 def distinctSignedLits (ls : List SignedLit) : List SignedLit :=
   ls.foldl (fun acc l ↦ if acc.contains l then acc else acc ++ [l]) []
 
-/-- Complete verified MVU state for the two-panel `ConDiS` application
-(`1. Lock Secret` · `2. Ledger`). -/
+/-- State of the studio: the two pages (`1. Lock Secret`, `2. Ledger`) and the shared world.
+`EditorState.update` is its transition function; `update_preserves_wellFormed`
+(`ConDiS/UI/Proofs.lean`) shows that every action preserves `WellFormedEditor`. -/
 structure EditorState where
   /-- Active workspace tab (`1` = Lock Secret, `2` = Ledger). -/
   activeTab : Nat := 1
@@ -1086,9 +1109,12 @@ structure EditorState where
   canvas : CanvasNode
   /-- Selected node path on `canvas` (`nodeAt?` resolves invariant). -/
   selectedPath : NodePath
-  /-- Whether the inline structure bar on `1. Lock Secret` is open. -/
+  /-- Set to `true` when a policy is opened, edit mode is entered or a node is selected; set to
+  `false` by `closeEditor`. Nothing reads it: the structure bar is shown when `structureMode` is
+  true. -/
   editingOpen : Bool := true
-  /-- Whether the live draft has concrete parameter edits (`true`). -/
+  /-- Set to `true` by parameter edits and when an instance is opened; set to `false` when a
+  template is opened or its structure changes. Nothing reads it. -/
   draftDirty : Bool := false
   /-- `NodePath`s on `canvas` whose entity/entry/duration parameter has been chosen by the user. -/
   selectedFeedPaths : List NodePath := []
@@ -1102,17 +1128,22 @@ structure EditorState where
   lockPolicyId : String
   /-- Display name of `lockCanvas`. -/
   lockPolicyName : String
-  /-- Secondary lock canvas (`WellFormed` invariant). -/
+  /-- Canvas that `sealSecret` locks when `lockInstanceId` is not empty; otherwise it is not read
+  (`WellFormed` invariant). -/
   lockCanvas : CanvasNode
   /-- Public name/label input for the secret being locked on `1. Lock Secret`. -/
   secretNameDraft : String := ""
   /-- Confidential secret plaintext input on `1. Lock Secret`. -/
   secretDraft : String := ""
-  /-- Registered signer keys + `Time` + `Private Proof` + `Public Proof` verifiers. -/
+  /-- The signing authorities and the five reserved entities: `Time`, the private-proof and
+  public-proof verifiers, the relative-time verifier and the Timestamp Log. Each has a demo key
+  (`mkDemoOracle`) or one sampled at registration, kept in `simSecretKey?`. -/
   oracles : List ExecOracleKey := defaultOracles
-  /-- Public KZG SRS parameters (signer-free Commitment Match WE). -/
+  /-- Public KZG parameters (SRS) with which commitments are made, opened and checked. -/
   kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1
-  /-- Published KZG-committed blobs on the `Commitments Chain`. -/
+  /-- Entries of the `Commitments Chain`. Besides the public commitment, each holds the committed
+  values and polynomial (`tableEntries`, `proverCoeffs`), which the server keeps in order to open
+  them. -/
   kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2
   /-- Public statements `P(w)·G = Y` on the `Private Proofs Chain`. -/
   zkConstraints : List WitnessPolyTemplate := witnessPolyTemplates
@@ -1124,9 +1155,12 @@ structure EditorState where
   currentTime : Nat := defaultStartUnixSec
   /-- Whether the automatic `1 s` Ledger clock is paused (`false` = running). -/
   clockPaused : Bool := false
-  /-- Public bulletin of verified leaf witnesses/attestations in the world. -/
+  /-- Attestations published in the world: signatures, beacon rounds, verifier attestations and
+  commitment openings. `execDisclose` checks each one before it counts. -/
   bulletin : List ExecAttestation := []
-  /-- Append-only Timestamp Log inclusion receipts `(lit, r₀, sig)` across all event classes. -/
+  /-- Timestamp Log receipts `(lit, round, sig)`: one per attested literal, issued at the round it
+  was first seen. A quiet clock step drops the receipts of beacon rounds that no secret names;
+  `replayWorld` and `resetWorld` empty the list. -/
   inclusionLog : List ExecInclusionReceipt := []
   /-- Publicly revealed witness numbers `(atom, w)` published when `Public Proof` conditions fire. -/
   revealedWitnesses : List (EventAtom × Nat) := []

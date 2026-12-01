@@ -10,16 +10,15 @@ public import ConDiS.UI.Style
 public import ConDiS.UI.Update
 
 /-!
-# Minimal Two-Panel SVG & HTML Renderer (`Lock Secret` · `Ledger`)
+# HTML and SVG renderer of the two pages (`Lock Secret` · `Ledger`)
 
-1. **`Policies` (`activeTab = 1`)**: Browse atomic & composed policy templates, read their
-   unlock semantics, inspect or create **Named Policy Instances** for each template, and optionally
-   edit gate/condition structure (the `Edit` button; built-in atomic templates are fixed).
-2. **`Secret` (`activeTab = 2`)**: Minimal instance picker — simply pick any Named Policy Instance,
-   visualise its concrete circuit, and lock a named secret onto the Ledger.
-3. **`Ledger` (`activeTab = 3`)**: **Time Arrow** world simulation + locked secrets with clickable
-   instance pills that unfold live **Evaluated Policy Trees** (displaying revealed `w` for
-   `Public Proof` vs. hidden `w` for `Private Proof`).
+- `Lock Secret` (`activeTab = 1`): the `Policy Templates` list (Atomic, Composed, Custom); the
+  open policy as a sentence, a formula (math view), a diagram and one row per condition, where
+  the condition's chain entry is picked; a structure toolbar while a custom policy is edited
+  (the `Edit` button; built-in templates are fixed); and the `Lock Secret` form.
+- `Ledger` (`activeTab = 2`): the clock bar with the three latest activity lines; the Secrets
+  Chain, where each secret can show its evaluated policy tree and what it waits for in words;
+  and the four event chains: Signatures, Commitments, Private Proofs, Public Proofs.
 -/
 
 @[expose] public section
@@ -78,9 +77,9 @@ def formatQuadPolyWord (v : String) (a2 a1 a0 : Nat) : String :=
   String.intercalate " + " (t2 ++ t1 ++ t0)
 
 /-- Exact statement of a `Private Proof` for the math view, as HTML: the public point, and the
-witness, which is never published. Rows show a short label of the point; `full` (Details) prints
-both coordinates. The coordinates are read off the number by arithmetic: the point is never
-decoded here. -/
+witness, which is never published. Rows show a short label of the point. `full` prints both
+coordinates; no page asks for it (only the test suite does). The coordinates are read off the
+number by arithmetic: the point is never decoded here. -/
 def zkMathText (a2 a1 a0 y : Nat) (full : Bool := false) : String :=
   let coord := fun (c : Nat) ↦ "0x" ++ bytesToHex (natToBytesBE (c % (1 <<< 520)) 65)
   let pointHtml :=
@@ -159,14 +158,16 @@ def blobStateOf (s : EditorState) (atom : EventAtom) : String :=
   else if s.bulletin.any (fun a ↦ a.lit == { atom := atom, expected := false }) then "dead"
   else ""
 
-/-! ### Proof strip and the chain it points to
+/-! ### Condition boxes, their chains, and the new-entry strip
 
-A condition on `Lock Secret` is drawn in its box as a short strip: the witness someone has to come
-up with, a verb, and an arrow into the chain that holds the public value it is checked against.
-A witness with an open eye is published to meet the condition; one with a struck-out eye is never
-published. The chain is drawn as on the Ledger (numbered entries with their data tiles) and is the
-picker: clicking an entry makes the condition use it. The strip reads the same in the plain view
-and in the math view; the math view adds the exact statement on a line under it. -/
+A condition on `Lock Secret` has a box that holds the chain it is checked against (for a
+signature, the list of authorities), drawn as on the Ledger: numbered entries with their data
+tiles. The chain is the picker: clicking an entry makes the condition use it. A commitment's box
+also has a line of controls, for the comparison and the value. The forms that add an entry
+(`renderNew…Drawer`) are drawn as a strip: what is typed, a verb with an arrow, and the public
+value that is posted. An open eye marks a claim code and the value a commitment must show; a
+struck-out eye marks a private code, a signing key and a value being committed. In the math view
+each form adds the exact statement on a line under its strip. -/
 
 /-- Line icon for a witness that gets published. -/
 def eyeIcon : String := r#"<svg class="pf-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8C3.2 4.9 5.4 3.4 8 3.4s4.8 1.5 6.5 4.6c-1.7 3.1-3.9 4.6-6.5 4.6S3.2 11.1 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>"#
@@ -277,7 +278,7 @@ def ledgerChainTitle (name : String) : String :=
 def newEntryLink (newBoxId text : String) : String :=
   s!"<button type=\"button\" class=\"link-btn\" onclick=\"var b=document.getElementById('{newBoxId}');if(b)b.open=!b.open;\">{text}</button>"
 
-/-- The Commitments Chain inside a `Commitment Match` box. `clickOf` gives the `onclick` that makes
+/-- The Commitments Chain inside a `Commitment` box. `clickOf` gives the `onclick` that makes
 the condition use the commitment with that id; `unpickJs`, what clicking the one in use does. -/
 def commitChain (s : EditorState) (boxId newBoxId chosenPid : String) (clickOf : String → String)
     (unpickJs : String := "") : String :=
@@ -324,7 +325,7 @@ def pwChain (s : EditorState) (boxId newBoxId chosenId : String) (clickOf : Stri
   chainPicker boxId "pick-pw" (ledgerChainTitle "Public Proofs Chain") "public data"
     (newEntryLink newBoxId "+ New claim code") entries unpickJs
 
-/-- The registered authorities inside a `Single Signature` box, drawn like a chain: each with its
+/-- The registered authorities inside a `Signature` box, drawn like a chain: each with its
 public key as the tile. Signatures themselves are asked for only once a secret is locked, so
 there is no chain of them to pick from yet. Choosing goes through the box's own (hidden) select
 `selectId`, so the page's existing handler does the work. `taken` lists the authorities already
@@ -358,7 +359,8 @@ def conditionBody (controlsHtml chainHtml : String) : String :=
       {chainHtml}
     </div>"
 
-/-- Look up the human-friendly display name of a sealed KZG batch (`"audit"` → `"Sealed Audit Report"`). -/
+/-- Display name of commitment `pid` (`"audit"` → `"Security Audit"`), or `pid` itself when it is
+not on the chain. -/
 def recordDisplayName (entries : List ExecKzgEntry) (pid : String) : String :=
   match entries.find? (fun e ↦ e.id == pid) with
   | some e => e.displayName
@@ -430,10 +432,10 @@ def commitWords (entries : List ExecKzgEntry) (pid : String) (z : Nat) (value : 
     let idx := if z == 0 && len ≤ 1 then "" else s!"[{z}]"
     lhs (fText (recordDisplayName entries pid)) idx ++ rhs
 
-/-- Body of a `Commitment Match` box: the value the opened commitment must show, with its
+/-- Body of a `Commitment` box: the value the opened commitment must show, with its
 comparison (`controlsHtml`: the `=` / `≠` choice and the value field), above the Commitments Chain
 (`chainHtml`). The condition itself, `open(C, opening) = v`, is in the policy's formula above the
-diagram (`commitWords`); the commitment's bytes and the kind of opening proof are on the Ledger. -/
+diagram (`commitWords`); the Ledger's math view shows a short label of the commitment. -/
 def commitStrip (controlsHtml chainHtml : String) : String :=
   let tip := "The value shown when the commitment is opened. It must pass this comparison."
   conditionBody
@@ -464,20 +466,21 @@ def formatCommLhs (entries : List ExecKzgEntry) (pid : String) (z : Nat) : Strin
   if z == 0 && len ≤ 1 then base
   else s!"{base}[#{z}]"
 
-/-- Label of a chain entry on a `184px` diagram card: its `shortTitle`, or its title cut to fit. -/
+/-- Label of a chain entry on a 184-unit diagram card: its `shortTitle`, or its title cut to
+fit. -/
 def cardLabel (shortTitle title : String) : String :=
   if !shortTitle.isEmpty then shortTitle
   else if title.length ≤ 12 then title
   else (title.take 11).toString ++ "…"
 
-/-- Format a `Private Proof` statement compactly for `184px` SVG pills: the chain entry's card
+/-- Format a `Private Proof` statement compactly for 184-unit SVG pills: the chain entry's card
 label when it is listed. -/
 def compactZkLabel (zks : List WitnessPolyTemplate) (a2 a1 a0 y : Nat) : String :=
   match findZkEntry? zks a2 a1 a0 y with
   | some t => cardLabel t.shortTitle t.title
   | none => "Unlisted code"
 
-/-- Format a `Public Proof` statement compactly for `184px` SVG pills (using its named title
+/-- Format a `Public Proof` statement compactly for 184-unit SVG pills (using its named title
 on the `Public Proofs Chain` when registered, or falling back to `k.describe t`). -/
 def compactPubWitnessLabel (pws : List PublicWitnessTemplate) (k : PubPredKind) (t : Nat) :
     String :=
@@ -526,13 +529,13 @@ def renderPwOptions (pws : List PublicWitnessTemplate) (curId unlistedLabel : St
     s!"<option value=\"{escapeHtml p.id}\" {sel}>{escapeHtml p.title}</option>"
   unlisted ++ opts ++ "<option value=\"__new__\">+ New claim code...</option>"
 
-/-- What a policy waits for, as one plain phrase ("Governance Board (pk₁) signs and …"), built over
+/-- What a policy waits for, as one plain phrase ("Governance Board signs and …"), built over
 its normal form with the names of the authorities and chain entries known to `s`. -/
 def policySentence (s : EditorState) (pol : Policy) : String :=
   plainMonotone (plainLit s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries) false
     pol.toNNF
 
-/-! ## 1. Schematic SVG Renderer (`Policies` & `Secret`) -/
+/-! ## 1. Schematic SVG Renderer (`Lock Secret`) -/
 
 /-- Render a directional left-to-right Bezier `<path>` wire in SVG with arrowhead. -/
 def renderSvgWire (w : PositionedWire) : String :=
@@ -714,7 +717,7 @@ def renderCanvasSvg (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     </svg>
   </div>"
 
-/-! ## 2. Live Evaluated Policy Tree SVG (Unfolded on `Ledger`) -/
+/-! ## 2. Evaluated policy tree SVG (shown on `Ledger`) -/
 
 /-- Signal wire color for `TriVal`. -/
 def evalSignalStroke : TriVal → String
@@ -722,7 +725,8 @@ def evalSignalStroke : TriVal → String
   | .false => "#dc2626"
   | .unknown => "#94a3b8"
 
-/-- Render a live evaluated left-to-right Bezier `<path>` wire in the `Ledger` Policy Tree. -/
+/-- Render one wire of the evaluated policy tree on `Ledger`: a left-to-right Bezier `<path>`
+coloured by its signal. -/
 def renderEvalSvgWire (w : PositionedWire) : String :=
   let midX := (w.x1 + w.x2) / 2
   let col := evalSignalStroke w.signal
@@ -757,7 +761,7 @@ def renderEvalSecretLockBox (leftX cy : Nat) (st : TriVal) : String :=
     {inner}
   </g>"
 
-/-- Render a gate or leaf inside the live `Ledger` Policy Tree. -/
+/-- Render a gate or leaf of the evaluated policy tree on `Ledger`. -/
 def renderEvalSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
     (revealed : List (EventAtom × Nat))
@@ -800,7 +804,7 @@ def renderEvalSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntr
             s!"Private · {compactZkLabel zks a2 a1 a0 y}"
         | .pubWitness k t =>
             -- The revealed code or answer is shown on the row below the tree, not on the card:
-            -- a code can be long, and the card is 184px wide.
+            -- a code can be long, and the card is 184 units wide.
             match revealed.find? (fun (a, _) ↦ a == atom) with
             | some _ =>
                 let verb := if k == .hashLock then "Revealed" else "Solved"
@@ -817,7 +821,8 @@ def renderEvalSvgNode (oracles : List ExecOracleKey) (entries : List ExecKzgEntr
         <text x=\"{pn.cx + 10}\" y=\"{pn.cy + 4}\" text-anchor=\"middle\" fill=\"#0f172a\" font-family=\"JetBrains Mono, monospace\" font-size=\"9.8\" font-weight=\"700\">{escapeHtml labelTxt}</text>
       </g>"
 
-/-- Render the live Evaluated Policy Tree SVG showing how events feed into gates and the `Secret` lock box. -/
+/-- Render the evaluated policy tree of `pol` as SVG: each node with its three-valued status under
+the attestations on `bulletin`, the witness cut highlighted, ending in the `Secret` node. -/
 def renderEvaluatedPolicyTreeSvg (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zks : List WitnessPolyTemplate) (pws : List PublicWitnessTemplate)
     (bulletin : List ExecAttestation)
@@ -858,9 +863,10 @@ def renderEvaluatedPolicyTreeSvg (oracles : List ExecOracleKey) (entries : List 
     {secretSvg}
   </svg>"
 
-/-! ## 3. Optional Structure Toolbar (`Edit`) & Instance Controls (`Lock Secret`) -/
+/-! ## 3. Structure toolbar (`Edit`) and condition rows (`Lock Secret`) -/
 
-/-- Minimal gate & condition-class bar shown only when `s.structureMode = true`. -/
+/-- Bar of gate and condition-kind buttons for the selected node, shown only when
+`s.structureMode = true`. -/
 def renderStructureToolbar (s : EditorState) : String :=
   if !s.structureMode then ""
   else
@@ -960,7 +966,7 @@ def renderStructureToolbar (s : EditorState) : String :=
           </div>
         </div>"
 
-/-- Live status badge for a `Private Proof`, read from the Ledger alone: proven, or not yet.
+/-- Status badge for a `Private Proof`, read from the Ledger alone: proven, or not yet.
 Nothing can prove a private code wrong, so there is no third state. -/
 def renderPrivateProofBadge (bulletin : List ExecAttestation) (a2 a1 a0 y : Nat) : String :=
   let atom : EventAtom := .snark a2 a1 a0 y
@@ -975,7 +981,7 @@ def revealedLabel (kind : PubPredKind) (w : Nat) : String :=
   let verb := if kind == .hashLock then "Revealed" else "Solved:"
   s!"{verb} {escapeHtml (revealedText kind w)}"
 
-/-- Live status badge for a `Public Proof`, read from the Ledger alone. "Cannot be met" needs a
+/-- Status badge for a `Public Proof`, read from the Ledger alone. "Cannot be met" needs a
 certificate on the Ledger that no answer exists; an empty search proves nothing, and for a claim
 code there is no search at all. -/
 def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (EventAtom × Nat))
@@ -992,7 +998,7 @@ def renderPubWitnessBadge (bulletin : List ExecAttestation) (revealed : List (Ev
       else
         "<span class=\"pill pill-unknown\">◌ Not solved yet</span>"
 
-/-- Status badge of a `Commitment Match` condition `(pid, z, y)`: "Not opened yet" until index `z` is
+/-- Status badge of a `Commitment` condition `(pid, z, y)`: "Not opened yet" until index `z` is
 opened on the Ledger, then the opened value and, once a value is typed, whether it meets the
 condition (the empty field itself asks for the value). The commitment is picked in the row's
 chain (`commitStrip`); the exact condition is in the policy's formula above the diagram. -/
@@ -1303,7 +1309,9 @@ def renderElapsedTimeComposer (s : EditorState) (targetCanvas : CanvasNode) (suf
   else if eventRowHtml.isEmpty then durationRowHtml
   else durationRowHtml ++ "\n" ++ eventRowHtml
 
-/-- Live parameter controls for `AFTER (+Δ)` gates and leaves of the active policy draft/instance. -/
+/-- Condition rows of the open policy on `Lock Secret`: one row per `AFTER` gate (its waiting
+time) and one per leaf (its controls, status and chain). For the `Time` template, the composer's
+duration row instead. -/
 def renderInstanceLeafRows (s : EditorState) : String :=
   if s.activePolicyId == "timelock" then
     renderElapsedTimeComposer s s.canvas "pol" true
@@ -1652,10 +1660,9 @@ def canvasClauseList (s : EditorState) (isSchematic : Bool) (parentPath : NodePa
 
 end
 
-/-- 1-2 phrase natural-language description of what the active policy on `Lock Secret` asks for:
-generic sentences when parameters are unchosen (or in edit mode), concrete sentences once
-selected, and the recursive `canvasClause` grammar for composed (`AND` / `OR` / `NOT` / `k-of-n`)
-policies. -/
+/-- One sentence saying what the open policy on `Lock Secret` asks for: a generic sentence while
+parameters are unchosen (or in edit mode), a concrete one once they are chosen. Composed policies
+go through `canvasClause`. -/
 def renderPolicyHeadProse (s : EditorState) : String :=
   let isSchematic := s.structureMode
   match peelRootAtom [] false s.canvas with
@@ -1740,10 +1747,11 @@ The formula under the policy header is built from pieces, so that one descriptio
 plain text the tests compare and the HTML the page shows. Every condition reads as a statement
 about the Ledger, with short words where a formula would use a letter: what is posted to meet it
 is bound first, `∃signature ∈ Ledger : verify(pk₁, blob, signature)`, `∃opening ∈ Ledger :
-open(Trial, opening)[2] = 7`, `∃proof ∈ Ledger : verify(P(witness)·G = point, proof)` (a private proof: the
-witness is never posted), `∃code ∈ Ledger : …` (a public proof: met by posting the code or
-answer); a time reads the Ledger's clock, `time(Ledger) ≥ now + 24h`. A part not chosen yet is a
-slot that names its role, never a bare `?`. -/
+open(Trial, opening)[2] = 7`, `∃proof ∈ Ledger : verify(P(witness)·G = point, proof)` (a private
+proof: the witness is never posted, and the Ledger holds the verifier's signature on the
+statement, not the proof itself), `∃code ∈ Ledger : …` (a public proof: met by posting the code
+or answer); a time reads the Ledger's clock, `time(Ledger) ≥ now + 24h`. A part not chosen yet is
+a slot that names its role, never a bare `?`. -/
 
 /-- Join the parts of a `∧` / `∨` group; a group inside another group is parenthesised. -/
 def formulaGroup (nested : Bool) (sep : String) (parts : List (List FormulaTok)) :
@@ -1816,7 +1824,9 @@ def canvasAtomFormula (s : EditorState) (isSchematic : Bool) (path : NodePath) :
   | .time d => timeFormula s isSchematic path d
   | .kzg pid z y => commitFormula s isSchematic path pid z y " = "
   | .snark a2 a1 a0 y =>
-      -- A proof is on the Ledger; the witness itself never is.
+      -- The formula reads as if the proof were on the Ledger. The server checks the proof and
+      -- puts only the verifier's signature on the statement there; neither the proof nor the
+      -- witness is stored.
       let proves (rel : List FormulaTok) : List FormulaTok :=
         onLedger "priv" "proof" ++ fText "verify(" ++ rel ++ fText ", " ++
           fWord "priv" "proof" ++ fText ")"
@@ -1917,8 +1927,9 @@ def renderPolicyHeadFormula (s : EditorState) : String :=
 def renderPolicyHeadFormulaHtml (s : EditorState) : String :=
   formulaHtml (policyHeadFormula s)
 
-/-- Render Panel 1: `Lock Secret` — merges `Policy Templates` + on-the-fly `Policy` editor on top
-with the `Lock Secret` box directly below (no separate instance list or save-instance clutter). -/
+/-- Render page 1, `Lock Secret`: the `Policy Templates` list beside the open policy (sentence,
+formula, diagram, structure toolbar while editing, condition rows), with the `Lock Secret` form
+below. -/
 def renderLockSecretPage (s : EditorState) : String :=
   -- Built-in templates, atomic and composed, are fixed: nothing to edit. A custom policy (made
   -- with `+ New`) has one Edit button for its name and its structure; while editing, the button
@@ -2044,9 +2055,11 @@ def entryAnchor (s : EditorState) : EventAtom → Option String
 def showEntryJs (anchor : String) : String :=
   s!"showEntry('{escapeHtml (escapeJsSingle anchor)}')"
 
-/-- Chain colour class (`blob-commitment`, `blob-zk`, `blob-pw`, `blob-sig`), live tile state
-(`"done"`, `"dead"`, or `""`), and 5×5 `blobPictureSvg` of the chain entry behind `atom`, matching
-its tile on the chains below. -/
+/-- Chain colour class (`blob-commitment`, `blob-zk`, `blob-pw`, `blob-sig`), state (`"done"`,
+`"dead"` or `""`) and 5×5 `blobPictureSvg` of the chain entry behind `atom`. The picture is the
+one on the entry's tile on its chain. The state can differ from that tile's: for a commitment it
+follows the one value `z` (the tile: all values), and a declined signature is `"dead"` here (the
+tile: `"done"`). -/
 def entryTileVisual (s : EditorState) : EventAtom → String × String × String
   | .kzg pid z _ =>
       let entry? := s.kzgEntries.find? (·.id == pid)
@@ -2072,9 +2085,10 @@ def entryTileVisual (s : EditorState) : EventAtom → String × String × String
   | .time _ => ("", "", "")
   | .after anchor _ => entryTileVisual s anchor
 
-/-- Render a chain entry referenced inside a secret's sentence as a rich inline chain chip:
-its chain-coloured 5×5 `blobPictureSvg` mini-tile, its live resolved/declined state, and its bold
-name, linking to that entry on its chain (`showEntry`). -/
+/-- Render a chain entry named in a secret's sentence as an inline chip: the entry's
+`blobPictureSvg` tile in its chain's colour, a class for its state (`done` or `dead`), and its
+name. The chip is a button that shows the entry on its chain (`showEntry`), or plain text when
+the entry is on no chain. -/
 def renderBlobLink (s : EditorState) (atom : EventAtom) (name : String) : String :=
   let (kindCls, state, picture) := entryTileVisual s atom
   let stateCls := if state.isEmpty then "" else s!" blob-link-{state}"
@@ -2088,8 +2102,7 @@ def renderBlobLink (s : EditorState) (atom : EventAtom) (name : String) : String
   | none =>
       s!"<span class=\"blob-link{stateCls}\">{inner}</span>"
 
-/-- What a policy waits for, as one plain phrase in which every name is rendered as a rich inline
-chain chip linking to its entry on a chain (`policySentence` with rich entry chips). -/
+/-- `policySentence` as HTML: every name is drawn by `renderBlobLink`. -/
 def policySentenceHtml (s : EditorState) (pol : Policy) : String :=
   let named := fun (atom : EventAtom) (name : String) ↦ renderBlobLink s atom name
   plainMonotone
@@ -2106,8 +2119,8 @@ def commitmentFullyOpened (s : EditorState) (e : ExecKzgEntry) : Bool :=
       | .kzg p fIdx _ => p == e.id && fIdx == z
       | _ => false
 
-/-- Render the `Commitments Chain` card on `Ledger` (single-blob KZG commitments with 1-click
-`Open`). -/
+/-- Render the `Commitments Chain` card on `Ledger`: one row per KZG commitment with an `Open`
+button, and for a commitment to several values one button per value. -/
 def renderLedgerCommitmentsChain (s : EditorState) : String :=
   let tiles := s.kzgEntries.map fun e ↦
     blobTile "blob-commitment" (if commitmentFullyOpened s e then "done" else "")
@@ -2188,8 +2201,10 @@ def renderLedgerCommitmentsChain (s : EditorState) : String :=
     </div>
   </div>"
 
-/-- Render the `Private Proofs Chain` card on `Ledger` (public points `Y = P(w)·G`; `Prove` takes
-the code and publishes a zero-knowledge proof while keeping `w` hidden). -/
+/-- Render the `Private Proofs Chain` card on `Ledger`: one row per public point `Y = P(w)·G`.
+`Prove` sends the typed code to the server, which makes a proof (`execProveR1csIO`), checks it,
+and puts the verifier's attestation on the Ledger. Neither `w` nor the proof is put on the
+page. -/
 def renderLedgerZkConstraintsChain (s : EditorState) : String :=
   let tiles := s.zkConstraints.map fun t ↦
     blobTile "blob-zk" (blobStateOf s (.snark t.a2 t.a1 t.a0 t.sampleY))
@@ -2278,7 +2293,7 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
           else
             -- An open puzzle: with no answer typed, the simulated solver computes one.
             s!"<div class=\"chain-actions\">
-              <input aria-label=\"Answer for {escapeHtml p.title}\" id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" data-tip=\"Type an answer to check it, or leave empty and let the studio solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitReveal('{pidJs}', '{inputId}'); }\"/>
+              <input aria-label=\"Answer for {escapeHtml p.title}\" id=\"{inputId}\" class=\"input-sm\" type=\"text\" autocomplete=\"off\" placeholder=\"answer (optional)\" data-tip=\"Type an answer to check it, or leave empty and let the program solve the puzzle\" style=\"width:130px;padding:4px 7px;font-size:12px;\" onkeydown=\"if (event.key === 'Enter' &amp;&amp; !event.isComposing) \{ submitReveal('{pidJs}', '{inputId}'); }\"/>
               <button type=\"button\" class=\"btn btn-cyan\" style=\"padding:4px 10px;font-size:12px;\" onclick=\"submitReveal('{pidJs}', '{inputId}')\">Solve</button>
             </div>"
     s!"<div class=\"{rowCls}\">
@@ -2310,9 +2325,10 @@ def renderLedgerPubWitnessChain (s : EditorState) : String :=
   </div>"
 
 /-- Render the `Signatures Chain` card on `Ledger`: one entry per signature that a secret asks for
-(`signatureRequests`), with a `Sign` button: an authority that does not agree simply does not
-sign, so there is nothing to decline. Signing is an event of its own, like opening a
-commitment or proving, so it happens here and not on the secret that waits for it. -/
+(`signatureRequests`), with a `Sign` button and no button to decline (the server still accepts a
+decline, `triggerSigNow` with `expected: false`, and such an entry reads `Declined`). Signing is
+an event of its own, like opening a commitment or proving, so it happens here and not on the
+secret that waits for it. -/
 def renderLedgerSignaturesChain (s : EditorState) : String :=
   let requests := signatureRequests s
   let ids := requests.map fun (oid, tag) ↦ s!"entry-sig-{oid}-{tag}"
@@ -2371,7 +2387,8 @@ public proofs. Events happen on their own chains, never on a secret's row. Each 
 beside its descriptions as a small chain of data tiles, one per entry. -/
 def renderLedgerPage (s : EditorState) : String :=
   let validLits := s.bulletin.map ExecAttestation.lit
-  -- The three latest activity lines; the full list is in the Details drawer.
+  -- The three latest activity lines. The page shows no others (`worldLog` keeps up to
+  -- `worldLogCap`).
   let activityHtml :=
     match s.worldLog.take 3 with
     | [] =>
@@ -2598,8 +2615,9 @@ def renderStudioInner (s : EditorState) : String :=
     else
       let cls := if s.noticeIsError then "notice notice-error" else "notice notice-info"
       s!"<div id=\"notice\" class=\"{cls}\" role=\"status\">{escapeHtml s.notice}</div>"
-  -- The browser keeps typed-but-unsent text and open drawers across a redraw only while this
-  -- context (page, policy, mode) is unchanged.
+  -- The browser keeps typed-but-unsent text, open drawers and focus across a redraw only while
+  -- this context (page, policy, mode) is unchanged. The secret's name and value fields are kept
+  -- across a change of context too (`CONDIS_KEEP`).
   let uiCtx := s!"{s.activeTab}:{s.activePolicyId}:{if s.structureMode then "edit" else "view"}"
   let clockRun := if !s.clockPaused then "true" else "false"
   s!"<div class=\"topbar\">
@@ -2619,7 +2637,8 @@ def renderStudioInner (s : EditorState) : String :=
 
   {pageBody}"
 
-/-- Render the full standalone HTML5 document served at `GET /` and `GET /studio`. -/
+/-- Render the whole HTML document served at `GET /` and `GET /studio`. The stylesheet and the
+script are inline; the fonts are loaded from fonts.googleapis.com. -/
 def renderFullStudioPage (s : EditorState) : String :=
   s!"<!DOCTYPE html>
 <html lang=\"en\" data-build=\"{studioAssetsTag}\">

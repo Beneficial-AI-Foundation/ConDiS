@@ -9,16 +9,20 @@ module
 public import ConDiS.UI.Model
 
 /-!
-# Verified MVU State Transitions (`EditorState.update`)
+# State transitions (`EditorState.update`)
 
-Defines typed user and world-simulation actions (`UIAction`) across:
-1. **`Lock Secret`**: `createNewPolicy`, `selectSavedPolicy`, `renameActivePolicy`, visual gate &
-   leaf edits (automatically synced into `savedPolicies`), and `usePolicyToLock`.
-2. **`2. Lock Secret`**: `selectLockPolicy`, `instantiateLockLeaf` (per-leaf value instantiation),
-   `setSecretDraft`, and `sealSecret`.
-3. **`Ledger`**: `stepWorld` (the **Time Arrow** advancing `t` and processing real cryptographic
-   witnesses from `WorldEvent`, automatically unlocking satisfied secrets on the Ledger via
-   `execDisclose` + `execVerifyDisclosure`), `replayWorld`, `resetWorld`, and `seedDemoSecrets`.
+`UIAction` lists the actions and `EditorState.update` applies one to the state.
+`update_preserves_wellFormed` (`ConDiS/UI/Proofs.lean`) shows that every action preserves
+`WellFormedEditor`. No theorem is about what an action does to the Ledger, the bulletin or the
+clock.
+
+- `Lock Secret`: `selectSavedPolicy`, `createNewPolicy`, `renameActivePolicy`, the structure edits
+  (kept in step with `savedPolicies`), the parameter edits (`updateInstanceLeaf`,
+  `updateInstanceAfter`, `setCommitmentMatch`, …) and `sealSecret`.
+- `Ledger`: the clock (`stepWorldBy`, `tickWorld`), events (`emitWorldEventsNow`,
+  `openCommitment`), `replayWorld`, `resetWorld` and `seedDemoSecrets`. The clock and event
+  actions end with `reconcileLedger`, which unlocks the secrets whose policy is met
+  (`execDisclose`, then `execVerifyDisclosure`).
 -/
 
 @[expose] public section
@@ -29,39 +33,54 @@ open ConDiS.Exec
 
 /-- Typed action dispatched to `EditorState.update`. -/
 inductive UIAction where
-  /-- Switch top-level workspace tab (`1` = Policies, `2` = Secret, `3` = Ledger). -/
+  /-- Switch page: `tab ≤ 1` is `Lock Secret`, anything else is `Ledger`. -/
   | setTab (tab : Nat)
   /-- Select a policy template from `savedPolicies` on `Lock Secret`. -/
   | selectSavedPolicy (policyId : String)
-  /-- Create a brand-new custom policy template (plus its first named instance) in `Lock Secret`. -/
+  /-- Add a custom policy template `custom_{n}` (it starts as `defaultNewPolicy`), open it and
+  enter edit mode. No instance is made. -/
   | createNewPolicy (title : String)
   /-- Rename the currently active policy template in `Lock Secret`. -/
   | renameActivePolicy (newTitle : String)
   /-- Toggle template gate/class structure editing mode on `Lock Secret`. -/
   | toggleStructureMode
-  /-- Select a named `PolicyInstance` on `Lock Secret` to inspect/edit its concrete leaf values. -/
+  /-- Open the saved `PolicyInstance` `instanceId` on the canvas; an empty id, or the id already
+  open, goes back to the template. No control on the page sends this. -/
   | selectPolicyInstance (instanceId : String)
-  /-- Create a new named `PolicyInstance` for the active template on `Lock Secret`. -/
+  /-- Save the canvas as a new `PolicyInstance` of the open template and make it the one to lock.
+  No control on the page sends this. -/
   | createPolicyInstance (name : String)
-  /-- Rename the currently selected `PolicyInstance` on `Lock Secret`. -/
+  /-- Store the canvas in the open `PolicyInstance` and, when `newName` is not empty, rename it.
+  No control on the page sends this. -/
   | renamePolicyInstance (newName : String)
-  /-- Update a concrete leaf constraint of the active `PolicyInstance` on `Lock Secret`. -/
+  /-- Set the condition at `path` on `canvas` to `atom`, mark `path` as chosen in
+  `selectedFeedPaths` (and in `editedValuePaths` for a commitment or a public proof), and copy the
+  change to the open `PolicyInstance`, if any. -/
   | updateInstanceLeaf (path : NodePath) (atom : EventAtom)
-  /-- Update the `+delta` cooldown of an `AFTER` gate on the active `PolicyInstance`. -/
+  /-- Set the delay, in seconds, of the `AFTER` gate at `path` on `canvas` and mark it as
+  chosen. -/
   | updateInstanceAfter (path : NodePath) (deltaHours : Nat)
-  /-- Update the prescribed elapsed duration (in minutes) on the active `Elapsed Time` instance. -/
+  /-- Set the waiting time, in seconds (`≥ 1`; the parameter is named `deltaMinutes`), of the
+  `Time` template's canvas and mark it as chosen. The canvas changes only when the open policy is
+  `timelock` (or `relative_time`, a template that no longer exists). -/
   | setElapsedDuration (deltaMinutes : Nat)
-  /-- Select the optional trigger `Event Type` (`""` = from `Now` / Absolute Time) on `Elapsed Time`. -/
+  /-- Choose the kind of event that starts the waiting period (`""` = none: a time counted from
+  locking). Only the composer's event row sends it, and that row is no longer shown. -/
   | setElapsedTriggerType (templateId : String)
-  /-- Select the optional trigger `Event Instance` (`""` = from `Now` / Absolute Time) on `Elapsed Time`. -/
+  /-- Choose a saved instance as the event that starts the waiting period (`""` = none). Only the
+  composer's event row sends it, and that row is no longer shown. -/
   | setElapsedTriggerInstance (instanceId : String)
-  /-- Configure an inline atomic trigger event (optionally negated) inside `Elapsed Time`. -/
+  /-- Set the event that starts the waiting period to `atom`, under a `NOT` when `negated`. Only
+  the composer's event row sends it, and that row is no longer shown. -/
   | setElapsedTriggerAtom (atom : EventAtom) (negated : Bool)
-  /-- Send the active `PolicyInstance` from `Lock Secret` to `Lock Secret` for locking. -/
+  /-- Make the open `PolicyInstance` the one to lock (`lockInstanceId`, `lockCanvas`). With none
+  open, the canvas is first saved as a new instance (for `data_check` none is saved). No control
+  on the page sends this. -/
   | usePolicyToLock
   /-- Focus a node on the `Lock Secret` SVG circuit canvas. -/
   | selectNode (path : NodePath)
-  /-- Collapse the inline structure bar on `Lock Secret`. -/
+  /-- Set `editingOpen := false`. Nothing reads that field, and no control on the page sends
+  this. -/
   | closeEditor
   /-- Append a new `Signature` leaf to the gate at `path`. -/
   | addChildLeaf (path : NodePath)
@@ -71,23 +90,26 @@ inductive UIAction where
   | addSnarkChild (path : NodePath)
   /-- Append a new `Public Proof` leaf to the gate at `path`. -/
   | addPubWitnessChild (path : NodePath)
-  /-- Append a new `Record Match` leaf to the gate at `path`. -/
+  /-- Append a new `Commitment` leaf to the gate at `path`. -/
   | addKzgChild (path : NodePath)
-  /-- Change the gate type (`AND`, `OR`, `NOT`, `THRESHOLD`) of the gate at `path`. -/
+  /-- Change the kind of the gate at `path` (`AND`, `OR`, `NOT`, `AFTER`, `THRESHOLD`). -/
   | setGateKind (path : NodePath) (kind : GateKind)
   /-- Increment or decrement `k` on a `THRESHOLD k` gate at `path` (clamped to `1..n`). -/
   | adjustThreshold (path : NodePath) (delta : Int)
-  /-- Wrap the sub-circuit at `path` inside a new parent gate (`NOT`, `AND`, `OR`, `THRESH`). -/
+  /-- Put the node at `path` under a new gate (`NOT`, `AND`, `OR`, `AFTER`, `THRESHOLD`). -/
   | wrapNode (path : NodePath) (kind : GateKind)
   /-- Conjoin the sub-circuit at `path` with a `Time` condition. -/
   | wrapWithTime (path : NodePath)
-  /-- Remove the node at `path` (or unwrap unary `NOT`), preserving parent well-formedness. -/
+  /-- Remove the node at `path`, keeping the tree well formed. A unary `NOT` or `AFTER` is
+  unwrapped instead: at the root, or when `path` is its child. -/
   | deleteNode (path : NodePath)
   /-- Replace the leaf class/default at `path` in template structure mode. -/
   | updateLeaf (path : NodePath) (atom : EventAtom)
-  /-- Pick a named `PolicyInstance` on `Lock Secret` to visualise and lock a secret under it. -/
+  /-- Make the saved `PolicyInstance` `instanceId` the one to lock and switch to page 2, which is
+  now `Ledger`. No control on the page sends this. -/
   | selectSecretInstance (instanceId : String)
-  /-- Select a template's default policy on `Lock Secret`. -/
+  /-- Put the first saved instance of template `policyId`, or else the template itself, on
+  `lockCanvas` and switch to page 2, which is now `Ledger`. No control on the page sends this. -/
   | selectLockPolicy (policyId : String)
   /-- Update concrete leaf parameters at `path` on `lockCanvas`. -/
   | instantiateLockLeaf (path : NodePath) (atom : EventAtom)
@@ -97,21 +119,25 @@ inductive UIAction where
   | setSecretNameDraft (name : String)
   /-- Update the draft secret plaintext on `Lock Secret`. -/
   | setSecretDraft (secret : String)
-  /-- Seal `secretDraft` under `lockCanvas.toPolicy` with fresh OS CSPRNG `coins` onto `Ledger`. -/
+  /-- Lock `secretDraft` under the policy of `canvas` (of `lockCanvas` when `lockInstanceId` is
+  set), with time conditions resolved against `currentTime` (`Policy.resolveNow`), using the
+  caller's `coins`. The new entry goes on `ledger` and the page switches to `Ledger`. Nothing
+  changes if `execDepositWithCoins` fails. -/
   | sealSecret (coins : DepositCoins)
   /-- Seed multiple sample sealed secrets onto `Ledger`
   (`(secretName, instanceTitle, policy, secret, coins)`). -/
   | seedDemoSecrets (items : List (String × String × Policy × String × DepositCoins))
   /-- Toggle the inline Policy Tree visualization for `blobId` on `Ledger`. -/
   | toggleLedgerPolicy (blobId : String)
-  /-- Advance the **Time Arrow** (`t → t + 1` s), validate & record newly arisen `WorldEvent`
-  witnesses, and automatically unlock any newly satisfied secrets on the `Ledger`. -/
+  /-- Advance the clock by one second, apply `events`, and unlock the secrets whose policy is now
+  met. -/
   | stepWorld (events : List WorldEvent)
-  /-- Advance the **Time Arrow** by `deltaSeconds` (`≥ 1`), emit the oblivious beacon pulse
-  `σ_{t + deltaSeconds}`, and unlock newly satisfied secrets in `O(1)` time. -/
+  /-- Advance the clock by `deltaSeconds` (`≥ 1`) in one step: sign the time-beacon round
+  `t + deltaSeconds` and any earlier round a secret names, apply `events`, and unlock the secrets
+  whose policy is now met. The work does not grow with `deltaSeconds`. -/
   | stepWorldBy (deltaSeconds : Nat) (events : List WorldEvent)
-  /-- Quietly advance the live Ledger clock by `1` second without routine log headlines,
-  pruning unreferenced transient beacon entries. -/
+  /-- Advance the clock by one second without a clock headline in the log. Beacon signatures and
+  receipts for rounds that no secret names are dropped. -/
   | tickWorld
   /-- Pause or resume the automatic `1 s` Ledger clock. -/
   | toggleClockPause
@@ -121,13 +147,16 @@ inductive UIAction where
   /-- Start a fresh world at `startUnix` with new KZG dataset parameters and an empty `Ledger`. -/
   | resetWorld (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
       (startUnix : Nat := defaultStartUnixSec)
-  /-- Publish a custom public data record `[v₀, v₁, v₂, v₃]` (committed via KZG interpolation). -/
+  /-- Add a commitment `rec{n}` to the four values `[v₀, v₁, v₂, v₃]`, with blinding scalar 0. No
+  control on the page sends this. -/
   | publishCustomRecord (name : String) (v0 v1 v2 v3 : Nat)
   /-- Commit an arbitrary non-empty list of values (`1..8` scalars) under a fresh blinding scalar. -/
   | commitValues (name : String) (values : List Nat) (blindingScalar : Nat)
   /-- Commit named variables `(varName, value)` (`1..6` variables) under a fresh blinding scalar. -/
   | commitNamedValues (name : String) (vars : List (String × Nat)) (blindingScalar : Nat)
-  /-- Configure a single-blob `Commitment Match` (`=` or `≠`) on `1. Lock Secret`. -/
+  /-- Make the open policy one commitment condition: value 0 of commitment `pid`, compared (`=`,
+  or `≠` when `negated`) with `y`. `onSecretTab` says whether `y` was typed: only then is `y`
+  used and the value marked as chosen. `hasFeed` says whether a commitment was picked. -/
   | setCommitmentMatch (onSecretTab : Bool) (pid : String) (y : Nat) (negated : Bool)
       (hasFeed : Bool := true)
   /-- Open commitment `pid` on the Ledger (all variables if `varIdx? = none`, or just `varIdx?`). -/
@@ -159,11 +188,11 @@ namespace CanvasNode
 def defaultLeaf : CanvasNode :=
   .leaf (.sig "pk1" blobScopeTag)
 
-/-- Default `Time` leaf inserted when adding an `Elapsed Time` (`Now + 24h`) condition. -/
+/-- Default `Time` leaf: `Now + 24h`. -/
 def defaultTimeLeaf : CanvasNode :=
   .leaf (.time 86400)
 
-/-- Default `Private Proof` leaf (`ZK Recovery Key`). -/
+/-- Default `Private Proof` leaf: `defaultZkAtom`, the starter entry `Recovery Credential`. -/
 def defaultSnarkLeaf : CanvasNode :=
   .leaf defaultZkAtom
 
@@ -171,7 +200,8 @@ def defaultSnarkLeaf : CanvasNode :=
 def defaultPubWitnessLeaf : CanvasNode :=
   .leaf defaultPwAtom
 
-/-- Default `Sealed Commitment` leaf (`Embargoed Clinical Trial: Passed = 1`). -/
+/-- Default `Commitment` leaf: value 0 of the starter commitment `trial` (`Clinical Trial`)
+equals 1. -/
 def defaultKzgLeaf : CanvasNode :=
   .leaf (.kzg "trial" 0 1)
 
@@ -238,9 +268,9 @@ def adjustThresholdOp (delta : Int) : CanvasNode → CanvasNode
       .gate (.thresholdGate (clampThreshold nextK cs.length)) cs
   | other => other
 
-/-- Local operator: wrap any well-formed node inside a parent logic gate.
-Monotonic `Time` / `AFTER` subtrees cannot be negated in non-interactive Witness Encryption, so
-`NOT` is a safe no-op when `n.containsTimeAtom = true`. -/
+/-- Local operator: put `n` under a new gate. `AND`, `OR` and `THRESHOLD` (as `2 of 2`) take
+`defaultLeaf` as a second child; `AFTER` gets a delay of at least 1. `NOT` leaves `n` unchanged
+when `n.containsTimeAtom`. -/
 def wrapNodeOp (kind : GateKind) (n : CanvasNode) : CanvasNode :=
   match kind with
   | .notGate => if n.containsTimeAtom then n else .gate .notGate [n]
@@ -249,7 +279,7 @@ def wrapNodeOp (kind : GateKind) (n : CanvasNode) : CanvasNode :=
   | .orGate => .gate .orGate [n, defaultLeaf]
   | .thresholdGate _ => .gate (.thresholdGate 2) [n, defaultLeaf]
 
-/-- Local operator: wrap node `n` in `AND(n, Time >= 5)`. -/
+/-- Local operator: wrap node `n` in `AND(n, defaultTimeLeaf)` (`Now + 24h`). -/
 def wrapWithTimeOp (n : CanvasNode) : CanvasNode :=
   .gate .andGate [n, defaultTimeLeaf]
 
@@ -280,8 +310,10 @@ def eraseIdxList {α : Type} : List α → Nat → List α
   | _ :: xs, 0 => xs
   | x :: xs, i + 1 => x :: eraseIdxList xs i
 
-/-- Local operator at parent: delete child `idx` when ≥2 children exist (clamping threshold),
-or unwrap if removing the sole child or unary `NOT` / `AFTER`. -/
+/-- Local operator at the parent of the node to delete: a unary `NOT` or `AFTER` is replaced by
+its child. Otherwise child `idx` is removed; an `AND`, `OR` or `THRESHOLD` left with one child is
+replaced by that child, a gate left with none by `defaultLeaf`, and a threshold's `k` is clamped
+to the new arity. -/
 def deleteChildOrUnwrapOp (idx : Nat) : CanvasNode → CanvasNode
   | .gate .notGate [c] => c
   | .gate (.afterGate _) [c] => c
@@ -375,7 +407,7 @@ def renameInstanceList (iid newName : String) :
       if inst.id == iid then { inst with name := newName } :: rest
       else inst :: renameInstanceList iid newName rest
 
-/-- Extract the prescribed elapsed duration (in seconds, `≥ 1`) from an `Elapsed Time` policy. -/
+/-- Extract the prescribed elapsed duration (in seconds, `≥ 1`) from a `Time` policy. -/
 def extractElapsedMinutes : Policy → Nat
   | .atom (.time d) => max 1 d
   | .after d _ => max 1 d
@@ -387,8 +419,8 @@ def extractCanvasElapsedMinutes : CanvasNode → Nat
   | .gate (.afterGate d) _ => max 1 d
   | _ => 86400
 
-/-- Update the duration `cleanD` of an `Elapsed Time` `CanvasNode`, preserving any attached
-`AFTER` trigger subtree when in Relative mode. -/
+/-- Update the duration `cleanD` of a `Time` `CanvasNode`: an `AFTER` gate with one child keeps
+the child and gets the new delay; anything else becomes a `.time` leaf. -/
 def setCanvasElapsedDuration (cleanD : Nat) : CanvasNode → CanvasNode
   | .gate (.afterGate _) [c] => .gate (.afterGate (max 1 cleanD)) [c]
   | _ => .leaf (.time (max 1 cleanD))
@@ -398,14 +430,15 @@ def lookupCommTitle (entries : List ExecKzgEntry) (pid : String) (z : Nat) : Str
   let base := (entries.find? (·.id == pid)).map (·.displayName) |>.getD pid
   if z == 0 then base else s!"{base}[#{z}]"
 
-/-- Human-readable label for a `Commitment Match` policy (`"Buyout Offer = 250"`, `"Security Audit ≠ 0"`). -/
+/-- Human-readable label for a `Commitment` policy (`"Buyout Offer = 250"`,
+`"Security Audit ≠ 0"`). -/
 def describeCommitmentPolicy (entries : List ExecKzgEntry) : Policy → String
   | .atom (.kzg pid z y) => s!"{lookupCommTitle entries pid z} = {y}"
   | .not (.atom (.kzg pid z y)) => s!"{lookupCommTitle entries pid z} ≠ {y}"
   | _ => "Commitment Match"
 
-/-- Concise human-readable description of a trigger `Policy` for auto-naming `Elapsed Time` /
-`Relative Time` instances when no explicit name was typed. -/
+/-- Short description of a trigger `Policy`, used to name a `Time` policy or a Time gate when no
+name was typed. -/
 def describeShortTrigger (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (hasVal : Bool := true) (zks : List WitnessPolyTemplate := [])
     (pws : List PublicWitnessTemplate := []) : Policy → String
@@ -421,7 +454,7 @@ def describeShortTrigger (oracles : List ExecOracleKey) (entries : List ExecKzgE
   | .atom (.pubWitness k t) => statementTitle zks pws (.pubWitness k t)
   | _ => "event"
 
-/-- Compute the display name for an `Elapsed Time` or `Relative Time` policy `pol`. -/
+/-- Compute the display name for a `Time` policy or a Time gate `pol`. -/
 def suggestTimelockName (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (insts : List PolicyInstance) (trigInstId : String) (pol : Policy)
     (hasVal : Bool := true) (zks : List WitnessPolyTemplate := [])
@@ -457,7 +490,7 @@ def suggestInstanceName (oracles : List ExecOracleKey) (entries : List ExecKzgEn
 def addEditedPath (path : NodePath) (ps : List NodePath) : List NodePath :=
   if ps.contains path then ps else ps ++ [path]
 
-/-- Concise live label for the policy currently configured on `1. Lock Secret`. -/
+/-- Label of the policy open on `1. Lock Secret`, from the parameters chosen so far. -/
 def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEntry)
     (zkConstraints : List WitnessPolyTemplate)
     (pubWitnesses : List PublicWitnessTemplate)
@@ -523,17 +556,18 @@ def describeLivePolicy (oracles : List ExecOracleKey) (entries : List ExecKzgEnt
   else
     tplTitle
 
-/-- Summary label for the live policy currently edited on `Lock Secret`. -/
+/-- `describeLivePolicy` for the policy open on `Lock Secret`. -/
 def livePolicySummary (s : EditorState) : String :=
   describeLivePolicy s.oracles s.kzgEntries s.zkConstraints s.pubWitnessEntries s.policyInstances
     s.selectedFeedPaths s.editedValuePaths s.elapsedTriggerInstId s.activePolicyId s.policyNameDraft
     s.canvas.toPolicy
 
-/-- Active `Elapsed Time` / `Relative Time` canvas being edited on `1. Lock Secret`. -/
+/-- The canvas being edited on `1. Lock Secret` (`s.canvas`). -/
 def curTimelockCanvas (s : EditorState) : CanvasNode :=
   s.canvas
 
-/-- Apply a well-formed `newCanvas` update to `Elapsed Time` or `Relative Time` on `1. Lock Secret`. -/
+/-- Put `newCanvas` on `1. Lock Secret` when the open policy is `timelock` (or `relative_time`, a
+template that no longer exists); otherwise leave `s` unchanged. -/
 def applyTimelockCanvasUpdate (s : EditorState) (newCanvas : CanvasNode)
     (newTrigInstId : String) : EditorState :=
   let pol' := newCanvas.toPolicy
@@ -593,8 +627,9 @@ def allLedgerSignedLits (entries : List LedgerEntry) : List SignedLit :=
     e.blob.policy.toNNF.leafLiterals.foldl
       (fun acc2 l ↦ if acc2.contains l then acc2 else acc2 ++ [l]) acc) []
 
-/-- Collect all distinct underlying base `EventAtom`s referenced across all sealed entries on
-`ledger` (stripping outer `.after` shifts so world event simulation can fire trigger events). -/
+/-- Collect the distinct base `EventAtom`s named by the policies on `ledger`, with outer `.after`
+shifts removed. `emitKzgForOpenedVars` uses it to find the `.kzg` atoms, including those under a
+waiting period. -/
 def allLedgerAtoms (entries : List LedgerEntry) : List EventAtom :=
   entries.foldl (fun acc e ↦
     let ats := (CanvasNode.ofPolicy e.blob.policy).distinctAtoms.map EventAtom.baseAtom
@@ -638,7 +673,8 @@ def emitAfterAttestationsPass (oracles : List ExecOracleKey)
                             [s!"{formatDuration delta} have passed since: {describe anchorLit}."])
         | _ => (curBul, curInc, logs)) (bul, incLog, [])
 
-/-- Fixed-point relative-time verifier evaluation (supports nested `AFTER` gates up to depth `3`). -/
+/-- Three passes of `emitAfterAttestationsPass`, each working on the attestations and receipts
+left by the one before. It does not iterate to a fixed point. -/
 def emitAfterAttestations (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
     (bul : List ExecAttestation) (incLog : List ExecInclusionReceipt)
@@ -679,11 +715,13 @@ def allLedgerTimeRounds (entries : List LedgerEntry) : List Nat :=
     | .time ep => some ep
     | _ => none
 
-/-- Oblivious `drand` / `tlock` beacon archive up to `currentRound`: publishes the current beacon
-signature `σ_{currentRound}` (even on an empty ledger) unless `publishCurrent = false`, and serves
-any already-elapsed historical round signature `σ_r` (`1 ≤ r ≤ currentRound`) asked for in
-`archiveQueries` in `O(1)` time. A signature and its inclusion receipt cost about a second, so a
-caller passes `publishCurrent = false` when nothing on the Ledger can use `σ_{currentRound}`. -/
+/-- Time-beacon signatures up to `currentRound`. The beacon is the server: it signs a round number
+with the demo key of `timeBeaconId` (`execBeaconSignRound`). This adds to `existingBul` the
+signature for `currentRound` (unless `publishCurrent = false` or `currentRound = 0`) and for each
+round `r` in `archiveQueries` with `1 ≤ r ≤ currentRound`, skipping rounds already signed. Past
+rounds are signed on request, not read from an archive. Signing a round and issuing its inclusion
+receipt take two pairings and several scalar multiplications, so a caller passes
+`publishCurrent = false` when nothing on the Ledger can use the signature for `currentRound`. -/
 def emitBeaconArchiveUpTo (oracles : List ExecOracleKey)
     (existingBul : List ExecAttestation) (archiveQueries : List Nat) (currentRound : Nat)
     (publishCurrent : Bool := true) : List ExecAttestation :=
@@ -717,8 +755,9 @@ def emitKzgForOpenedVars (kzgParams : ExecKzgPublicParams) (kzgEntries : List Ex
               acc ++ [{ lit := lit, witness := wit }]
     | _ => acc) bul
 
-/-- Cryptographically check every sealed `LedgerEntry` against `bulletin`: as soon as an entry's
-policy is satisfied, `execDisclose` + `execVerifyDisclosure` unlocks the secret inline! -/
+/-- For every entry of `entries` that is still locked, try `execDisclose` against `bulletin`; when
+it returns a proof that `execVerifyDisclosure` accepts, store the proof and mark the entry
+unlocked at time `t`. -/
 def reconcileLedger (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
     (bulletin : List ExecAttestation) (t : Nat)
@@ -752,10 +791,13 @@ def secretNameByBlob (ledger : List LedgerEntry) (blobId : String) : String :=
   | some e => e.secretName
   | none => ""
 
-/-- Validate and apply a single `WorldEvent` to `bulletin` and `revealedWitnesses` (ignoring if
-its atom is already attested so world trajectories remain epistemically consistent). The log
-lines are plain sentences: `titleOf` names a private-proof or public-witness statement by its
-chain entry title, and `secretNameOf` names the secret a signature is bound to (`""` if unknown). -/
+/-- Apply one `WorldEvent` to the bulletin and `revealedWitnesses`. An event whose atom is already
+attested, either way, is ignored, so this function never adds a second outcome for an atom. A
+signature is made with the authority's stored key; a proof, a revealed witness or a no-answer
+claim is checked by its bridge; a commitment opening is computed from the stored polynomial. The
+log lines are plain sentences: `titleOf` names a private-proof or public-witness statement by its
+chain entry title, and `secretNameOf` names the secret a signature is bound to (`""` if unknown).
+-/
 def applyWorldEvent (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams) (kzgEntries : List ExecKzgEntry)
     (titleOf : EventAtom → String) (secretNameOf : String → String)
@@ -820,12 +862,13 @@ def applyWorldEvent (oracles : List ExecOracleKey)
             (bul ++ [{ lit := lit, witness := wit }], revWits,
               logs ++ [s!"{slot} opened: {actual}."])
 
-/-- Advance `s` by `deltaMinutes` (`≥ 1`), emitting the oblivious beacon pulse at `t'`, recording
-any new `WorldEvent`s into the Timestamp Log, and reconciling all sealed secrets on `ledger`.
-When `quiet` is `true`, routine clock headlines are omitted and unreferenced transient `.time`
-entries are pruned so long live sessions remain `O(|ledger|)`; the pulse at `t'` is then only
-emitted when something can use it (a time condition at `t'`, or `afterConditionDue`), since the
-next quiet step prunes it otherwise. -/
+/-- Advance the clock of `s` by `deltaMinutes` seconds (at least 1; the parameter counts seconds,
+despite its name), to `t'`: apply `events`, sign the time-beacon round `t'`, issue Timestamp Log
+receipts for new attestations, attest the relative-time conditions that are due, and unlock the
+secrets whose policy is now met. When `quiet` is `true`, no clock headline is logged, and beacon
+signatures and receipts for rounds that no secret names are dropped, so the bulletin does not grow
+by one entry per second. The round `t'` is then signed only when something can use it (a time
+condition at `t'`, or `afterConditionDue`), since the next quiet step drops it otherwise. -/
 def applyWorldStepBy (s : EditorState) (deltaMinutes : Nat) (events : List WorldEvent)
     (quiet : Bool := false) : EditorState :=
   let dt := max 1 deltaMinutes

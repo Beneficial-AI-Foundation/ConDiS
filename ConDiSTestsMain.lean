@@ -102,7 +102,8 @@ def main : IO Unit := do
     (zeroProof.secret == "ZERO-COIN-SECRET".toUTF8 &&
       execVerifyDisclosure defaultOracles kzgParams kzgEntries zeroBlob zeroProof)
 
-  -- 4. OS CSPRNG semantic security & Tate pairing bilinearity
+  -- 4. Two deposits of the same (policy, secret) with fresh OS randomness differ; Tate pairing
+  -- bilinearity on one example
   let some csprngBlob1 ← execDepositIO defaultOracles kzgParams kzgEntries polZero "SAME-SECRET".toUTF8
     | throw <| IO.userError "execDepositIO #1 failed"
   let some csprngBlob2 ← execDepositIO defaultOracles kzgParams kzgEntries polZero "SAME-SECRET".toUTF8
@@ -117,7 +118,8 @@ def main : IO Unit := do
   assertCond "SS512 Tate pairing bilinearity e(7G, 13G) = e(G, G)^91"
     (e1 == e2 && e1 != Fp2.one)
 
-  -- 5. Blinded Commit-then-Reveal Record Match (KZG WE) with ZERO signers (`oracles = []`!)
+  -- 5. Commitment conditions (KZG) with an empty oracle list (`oracles = []`): deposit, opening,
+  -- disclosure
   let blind1 := mkCommittedRecord kzgParams.srsG1Powers "tmp" "Blinded#1" [1, 1, 1, 0] 111
   let blind2 := mkCommittedRecord kzgParams.srsG1Powers "tmp" "Blinded#2" [1, 1, 1, 0] 222
   assertCond "Blinded KZG batch commitments hide identical [1,1,1,0] tables under distinct randomness"
@@ -151,7 +153,7 @@ def main : IO Unit := do
     (witNeg.length == 2 && negProof.secret == "BUG-BOUNTY-ALERT-SECRET".toUTF8 &&
       execVerifyDisclosure [] kzgParams kzgEntries negBlob negProof)
 
-  -- 6. Zero-knowledge proof of a private code statement
+  -- 6. Private-proof prover: a proof for the right `w` verifies; no proof is made for a wrong `w`
   let yRecov := zkStatementNat 1 97 1337 84729
   let yLinear := zkStatementNat 0 7 3 5
   let some zkRecov ← execProveR1csIO 1 97 1337 yRecov 84729
@@ -280,7 +282,8 @@ def main : IO Unit := do
       bridged.any (fun a ↦ a.witness.length == 1 &&
         a.witness.all (execBlsVerify zkOracle.pubKey a.lit)))
 
-  -- 7. Full Studio Flow: Single-Blob `Commitment Match` & private proofs (ledger-defined instances, 1-click Open & Prove ZK)!
+  -- 7. Studio flow through `EditorState.update`: a commitment condition and a private proof, each
+  -- locked, then opened or proven
   let stOneBlobPol :=
     ((initialEditorState.update (.selectSavedPolicy "data_check")).update
       (.commitValues "My Bid" [777] 12345)).update
@@ -324,7 +327,7 @@ def main : IO Unit := do
       bezoutUnlocked.unlockedProof?.isSome &&
       bezoutUnlocked.verified)
 
-  -- Symmetrical private proofs: register polynomial constraint on Ledger, lock secret on the fly, & 1-click Prove ZK!
+  -- Private proof: register a statement on the Ledger, lock a secret under it, then prove
   let customSecretW := 91234
   let customTargetY := zkStatementNat 1 97 1337 customSecretW
   let stZkPol := ([
@@ -370,7 +373,7 @@ def main : IO Unit := do
     (stSealed.ledger.length == 1 &&
       (stSealed.ledger.headD default).secretName == "Merger Vault Key")
 
-  -- Expand the Policy Tree on Ledger & step Time Arrow with arising witnesses
+  -- Expand the policy panel on the Ledger, then step the clock with two events
   let stExpanded := (stSealed.update (.toggleLedgerPolicy sealedBid)).update (.stepWorld [
     .kzgEvent "rec6" 3 44,
     .snarkPos 0 7 3 yLinear zkLinear
@@ -398,7 +401,7 @@ def main : IO Unit := do
       (htmlLedger.splitOn "ZK Constraints Chain").length == 1 &&
       (htmlLedger.splitOn "Policy Tree · Oracle + Proof Gate").length ≥ 2)
 
-  -- 8. Realistic Public Proof Predicates & On-the-Fly Template Editing on `Lock Secret`
+  -- 8. Public proof predicates, and parameters chosen on `Lock Secret`
   -- 321 is the 3-digit tag of 42 under the prefix `ConDiS.PubWitness.Hash|`, computed outside Lean
   -- (Python `hashlib`); the same search there finds answers to puzzle #7 (the first is 436).
   let hTag42 := sha256TagMod1000 42
@@ -415,7 +418,8 @@ def main : IO Unit := do
       execIsPubWitnessUnsatisfiable .discreteLog 0 &&
       execIsPubWitnessUnsatisfiable .powNonce 0)
 
-  -- Edit `pub_witness` template on the fly twice (Factor(2021) & DiscreteLog(48694)) and lock directly!
+  -- Edit `pub_witness` template on the fly twice (Factor(2021) & DiscreteLog(48694)) and lock
+  -- directly.
   let stInst1Pre := ([
     UIAction.selectSavedPolicy "pub_witness",
     UIAction.updateInstanceLeaf [] (.pubWitness .factor 2021),
@@ -434,7 +438,7 @@ def main : IO Unit := do
   let cInst2 ← sampleDepositCoinsIO stInst2Pre.canvas.toPolicy.toNNF
   let stAfter2 := stInst2Pre.update (.sealSecret cInst2)
 
-  -- Step 1: reveal w=43 for Factor(2021) ONLY -> Factor Bounty unlocks, DLP Escape stays locked!
+  -- Step 1: reveal w=43 for Factor(2021) only -> Factor Bounty unlocks, DLP Escape stays locked.
   let stTick1 := stAfter2.update (.stepWorld [.pubWitnessPos .factor 2021 43])
   let facEntry := (stTick1.ledger.find? (·.secretName == "Factor Bounty")).getD default
   let dlogEntry1 := (stTick1.ledger.find? (·.secretName == "DLP Escape")).getD default
@@ -443,7 +447,8 @@ def main : IO Unit := do
       dlogEntry1.unlockedProof?.isNone &&
       stTick1.revealedWitnesses.contains (.pubWitness .factor 2021, 43))
 
-  -- Step 2: reveal w=19 for 5^w≡48694 -> second secret unlocks and Ledger displays [revealed w=19]!
+  -- Step 2: reveal w=19 for 5^w ≡ 48694 (mod 65537): the second secret unlocks and its Ledger row
+  -- reads `solved 19`.
   let stTick2 := stTick1.update (.stepWorld [.pubWitnessPos .discreteLog 48694 19])
   let dlogEntry2 := (stTick2.ledger.find? (·.secretName == "DLP Escape")).getD default
   let htmlTick2 := renderFullStudioPage stTick2
@@ -451,7 +456,8 @@ def main : IO Unit := do
     (dlogEntry2.unlockedProof?.isSome && dlogEntry2.verified &&
       (htmlTick2.splitOn "solved 19").length ≥ 2)
 
-  -- Concrete live template view vs. Edit Structure schematic view + zero pre-reveal KZG leakage + blank target inputs
+  -- The open policy with parameters unchosen and chosen, and in edit mode. The page shows no
+  -- commitment value before it is typed or opened, and value fields start empty.
   let stLiveSwap := initialEditorState.update (.selectSavedPolicy "htlc_swap")
   let htmlLiveSwap := renderFullStudioPage stLiveSwap
   let htmlLiveSwapPicked :=
@@ -537,7 +543,7 @@ def main : IO Unit := do
       blockedNotTime == .leaf (.time 86400) &&
       blockedNotAfter == .gate (.afterGate 21600) [.leaf (.sig "pk1" "ok")])
 
-  -- Dynamic `Now + 1s` edited on the fly: resolves relative to `currentTime` at each lock!
+  -- Dynamic `Now + 1s` edited on the fly: resolves relative to `currentTime` at each lock.
   let stDyn1Pre := ([
     UIAction.selectSavedPolicy "timelock",
     UIAction.setElapsedDuration 1,
@@ -632,7 +638,8 @@ def main : IO Unit := do
       govAtR363.unlockedProof?.isSome &&
       govAtR363.verified)
 
-  -- 12. Per-Secret `blobId` Signature Binding (`@blob`) + Key-Only `SIGN` → `Secret` Lock Box!
+  -- 12. A signature is bound to one secret: `@blob` becomes that secret's `blobId`, so a signature
+  -- for one secret does not open another. The `SIGN` card shows the authority's key label.
   let stSigLive := initialEditorState.update (.selectSavedPolicy "single_sig")
   let htmlUnpickedSig := renderFullStudioPage stSigLive
   let htmlBoardSig :=
@@ -656,7 +663,7 @@ def main : IO Unit := do
   let entryBeta0 := (stBothSealed.ledger.find? (·.secretName == "Vault Beta")).getD default
   let bidAlpha := entryAlpha0.blob.blobId
   let bidBeta := entryBeta0.blob.blobId
-  -- Authority pk₁ signs ONLY Vault Alpha's blobId -> Vault Alpha unlocks, Vault Beta stays locked!
+  -- Authority pk₁ signs only Vault Alpha's blobId -> Vault Alpha unlocks, Vault Beta stays locked.
   let stAfterAlphaSig := stBothSealed.update (.stepWorld [.sigEvent "pk1" bidAlpha true])
   let entryAlpha1 := (stAfterAlphaSig.ledger.find? (·.secretName == "Vault Alpha")).getD default
   let entryBeta1 := (stAfterAlphaSig.ledger.find? (·.secretName == "Vault Beta")).getD default
@@ -689,8 +696,8 @@ def main : IO Unit := do
       decodeBlobFrames (encodeBlobFrames govAtR363.blob) == some govAtR363.blob &&
       decodeBlobFrames (encodeBlobFrames dlogEntry2.blob) == some dlogEntry2.blob)
 
-  -- 12. HTTP layer (`applyClientRequestIO`): statements are named by chain entry id or by the
-  -- secret's own literal, never by number; a refused action leaves a notice and changes nothing.
+  -- 12b. HTTP layer (`applyClientRequestIO`): a request names a statement by its chain entry id,
+  -- never by its numbers; a refused action leaves a notice and changes nothing.
   let stHttp0 := initialEditorState.update (.selectSavedPolicy "secret_proof")
   let stHttp1 ← applyClientRequestIO stHttp0
     "{\"kind\":\"instActiveSnark\",\"path\":\"root\",\"zkId\":\"rabin_pass\"}"
@@ -729,9 +736,9 @@ def main : IO Unit := do
       (htmlZkIds.splitOn "value=\"rabin_pass\" selected").length ≥ 2 &&
       (htmlZkIds.splitOn s!"value=\"{rabinTpl.a2},{rabinTpl.a1},{rabinTpl.a0},").length == 1)
 
-  -- 13. Claim codes are a real hash lock (`PubPredKind.hashLock`). The reference values below were
-  -- computed outside Lean (Python `hashlib`), so they check SHA-256, the domain prefix and the
-  -- witness encoding together.
+  -- 13. Claim codes are a full SHA-256 hash lock (`PubPredKind.hashLock`). The reference values
+  -- below were computed outside Lean (Python `hashlib`), so they check SHA-256, the domain prefix
+  -- and the witness encoding together.
   let swapLockRef : Nat := 0x2dbabc5688ef2559fdcc94cfd464d31e41e7749c0adede7850781fcc4693d2e2
   let lockBlue := hashLockTarget "blue-heron-17"
   assertCond "Claim code: the lock is SHA-256 of the code (reference value); the witness reads back as text"
@@ -907,8 +914,9 @@ def main : IO Unit := do
       (fullDemoPage.splitOn "1 min/s").length == 1 &&
       (fullDemoPage.splitOn "+1 min").length ≥ 2)
 
-  -- 14. Plain view. Outside the math view (between the `<!--math-->` markers) and the Details
-  -- drawer, no page shows a formula, a hex tag or a round number.
+  -- 14. Plain view. Outside the math view (between the `<!--math-->` markers), no page shows a
+  -- formula, a hex tag or a round number. (`plainBody` still cuts at a `tech-drawer` element; the
+  -- page has none.)
   let plainBody := fun (st : EditorState) ↦
     let main := ((renderStudioInner st).splitOn "<details class=\"tech-drawer\"").headD ""
     String.join <| (main.splitOn "<!--math-->").map fun part ↦
@@ -921,7 +929,8 @@ def main : IO Unit := do
   let lockPages := starterPolicies.map fun sp ↦
     initialEditorState.update (.selectSavedPolicy sp.id)
   let structPages := lockPages.map (·.update .toggleStructureMode)
-  -- A busy Ledger: seeded secrets, one event of every kind, a clock step, all policies opened.
+  -- A busy Ledger: seeded secrets, a proof, a revealed code, two opened commitments, a clock step,
+  -- every policy panel open, and a refused answer.
   let seedBusy ← buildSeedDemoActionIO initialEditorState
   let stBusy0 := initialEditorState.update seedBusy
   let stBusy1 ← applyClientRequestIO stBusy0
@@ -946,8 +955,9 @@ def main : IO Unit := do
       stBusy5.ledger.all (·.unlockedProof?.isSome) &&
       stBusy5.worldLog.any (fun ln ↦ (ln.splitOn "6h have passed since").length ≥ 2))
 
-  -- The math view keeps the exact data: full statement, full lock, commitment, unlock timestamp,
-  -- with zero "Round" or "r#" vocabulary anywhere on the page (including Details).
+  -- The math view shows the statement with a short label of its point, the full lock, the
+  -- commitment and the unlock time, and never the words "Round" or "r#". The full coordinates of
+  -- a point are printed only by `zkMathText … true`, which no page calls.
   let htmlBusy := renderStudioInner stBusy5
   assertCond "Math view: exact statement, lock, commitment, and UTC unlock time with zero Round vocabulary"
     ((htmlBusy.splitOn (s!"<b>Public:</b> the point <span style=\"white-space:nowrap;\">" ++
@@ -1068,9 +1078,8 @@ def main : IO Unit := do
       stEmbargo2.worldLog.any (· == "Exploit Embargo Key unlocked.") &&
       (secretNamed stSeed1 "Atomic Swap Key").unlockedProof?.isSome)
 
-  -- Signatures Chain. Signing happens there: one entry per signature that a secret asks for. An
-  -- authority that does not agree simply does not sign, so there is no Decline. Escrow with Timeout
-  -- opens when both sign, or after a day.
+  -- Signatures Chain. Signing happens there: one entry per signature that a secret asks for. The
+  -- page offers Sign and no Decline. Escrow with Timeout opens when both sign, or after a day.
   let stEsc0 := initialEditorState.update (.selectSavedPolicy "escrow_timeout")
   let stEscUnset ← applyClientRequestIO stEsc0
     "{\"kind\":\"sealSecret\",\"secretName\":\"Escrow Key\",\"secret\":\"ESCROW-PAYLOAD\"}"
@@ -1213,7 +1222,8 @@ def main : IO Unit := do
 
   -- 16. Lock Secret. A public proof condition names the object behind it in plain words; the
   -- math view says what is public and what the witness is. The chain it draws on sits in its row.
-  -- (The Details drawer repeats every entry's math, so these checks look at the page above it.)
+  -- (`aboveDetails` cuts the page at a `tech-drawer` element. The Details drawer is gone, so it
+  -- returns the whole page.)
   let aboveDetails := fun (st : EditorState) ↦
     ((renderStudioInner st).splitOn "<details class=\"tech-drawer\"").headD ""
   let stPw := initialEditorState.update (.selectSavedPolicy "pub_witness")
@@ -1360,8 +1370,8 @@ def main : IO Unit := do
         "{ submitSealSecret(); }")).length == 3 &&
       (htmlPw.splitOn " title=\"").length == 1)
 
-  -- 17. Consistency and accessibility, checked on every page the suite builds: Lock Secret for
-  -- each starter policy (plain and in structure mode) and three Ledger states.
+  -- 17. Consistency and accessibility, checked on these pages: Lock Secret for each starter
+  -- policy (plain and in structure mode) and three Ledger states.
   let pages5 : List String :=
     (lockPages ++ structPages ++ [stBusy5, stEsc1, stSeedLedger]).map renderStudioInner
   -- Attributes of every `<tag …>` in a page (the text up to the first `>`).
@@ -1409,7 +1419,8 @@ def main : IO Unit := do
       pages5.any (fun html ↦ !(lacks html "class=\"pill pill-code\"")))
 
   -- 18. Policy header descriptions & symbolic formulas (`.policy-head-desc` + `Show math`):
-  -- default unselected generic variant, parameter-selected concrete variant, and `Edit Structure`.
+  -- default unselected generic variant, parameter-selected concrete variant, and edit mode (the
+  -- `Edit` button).
   let stHdSig := initialEditorState.update (.selectSavedPolicy "single_sig")
   let stHdSigPicked := stHdSig.update (.updateInstanceLeaf [] (.sig "pk1" blobScopeTag))
   let stHdSigStruct := stHdSig.update .toggleStructureMode
@@ -1522,8 +1533,9 @@ def main : IO Unit := do
         ((renderStudioInner st).splitOn "class=\"policy-head-desc\"").length == 2)
 
   -- 19. Registering a new signing authority (`+ New authority...` / `registerAuthority`) samples a
-  -- fresh BLS keypair `(sk, pk = sk·G)`, selects it on the active leaf, renders `pk₄` in prose,
-  -- formula, and SVG, lists it on the `Signatures Chain` once locked, and unlocks on `Sign`.
+  -- fresh BLS keypair `(sk, pk = sk·G)`, selects it on the active leaf, names it in the sentence
+  -- (`Escrow Agent`), the formula (`pk₄`) and the diagram (`Escrow… (pk₄)`), lists it on the
+  -- `Signatures Chain` once locked, and unlocks on `Sign`.
   let stAuth0 := initialEditorState.update (.selectSavedPolicy "single_sig")
   let htmlAuth0 := renderStudioInner stAuth0
   let stAuth1 ← applyClientRequestIO stAuth0

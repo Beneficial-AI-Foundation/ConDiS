@@ -10,11 +10,14 @@ public import Lean.Data.Json
 public import ConDiS.Exec.Backend
 
 /-!
-# Canonical Prefix-Free Wire Codecs and JSON Adapters
+# Wire frames: encoders, decoders and a JSON summary
 
-Defines total, prefix-free `WireFrame` encoders and decoders for `EventAtom` (`.sig`, `.time`,
-`.snark`, `.kzg`), `SignedLit`, `Policy`, `CurvePoint`, multi-ephemeral `ExecLeafEntry`,
-`ExecServerBlob`, multi-element `ExecAttestation`, and `ExecDisclosureProof`.
+Encoders into lists of `WireFrame`, and decoders from them, for `EventAtom` (all six
+constructors), `PubPredKind`, `SignedLit`, `Policy`, `CurvePoint`, `ExecLeafEntry`,
+`ExecServerBlob`, `ExecAttestation` and `ExecDisclosureProof`. `ConDiS/Wire/Proofs.lean` proves
+that each decoder inverts its encoder (for the streaming decoders: with any frames after the
+encoding left over). Frames are also serialized to bytes (`frameToBytes`); there is no decoder
+from bytes and no theorem about the byte form. `blobToJson` is the summary served at `/api/blobs`.
 -/
 
 @[expose] public section
@@ -23,7 +26,7 @@ namespace ConDiS.Wire
 
 open ConDiS.Exec
 
-/-- Canonical self-delimiting wire frame element. -/
+/-- One element of a frame stream: a tag byte, a natural number, a string or a byte string. -/
 inductive WireFrame where
   /-- Constructor tag byte. -/
   | tag (t : UInt8)
@@ -218,7 +221,7 @@ def decodeLeafEntry (fs : List WireFrame) : Option (ExecLeafEntry × List WireFr
   | .nat V :: fs3 => some ({ lit := lit, ephemerals := Us, maskedShare := V }, fs3)
   | _ => none
 
-/-- Encode an `ExecServerBlob` into canonical wire frames. -/
+/-- Encode an `ExecServerBlob` into wire frames. -/
 def encodeBlobFrames (b : ExecServerBlob) : List WireFrame :=
   [.str b.blobId] ++
     encodePolicyFrames b.policy ++
@@ -226,7 +229,7 @@ def encodeBlobFrames (b : ExecServerBlob) : List WireFrame :=
     encodeListWith encodeLeafEntry b.encryptedLeaves ++
     [.bytes b.payloadCt.ciphertext, .bytes b.payloadCt.macTag]
 
-/-- Decode an `ExecServerBlob` from canonical wire frames. -/
+/-- Decode an `ExecServerBlob` from wire frames. -/
 def decodeBlobFrames (fs : List WireFrame) : Option ExecServerBlob := do
   match fs with
   | .str blobId :: fs1 =>
@@ -257,12 +260,12 @@ def decodeAttestation (fs : List WireFrame) : Option (ExecAttestation × List Wi
   let (wit, fs2) ← decodeListWith decodeCurvePoint fs1
   some ({ lit := lit, witness := wit }, fs2)
 
-/-- Encode an `ExecDisclosureProof` into canonical wire frames. -/
+/-- Encode an `ExecDisclosureProof` into wire frames. -/
 def encodeProofFrames (p : ExecDisclosureProof) : List WireFrame :=
   [.str p.blobId, .bytes p.secret, .bytes p.opening] ++
     encodeListWith encodeAttestation p.attestations
 
-/-- Decode an `ExecDisclosureProof` from canonical wire frames. -/
+/-- Decode an `ExecDisclosureProof` from wire frames. -/
 def decodeProofFrames (fs : List WireFrame) : Option ExecDisclosureProof := do
   match fs with
   | .str blobId :: .bytes secret :: .bytes opening :: fs1 =>
@@ -273,7 +276,9 @@ def decodeProofFrames (fs : List WireFrame) : Option ExecDisclosureProof := do
 
 /-! ## Binary Byte Serialization of `WireFrame` Streams & JSON Summary Helpers -/
 
-/-- Serialize a single `WireFrame` to self-delimiting bytes (`kind[1B] || len[4B] || payload`). -/
+/-- Serialize one `WireFrame` to bytes. A tag is `0x01 ‖ t`. A number, a string or a byte string
+is `kind[1B] ‖ len[4B, big-endian] ‖ payload`, with kind `0x02`, `0x03`, `0x04`; a number's
+payload is its decimal digits in ASCII. -/
 def frameToBytes : WireFrame → ByteArray
   | .tag t => ByteArray.mk #[0x01, t]
   | .nat n =>
@@ -285,11 +290,11 @@ def frameToBytes : WireFrame → ByteArray
   | .bytes bs =>
       ByteArray.mk #[0x04] ++ ConDiS.Exec.Sha256.u32be bs.size.toUInt32 ++ bs
 
-/-- Serialize a list of `WireFrame`s into a canonical `ByteArray`. -/
+/-- Serialize a list of `WireFrame`s into a `ByteArray`. -/
 def framesToByteArray (fs : List WireFrame) : ByteArray :=
   fs.foldl (fun acc f ↦ acc ++ frameToBytes f) ByteArray.empty
 
-/-- Serialize an `ExecServerBlob` to canonical wire bytes. -/
+/-- Serialize an `ExecServerBlob` to wire bytes. -/
 def encodeBlobBytes (b : ExecServerBlob) : ByteArray :=
   framesToByteArray (encodeBlobFrames b)
 

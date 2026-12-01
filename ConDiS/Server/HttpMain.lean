@@ -39,7 +39,8 @@ def parseGateSlug (g : String) (deltaSecs : Nat := 21600) : GateKind :=
   | "thresh" => .thresholdGate 2
   | _ => .andGate
 
-/-- Sample an unbiased nonzero scalar `sk ∈ {1, …, q - 1}` from OS CSPRNG via rejection sampling. -/
+/-- Sample a scalar `sk ∈ {1, …, q - 1}` from the OS CSPRNG: `sampleUniformScalarIO`, repeated
+while the result is 0. -/
 partial def sampleNonzeroScalarIO : IO Nat := do
   let x ← sampleUniformScalarIO
   if x == 0 then sampleNonzeroScalarIO else return x
@@ -82,15 +83,16 @@ def isClockTick (body : String) : Bool :=
   | .ok j => (j.getObjValAs? String "kind").toOption == some "tickClock"
   | .error _ => false
 
-/-- Construct the initial studio state starting at the current UTC time with a freshly sampled
-OS-CSPRNG world record catalog. -/
+/-- Initial studio state: the clock at the current UTC second, and KZG parameters and starter
+commitments freshly sampled (`sampleRandomKzgWorldIO`). -/
 def mkInitialStudioStateIO : IO EditorState := do
   let (kp, ke) ← sampleRandomKzgWorldIO
   let now ← nowUnixSecondsIO
   return initialEditorState.update (.resetWorld kp ke now)
 
-/-- Build 4 realistic demo secrets spanning `Commitments Chain`, `Private Proofs Chain`,
-`Public Proofs Chain`, and a Time gate in the shared world, using fresh OS CSPRNG `DepositCoins`. -/
+/-- Build the action that seeds 4 demo secrets: one on a commitment value (`Buyout Offer = 250`),
+one on a private proof, one on a claim code, and one under a Time gate (6h after
+`Security Audit ≠ 0`), each with coins sampled from the OS CSPRNG. -/
 def buildSeedDemoActionIO (_st : EditorState) : IO UIAction := do
   let pOffer : Policy := .atom (.kzg "offer" 0 250)
   let pRecov : Policy := .atom defaultZkAtom
@@ -199,7 +201,8 @@ def secretTextOf (j : Lean.Json) : String :=
 /-- Reveal a public witness for the statement `(pk, tgt)` with the text the user typed (`""` when
 nothing was typed). `title` names the statement in notices; `demoCode` is the public demo code of
 a starter entry (`""` otherwise).
-- Claim code: the typed code (or the demo code) must hash to the lock. Nobody can search for it.
+- Claim code: the typed code (or the demo code) must hash to the lock. The server never searches
+  for it.
 - Puzzle: a typed answer is checked; with no text the simulated solver searches the bounded domain.
 
 A refused candidate becomes a notice and changes nothing in the shared world. -/
@@ -278,12 +281,13 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           return curState.update (.createNewPolicy title)
       | "renameActivePolicy" =>
           let title := (j.getObjValAs? String "title").toOption.getD ""
-          -- A built-in atomic template keeps its name.
+          -- A built-in template keeps its name.
           return if curState.activePolicyIsFixed then curState
             else curState.update (.renameActivePolicy title)
       | "toggleStructureMode" =>
-          -- The Edit / Done button. A built-in atomic template cannot be edited; leaving edit mode
-          -- also applies the name typed in the header (`title`, when not empty).
+          -- The Edit / Done button. A built-in template cannot be edited. The name sent with the
+          -- request (`title`, when not empty: Done sends the name typed in the template list) is
+          -- applied before the mode changes.
           let title := (j.getObjValAs? String "title").toOption.getD ""
           let named :=
             if title.trimAscii.isEmpty then curState
@@ -666,8 +670,8 @@ def applyClientRequestIO (prevState : EditorState) (body : String) : IO EditorSt
           let act ← buildSeedDemoActionIO curState
           return curState.update act
       | "stepWorld" =>
-          -- The clock only moves time: it never signs, declines, proves or reveals behind the
-          -- user's back.
+          -- A step carries no `WorldEvent`: no authority signs or declines, nothing is proved or
+          -- revealed. Only the time beacon, the relative-time verifier and the Timestamp Log sign.
           let rawSteps := (j.getObjValAs? Nat "steps").toOption.getD 1
           let deltaSecs := min (max rawSteps 1) 31536000
           return curState.update (.stepWorldBy deltaSecs [])
@@ -767,7 +771,7 @@ def runStudioServer (port : UInt16 := 8080) : IO Unit := Async.block do
   let clockSeenMs ← IO.mkRef (initSt.startTime * 1000)
   let addr : Net.SocketAddress := .v4 ⟨.ofParts 127 0 0 1, port⟩
   let server ← Server.serve addr { stateRef, lock, clockSeenMs : StudioHandler }
-  IO.println s!"ConDiS studio listening at http://127.0.0.1:{port}"
+  IO.println s!"ConDiS listening at http://127.0.0.1:{port}"
   server.waitShutdown
 
 end ConDiS.Server

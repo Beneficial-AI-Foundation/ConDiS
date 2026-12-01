@@ -7,11 +7,12 @@ Authors: Beneficial AI Foundation
 module
 
 /-!
-# Zero-Dependency Pure-Lean SHA-256, MGF1-SHA256, and HMAC-SHA256
+# SHA-256, MGF1-SHA256 and HMAC-SHA256 in Lean
 
-Standalone FIPS 180-4 SHA-256, RFC 8017 §B.2.1 MGF1-SHA256, and FIPS 198-1 HMAC-SHA256 over
-core Lean `ByteArray` without pulling `Mathlib` into native executable link closures (keeping
-`condis-studio` and `condis-tests` compact ~2 MB binaries).
+SHA-256 (FIPS 180-4), MGF1 with SHA-256 (RFC 8017 §B.2.1) and HMAC-SHA256 (FIPS 198-1) over
+`ByteArray`. The file imports nothing, so the executables `condis-studio` and `condis-tests` do
+not link `Mathlib` through it. No theorem is about these functions; the test suite checks a few
+outputs against fixed reference values.
 -/
 
 @[expose] public section

@@ -7,21 +7,18 @@ Authors: Beneficial AI Foundation
 module
 
 /-!
-# Visual Policy Studio, Public Record Tables & Live Ledger Stylesheet and Browser Shim
+# Stylesheet and browser script of the studio page
 
-Provides clean styling for:
-- Left-grouped top bar (`Policies`, `Lock Secret`, `Ledger`);
-- `Policy List` separated into `Atomic` and `Composed` sections;
-- Class-first condition inspector + data-table `Record Match` browser;
-- `Ledger` cards with named secrets, clickable policy buttons, and expandable live evaluated
-  Policy Trees placing event pills directly onto the circuit leaves.
+Two string constants: `studioCss`, the stylesheet, and `studioClientJs`, the script that sends
+each action to `/api/ui/action` and redraws `#studio-root` from the answer.
+`renderFullStudioPage` puts them in the page's `<style>` and `<script>`.
 -/
 
 @[expose] public section
 
 namespace ConDiS.UI
 
-/-- Complete CSS stylesheet for `ConDiS`. -/
+/-- The stylesheet of the studio page. -/
 def studioCss : String := r#"
 :root {
   --bg: #f4f6fa;
@@ -975,9 +972,10 @@ span.math { flex-basis: 100%; }
 }
 "#
 
-/-- Client-side event forwarder talking to `/api/ui/action`. Every action redraws the whole page from
-the server's answer; the code below keeps what the server does not know about across that redraw:
-text typed but not yet sent, open drawers and keyboard focus. Actions run one at a time, in order,
+/-- Browser script of the page. It sends each action to `/api/ui/action` and replaces the content
+of `#studio-root` with the server's answer (a clock tick whose answer differs only in the clock
+updates the clock text alone). It keeps across that redraw what the server does not know: text
+typed but not yet sent, open drawers and keyboard focus. Actions run one at a time, in order,
 and a redraw waits until the mouse button is up, so a click that follows a field edit still lands.
 This is a raw string: it must not contain a double quote directly followed by a hash sign. -/
 def studioClientJs : String := r#"
@@ -1109,7 +1107,8 @@ async function condisSend(payload, resetIds) {
     });
     if (!res.ok) {
       if (!isTick) {
-        condisClientNotice('The studio answered with an error (' + res.status + '). Nothing changed.');
+        condisClientNotice(
+          'The program answered with an error (' + res.status + '). Nothing changed.');
       }
       return;
     }
@@ -1139,7 +1138,7 @@ async function condisSend(payload, resetIds) {
   } catch (err) {
     console.error('ConDiS request failed:', err);
     if (!isTick) {
-      condisClientNotice('Could not reach the studio. Is it still running?');
+      condisClientNotice('Could not reach the program. Is it still running?');
     }
   } finally {
     condisInFlight = false;
