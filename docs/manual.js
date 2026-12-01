@@ -22,6 +22,34 @@ document.addEventListener("DOMContentLoaded", () => {
     mark.className = "wip-mark";
     mark.textContent = "Work in progress";
     titleBox.append(mark);
+
+    // The search box lies over the right end of the header. Where it would cover the capsule,
+    // a second capsule shows at the top of the page's text instead (`wip-below`, manual.css).
+    const page = document.querySelector("main .content-wrapper");
+    if (page) {
+      const below = mark.cloneNode(true);
+      below.classList.add("wip-mark-below");
+      page.prepend(below);
+      let watched = null;
+      const sizes = new ResizeObserver(() => place());
+      function place() {
+        const search = document.getElementById("search-wrapper");
+        if (!search) return;
+        if (search !== watched) {
+          watched = search;
+          sizes.observe(search);
+        }
+        const covered =
+          mark.getBoundingClientRect().right + 8 > search.getBoundingClientRect().left;
+        document.body.classList.toggle("wip-below", covered);
+      }
+      sizes.observe(titleBox);
+      const title = titleBox.querySelector(".header-title");
+      if (title) sizes.observe(title);
+      // A script adds the search box to the header after the page has loaded.
+      new MutationObserver(place).observe(titleBox.parentElement, { childList: true });
+      place();
+    }
   }
 
   // A link back to the app, on every page. The app serves the manual one folder below itself

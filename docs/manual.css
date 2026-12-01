@@ -164,6 +164,26 @@ header .header-title-wrapper { display: flex; align-items: center; gap: .8rem; }
   white-space: nowrap;
   cursor: default;
 }
+/* Room for the capsule. The search box lies over the right end of the header. In the theme it
+   is 24rem wide on a window wider than 700px, and then covers the capsule on a window narrower
+   than about 920px; here it stays 12rem wide, its width on a narrow window, up to 1100px. */
+@media screen and (700px < width <= 1100px) {
+  :root { --search-bar-width: 12rem; }
+}
+/* Where the search box would still cover the capsule, manual.js sets `wip-below` on the page:
+   the capsule in the header is hidden and one at the top of the page's text shows instead. */
+.wip-mark-below { display: none; width: fit-content; margin: .6rem auto 0; }
+.wip-below header .wip-mark { visibility: hidden; }
+.wip-below .wip-mark-below { display: block; }
+/* On a narrow window the theme's search box covers the end of the title. Here it is no wider
+   than what the menu button, the App link and the title leave; its list of results keeps its
+   width and ends at the right edge. */
+@media screen and (width <= 700px) {
+  #search-wrapper .combobox .cb_edit {
+    width: min(var(--search-bar-width), calc(100vw - 14.5rem));
+  }
+  #search-wrapper ul[role="listbox"] { right: 0; }
+}
 
 /* Hover explanations. An element with a data-tip attribute shows its text in one bubble (see
    manual.js). A phrase that explains itself this way has a dotted underline. */
