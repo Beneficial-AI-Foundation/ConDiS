@@ -122,7 +122,7 @@ code, .mono {
   color: #fff;
 }
 /* Right end of the top bar: the pink `Work in progress` capsule (the whole project is one),
-   then the two reading switches, `Show math` and `Show proofs`. The second is a link to the
+   then the two reading switches, `Show math` and `Show specs`. The second is a link to the
    manual, drawn like the first. */
 .top-tools {
   margin-left: auto;

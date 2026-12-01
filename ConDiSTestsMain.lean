@@ -39,7 +39,7 @@ private def testDocumentation : IO Unit := IO.FS.withTempDir fun root => do
   let absent ← Async.block (serveDocumentation root "/docs/absent/")
   assertCond "Missing documentation returns 404" (absent.line.status == .notFound)
 
-/-- The top bar: the pink `Work in progress` capsule, then `Show math` and `Show proofs`. The
+/-- The top bar: the pink `Work in progress` capsule, then `Show math` and `Show specs`. The
 link opens the manual in the same tab (the manual has a link back), by a relative address, so
 it also works where the app is published under a sub-path. Hover text is in `data-tip`, never
 in `title`. -/
@@ -48,11 +48,11 @@ private def testTopBar : IO Unit := do
   let bar := ((html.splitOn "<div class=\"topbar\">").getD 1 "").splitOn "<span id=\"ui-ctx\""
     |>.headD ""
   let zone := ((bar.splitOn "<div class=\"top-tools\">").getD 1 "")
-  assertCond "Top bar: the Work in progress capsule, then Show math and Show proofs"
+  assertCond "Top bar: the Work in progress capsule, then Show math and Show specs"
     ((zone.splitOn "id=\"math-toggle\"").length == 2 &&
       (zone.splitOn ">Show math</button>").length == 2 &&
-      (zone.splitOn "id=\"proofs-link\"").length == 2 &&
-      (zone.splitOn ">Show proofs</a>").length == 2 &&
+      (zone.splitOn "id=\"specs-link\"").length == 2 &&
+      (zone.splitOn ">Show specs</a>").length == 2 &&
       (zone.splitOn "<span class=\"wip-mark\">Work in progress</span>").length == 2 &&
       ((zone.splitOn "wip-mark").headD "").length < ((zone.splitOn "math-toggle").headD "").length)
   assertCond "Top bar: the manual link is relative, opens in the same tab, and is no page tab"

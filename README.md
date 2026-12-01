@@ -18,15 +18,13 @@
   &nbsp;·&nbsp;
   <a href="https://codespaces.new/Beneficial-AI-Foundation/ConDiS">Run it in GitHub Codespaces</a>
   &nbsp;·&nbsp;
-  <a href="https://beneficial-ai-foundation.github.io/ConDiS/docs/">Read the manual</a>
+  <a href="https://beneficial-ai-foundation.github.io/ConDiS/docs/">Spec docs</a>
 </p>
 
 <p align="center">
   <img src="assets/lock-secret.png" width="860"
        alt="The Lock Secret page: a policy opened by two signatures or after 24 hours">
 </p>
-
-A policy states the conditions under which a secret is disclosed.
 
 **Atomic policies**
 
@@ -49,7 +47,8 @@ A policy states the conditions under which a secret is disclosed.
 - **Vault Recovery**: a private proof is given, or a waiting time has elapsed and two of three
   authorities sign.
 
-Custom policies combine conditions with *and*, *or*, *k of n* and time gates.
+**Custom composed policies** can be created by the user, combining atomic policies with *and*,
+*or*, *threshold* and *time* gates.
 
 ConDiS is written in Lean 4 and comes with proofs about its design that Lean has checked.
 
@@ -57,6 +56,9 @@ ConDiS is written in Lean 4 and comes with proofs about its design that Lean has
 
 > [!NOTE]
 > **In progress.** This list, and the statements behind it, are still to be reviewed.
+> 
+> See also the [Verso blueprint docs](https://beneficial-ai-foundation.github.io/ConDiS/docs/).
+
 
 213 theorems, checked by Lean, with no `sorry`.
 
@@ -66,8 +68,6 @@ ConDiS is written in Lean 4 and comes with proofs about its design that Lean has
   - Example: if the policy is not satisfied, the shares reveal nothing about the secret.
 - **Not yet proved:** that the cryptography the program runs matches the mathematical model.
 
-The exact statements are in the [manual](https://beneficial-ai-foundation.github.io/ConDiS/docs/),
-also a work in progress. In the app, **Show proofs** opens it.
 
 ## Run it locally
 
@@ -75,9 +75,5 @@ also a work in progress. In the app, **Show proofs** opens it.
 lake exe cache get && lake build
 .lake/build/bin/condis-studio --port 8080     # then open http://127.0.0.1:8080
 ```
-
-To have the manual behind **Show proofs** as well, start the app with `scripts/docs-studio.sh`,
-which renders the manual first. Its pages are in `docs/`, written in
-[Verso](https://github.com/leanprover/verso).
 
 Apache License 2.0. Copyright (c) 2026 Beneficial AI Foundation.

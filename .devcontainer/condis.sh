@@ -24,7 +24,7 @@ case "${1:-}" in
       exit 1
     fi
     chmod +x "$PROGRAM"
-    # The manual is optional: without it the app runs and "Show proofs" says it is not here.
+    # The manual is optional: without it the app runs and "Show specs" says it is not here.
     rm -rf "$MANUAL"
     mkdir -p "$MANUAL"
     if fetch condis-docs.tar.gz "$MANUAL/docs.tar.gz"; then

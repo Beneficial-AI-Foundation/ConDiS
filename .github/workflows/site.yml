@@ -55,7 +55,7 @@ jobs:
         run: scripts/docs-studio.sh --render-only
 
       # The site: the recorded demo at its root and the whole manual under docs/, which is where
-      # the demo's "Show proofs" link points.
+      # the demo's "Show specs" link points.
       - name: Record the demo and add the manual
         run: |
           .lake/build/bin/condis-studio record --out _site \
