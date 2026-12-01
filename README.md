@@ -17,6 +17,8 @@
   <a href="https://beneficial-ai-foundation.github.io/ConDiS/"><b>Try the recorded demo</b></a>
   &nbsp;·&nbsp;
   <a href="https://codespaces.new/Beneficial-AI-Foundation/ConDiS">Run it in GitHub Codespaces</a>
+  &nbsp;·&nbsp;
+  <a href="https://beneficial-ai-foundation.github.io/ConDiS/docs/">Read the manual</a>
 </p>
 
 <p align="center">
@@ -64,7 +66,8 @@ ConDiS is written in Lean 4 and comes with proofs about its design that Lean has
   - Example: if the policy is not satisfied, the shares reveal nothing about the secret.
 - **Not yet proved:** that the cryptography the program runs matches the mathematical model.
 
-A manual with the exact statements is in preparation.
+The exact statements are in the [manual](https://beneficial-ai-foundation.github.io/ConDiS/docs/),
+also a work in progress. In the app, **Show proofs** opens it.
 
 ## Run it locally
 
@@ -72,5 +75,9 @@ A manual with the exact statements is in preparation.
 lake exe cache get && lake build
 .lake/build/bin/condis-studio --port 8080     # then open http://127.0.0.1:8080
 ```
+
+To have the manual behind **Show proofs** as well, start the app with `scripts/docs-studio.sh`,
+which renders the manual first. Its pages are in `docs/`, written in
+[Verso](https://github.com/leanprover/verso).
 
 Apache License 2.0. Copyright (c) 2026 Beneficial AI Foundation.

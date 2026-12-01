@@ -1,6 +1,6 @@
 name = "ConDiS"
 defaultTargets = ["ConDiS", "condis-studio"]
-testDriver = "condis-tests"
+testDriver = "«condis-tests»"
 
 [leanOptions]
 pp.unicode.fun = true
@@ -15,6 +15,11 @@ name = "VCVio"
 git = "https://github.com/Verified-zkEVM/VCVio"
 rev = "v4.35.0"
 
+[[require]]
+name = "versoBlueprint"
+git = "https://github.com/leanprover/verso-blueprint"
+rev = "v4.35.0"
+
 [[lean_lib]]
 name = "ConDiS"
 
@@ -25,3 +30,13 @@ root = "ConDiSStudioMain"
 [[lean_exe]]
 name = "condis-tests"
 root = "ConDiSTestsMain"
+
+[[lean_lib]]
+name = "ConDiSDocs"
+srcDir = "docs"
+
+# Verso pages are single #doc commands containing paragraphs and exact source excerpts.
+[lean_lib.leanOptions]
+weak.linter.hashCommand = false
+weak.linter.style.emptyLine = false
+weak.linter.style.longLine = false

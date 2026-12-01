@@ -9,19 +9,13 @@ module
 public import ConDiS.Crypto.BilinearGroup
 
 /-!
-# Boneh–Franklin IBE and Multi-Term Linear Pairing Witness Encryption
+# Leaf encryption for linear pairing statements
 
-Provides both:
-1. **Boneh–Franklin `BasicIdent` Leaf Encryption** (`bfEncryptDet`, `bfDecrypt`) for 1-element
-   BLS identity signatures `e(σ, g₂) = e(H₁(lit), pk)`.
-2. **Multi-Term Linear Pairing Witness Encryption** (`LinearPairingStmt`, `linEncryptDet`,
-   `linDecrypt`, `verifyLinearWitness`), following Garg et al. (ePrint 2025/1364):
-   any mathematical statement with public verification bases `[Q₁, …, Qₘ] ∈ G₂ᵐ` and target
-   `T ∈ GT` checked via the linear pairing equation `∑ᵢ e(πᵢ, Qᵢ) = T` directly masks a scalar
-   share via `Uᵢ = r • Qᵢ` and `V = share + H₂(r • T)`, so *any* witness `π ∈ G₁ᵐ` satisfying
-   `∑ᵢ e(πᵢ, Qᵢ) = T` recovers `share` via `∑ᵢ e(πᵢ, Uᵢ) = r • T` — with **zero signers**
-   when `(Qᵢ, T)` is derived from a public commitment/SRS (Regime A), and specializing to
-   Boneh–Franklin when `bases = [g₂], T = e(H₁(lit), pk)` (Signers, Time, and Regime C).
+For a bilinear pairing `e`, a witness for bases `Q₁,…,Qₘ` and target `T` is a vector
+`π ∈ G₁ᵐ` satisfying `∑ᵢ e(πᵢ,Qᵢ) = T`. Encrypt a share `s` with coin `r` as
+`Uᵢ = r • Qᵢ`, `V = s + H₂(r • T)`. Every accepted witness recovers
+`s = V − H₂(∑ᵢ e(πᵢ,Uᵢ))` (`linDecrypt_of_verify`). A BLS leaf uses the single basis
+`g₂` and target `e(H₁(lit),pk)`.
 -/
 
 @[expose] public section
@@ -84,10 +78,12 @@ def verifyLinearWitness [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (stmt : LinearPairingStmt G₂ GT) (π : List G₁) : Bool :=
   (π.length == stmt.bases.length) && decide (bp.multiPair π stmt.bases = stmt.target)
 
-/-- Canonical 1-element `LinearPairingStmt` corresponding to BLS verification under `pk : G₂`. -/
+/-- One-point BLS statement with basis `g₂` and target `e(H₁(lit),pk)`. -/
+-- ANCHOR: blsLinearStmt
 def blsLinearStmt {Lit : Type} (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : Lit → G₁) (pk : G₂) (lit : Lit) : LinearPairingStmt G₂ GT :=
   { bases := [bp.g₂], target := bp.pair (hashToG₁ lit) pk }
+-- ANCHOR_END: blsLinearStmt
 
 /-- `blsVerify` coincides with `verifyLinearWitness` on `[σ]` and `blsLinearStmt`. -/
 theorem verifyLinearWitness_blsLinearStmt [DecidableEq GT] {Lit : Type}
@@ -151,13 +147,15 @@ theorem bfDecrypt_bfEncryptDet (bp : BilinearPairing F G₁ G₂ GT)
   dsimp only
   rw [pair_blsSign_ephemeral, add_sub_cancel_right]
 
-/-- Soundness-driven Boneh–Franklin decryption: *any* `σ` passing `blsVerify` decrypts
-`bfEncryptDet` to `share`. -/
+/-- A verifying signature decrypts any share encrypted for its literal and public key. -/
+-- ANCHOR: bfDecrypt_of_blsVerify
 theorem bfDecrypt_of_blsVerify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
     (pk : G₂) (lit : SignedLit) (σ : G₁) (share r : F)
     (hver : bp.blsVerify hashToG₁ pk lit σ = true) :
-    bfDecrypt bp hashGTToF σ (bfEncryptDet bp hashToG₁ hashGTToF pk lit share r) = share := by
+    bfDecrypt bp hashGTToF σ (bfEncryptDet bp hashToG₁ hashGTToF pk lit share r) = share
+-- ANCHOR_END: bfDecrypt_of_blsVerify
+    := by
   have hp : bp.pair σ bp.g₂ = bp.pair (hashToG₁ lit) pk := of_decide_eq_true hver
   unfold bfDecrypt bfEncryptDet
   dsimp only
@@ -184,11 +182,7 @@ def linDecrypt (bp : BilinearPairing F G₁ G₂ GT) (hashGTToF : GT → F)
     (π : List G₁) (ct : LinearLeafCiphertext G₂ F) : F :=
   ct.maskedShare - hashGTToF (bp.multiPair π ct.ephemerals)
 
-/-- **Master Linear Pairing Witness Encryption Correctness**:
-*Any* witness vector `π : List G₁` satisfying `bp.verifyLinearWitness stmt π = true`
-deterministically decrypts `linEncryptDet bp hashGTToF stmt share r` to `share` — whether `stmt`
-comes from a BLS public key (Signers, Time, Regime C SNARK bridge) or a signer-free KZG / linear
-argument statement (Regime A). -/
+/-- Any accepted witness decrypts every leaf share encrypted under its pairing statement. -/
 theorem linDecrypt_of_verify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (stmt : LinearPairingStmt G₂ GT) (π : List G₁)
     (share r : F) (hver : bp.verifyLinearWitness stmt π = true) :

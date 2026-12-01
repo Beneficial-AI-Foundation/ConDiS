@@ -12,14 +12,11 @@ public import VCVio.OracleComp.Constructions.SampleableType.Basic
 public import ConDiS.Policy.ShareTree
 
 /-!
-# Hierarchical Linear Secret Sharing over Finite Fields
+# Hierarchical secret sharing
 
-Tree-structured secret sharing (`ShareTree`) for `MonotonePolicy` over an arbitrary field `F`:
-- `all`: recursive two-step additive splitting (`r`, `s - r`), yielding uniform `m`-tuples
-  summing to `s`.
-- `any`: share replication to every branch.
-- `thresh k`: degree-`(k - 1)` Shamir polynomial evaluation at nonzero field points `1, …, n`,
-  reconstructed at `0` via Lagrange interpolation.
+Each policy gate distributes a scalar to its children. Conjunction uses additive shares,
+disjunction replicates the scalar, and a threshold of `k` uses Shamir evaluations of degree
+less than `k`. Reconstruction sums, selects, or interpolates at zero, respectively.
 -/
 
 @[expose] public section
@@ -37,7 +34,8 @@ def evalCoeffs : List F → F → F
   | [], _ => 0
   | c :: cs, x => c + x * evalCoeffs cs x
 
-/-- Nonzero distinct Shamir evaluation point `x_idx = (idx + 1 : F)` for 0-based branch `idx`. -/
+/-- Shamir evaluation point `idx + 1` in the field for child index `idx` starting at zero.
+Field validity ensures distinct, nonzero points across the children of a threshold. -/
 def evalPoint (idx : Nat) : F :=
   ((idx + 1 : Nat) : F)
 
@@ -50,8 +48,10 @@ def shamirEvaluationsAux (s : F) (coeffs : List F) (startIdx : Nat) : Nat → Li
         shamirEvaluationsAux s coeffs (startIdx + 1) count
 
 /-- Evaluate Shamir polynomial `(s :: coeffs)` at `1, 2, …, n` in `F`. -/
+-- ANCHOR: shamirEvaluations
 def shamirEvaluations (s : F) (coeffs : List F) (n : Nat) : List F :=
   shamirEvaluationsAux s coeffs 0 n
+-- ANCHOR_END: shamirEvaluations
 
 /-- Sample `count` independent field elements in a monad `m`. -/
 def sampleListM {m : Type → Type*} [Monad m] (sample : m F) : Nat → m (List F)
@@ -63,6 +63,7 @@ def sampleListM {m : Type → Type*} [Monad m] (sample : m F) : Nat → m (List 
 
 /-- Split `secret : F` additively into `n` shares whose sum equals `secret` (for `n ≥ 1`),
 using recursive binary splits `(r, s - r)`. -/
+-- ANCHOR: splitAdditiveM
 def splitAdditiveM {m : Type → Type*} [Monad m] (sample : m F) : Nat → F → m (List F)
   | 0, _ => pure []
   | 1, s => pure [s]
@@ -70,6 +71,7 @@ def splitAdditiveM {m : Type → Type*} [Monad m] (sample : m F) : Nat → F →
       let r ← sample
       let rest ← splitAdditiveM sample (n + 1) (s - r)
       pure (r :: rest)
+-- ANCHOR_END: splitAdditiveM
 
 section DecidableField
 
@@ -123,6 +125,7 @@ def shareListZipM {m : Type → Type*} [Monad m] (sample : m F) :
       pure (t :: ts)
 
 /-- Share a list of sub-policies, giving every branch the same secret `s`. -/
+-- ANCHOR: shareListReplicateM
 def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
     List MonotonePolicy → F → m (List (ShareTree F))
   | [], _ => pure []
@@ -130,12 +133,16 @@ def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
       let t ← shareM sample p s
       let ts ← shareListReplicateM sample ps s
       pure (t :: ts)
+-- ANCHOR_END: shareListReplicateM
 
 end
 
-/-- `VCVio` probabilistic secret sharing over `[SampleableType F]`. -/
+/-- Random share tree for a root secret under a monotone policy, using independent uniform
+field elements for additive masks and Shamir coefficients. -/
+-- ANCHOR: shareProb
 def shareProb [SampleableType F] (mp : MonotonePolicy) (secret : F) : ProbComp (ShareTree F) :=
   shareM ($ᵗ F) mp secret
+-- ANCHOR_END: shareProb
 
 section Reconstruct
 
@@ -145,6 +152,7 @@ mutual
 
 /-- Deterministically reconstruct the root secret from a masked `ShareTree (Option F)`
 containing `some s_i` at unlocked leaves and `none` at locked leaves. -/
+-- ANCHOR: reconstructTree
 def reconstructTree : ShareTree (Option F) → Option F
   | .leaf _ v? => v?
   | .all cs =>
@@ -156,6 +164,7 @@ def reconstructTree : ShareTree (Option F) → Option F
         let pts := collectIndexedShares 0 cs
         if pts.length < k then none
         else some (lagrangeAtZero (pts.take k))
+-- ANCHOR_END: reconstructTree
 
 /-- Sum reconstructed child secrets when all children succeed. -/
 def reconstructSum : List (ShareTree (Option F)) → Option F

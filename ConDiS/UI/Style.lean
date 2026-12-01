@@ -121,6 +121,32 @@ code, .mono {
   background: var(--accent);
   color: #fff;
 }
+/* Right end of the top bar: the pink `Work in progress` capsule (the whole project is one),
+   then the two reading switches, `Show math` and `Show proofs`. The second is a link to the
+   manual, drawn like the first. */
+.top-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.top-tools .math-toggle { margin-left: 0; line-height: 1.3; }
+.wip-mark {
+  margin-right: 4px;
+  padding: 5px 12px;
+  border: 1px solid #ead0d8;
+  border-radius: 999px;
+  background: #fbf4f6;
+  color: #8f5568;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: default;
+}
+a.math-toggle { display: inline-block; text-decoration: none; }
 
 /* Layouts */
 .policies-grid {

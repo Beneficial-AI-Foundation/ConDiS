@@ -2630,7 +2630,11 @@ def renderStudioInner (s : EditorState) : String :=
         Ledger <span class=\"tab-count mono\">{ledgerBadge}</span>
       </button>
     </div>
-    <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas and hex tags under each row\">Show math</button>
+    <div class=\"top-tools\">
+      <span class=\"wip-mark\">Work in progress</span>
+      <button id=\"math-toggle\" class=\"math-toggle\" type=\"button\" aria-pressed=\"false\" onclick=\"toggleMath()\" data-tip=\"Show or hide the exact formulas and hex tags under each row\">Show math</button>
+      <a id=\"proofs-link\" class=\"math-toggle\" href=\"docs/\" data-tip=\"Open the manual: what Lean proves about ConDiS, and what it does not\">Show proofs</a>
+    </div>
   </div>
   <span id=\"ui-ctx\" data-ctx=\"{escapeHtml uiCtx}\" data-clock-run=\"{clockRun}\" data-build=\"{studioAssetsTag}\" hidden></span>
   {noticeHtml}

@@ -9,14 +9,11 @@ module
 public import ConDiS.Wire.Codec
 
 /-!
-# Canonical Wire Codec Roundtrip Proofs
+# Round trips for wire frames
 
-Proves prefix-free streaming roundtrip lemmas (`decode (encode x ++ rest) = some (x, rest)`)
-and exact top-level roundtrip theorems across all four `EventAtom` regimes (`.sig`, `.time`,
-`.snark`, `.kzg`) and multi-element linear pairing ciphertexts/witnesses:
-- `EventAtom`, `SignedLit`, and `Policy` (`decodePolicyFrames_encodePolicyFrames`);
-- `CurvePoint`, `ExecLeafEntry`, and `ExecServerBlob` (`decodeBlobFrames_encodeBlobFrames`);
-- `ExecAttestation` and `ExecDisclosureProof` (`decodeProofFrames_encodeProofFrames`).
+Decoding the frames emitted for a policy, an executable server blob, or an executable disclosure
+proof returns the original value. The component decoders consume the frames of their input and
+leave any remaining frames for the following component.
 -/
 
 @[expose] public section
@@ -124,9 +121,12 @@ theorem decodePolicyListFramesAux_encode :
 
 end
 
-/-- Exact top-level `Policy` wire codec roundtrip theorem. -/
+/-- Every policy is recovered by decoding its encoded frame list. -/
+-- ANCHOR: decodePolicyFrames_encodePolicyFrames
 theorem decodePolicyFrames_encodePolicyFrames (p : Policy) :
-    decodePolicyFrames (encodePolicyFrames p) = some p := by
+    decodePolicyFrames (encodePolicyFrames p) = some p
+-- ANCHOR_END: decodePolicyFrames_encodePolicyFrames
+    := by
   unfold decodePolicyFrames
   have h := decodePolicyFramesAux_encode p ((encodePolicyFrames p).length + 1) [] (by omega)
   rw [List.append_nil] at h
@@ -179,9 +179,12 @@ theorem decodeAttestation_encodeAttestation (a : ExecAttestation) (rest : List W
   simp only [encodeAttestation, List.append_assoc, decodeAttestation,
     Option.bind_eq_bind, decodeSignedLit_encodeSignedLit, Option.bind_some, hwit]
 
-/-- Exact top-level `ExecServerBlob` wire codec roundtrip theorem. -/
+/-- Every executable blob is recovered by decoding its encoded frame list. -/
+-- ANCHOR: decodeBlobFrames_encodeBlobFrames
 theorem decodeBlobFrames_encodeBlobFrames (b : ExecServerBlob) :
-    decodeBlobFrames (encodeBlobFrames b) = some b := by
+    decodeBlobFrames (encodeBlobFrames b) = some b
+-- ANCHOR_END: decodeBlobFrames_encodeBlobFrames
+    := by
   rcases b with ⟨blobId, pol, comm, leaves, ⟨ct, tag⟩⟩
   let tail : List WireFrame :=
     WireFrame.bytes comm ::
@@ -203,9 +206,12 @@ theorem decodeBlobFrames_encodeBlobFrames (b : ExecServerBlob) :
   rw [hleaves]
   rfl
 
-/-- Exact top-level `ExecDisclosureProof` wire codec roundtrip theorem. -/
+/-- Every executable disclosure proof is recovered by decoding its encoded frame list. -/
+-- ANCHOR: decodeProofFrames_encodeProofFrames
 theorem decodeProofFrames_encodeProofFrames (pr : ExecDisclosureProof) :
-    decodeProofFrames (encodeProofFrames pr) = some pr := by
+    decodeProofFrames (encodeProofFrames pr) = some pr
+-- ANCHOR_END: decodeProofFrames_encodeProofFrames
+    := by
   rcases pr with ⟨blobId, secret, opening, atts⟩
   have hatts := decodeListWith_encodeListWith encodeAttestation decodeAttestation
     decodeAttestation_encodeAttestation atts []

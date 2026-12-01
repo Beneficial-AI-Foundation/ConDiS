@@ -10,22 +10,27 @@ public import ConDiS.Exec.Sha256
 public import ConDiS.Policy.ShareTree
 
 /-!
-# Pure-Lean Executable Cryptographic Engine (SS512 Pairings + KZG WE + ZK R1CS Bridge)
+# The cryptography the program runs
 
-Provides a self-contained executable cryptographic backend implementing all four `ConDiS`
-disclosure regimes over supersingular curve `E(𝔽_p) : y² = x³ + x` (`q = 2²⁵⁵ + 95`):
-1. **PK Signers (`.sig`) & Time Entity (`.time`)**: BLS signatures & Boneh–Franklin IBE.
-2. **Regime C — Stateless zero-knowledge verifier bridge (`.snark`)**: Fiat–Shamir proofs over
-   Pedersen commitments that the prover knows `w` with `(a₂·w² + a₁·w + a₀)·G = Y` for a public
-   point `Y`, verified without seeing `w` or `ServerBlob`. Getting `w` from `Y` is a discrete
-   logarithm problem. Nothing certifies that a statement has no witness, so a negated statement
-   is never met.
-3. **Regime A — Signer-Free KZG Linear Witness Encryption (`.kzg`)**: Multi-term linear pairing
-   Witness Encryption over public KZG SRS `(G, τG, …, τ⁴G; τG)` and commitment `C₂ = f(τ)G`
-   (both 1-element positive quotient openings and 2-element Bézout disequality openings) with
-   **zero signers or secret keys**.
-4. **Zero-bias OS CSPRNG scalar rejection sampling**, Shamir Lagrange secret sharing, and
-   keyed SHA-256 commitment + Encrypt-then-MAC DEM.
+This file has no theorems. Its scalar filter (`acceptScalarCandidate`, with the byte
+conversions it uses) is the one part with theorems, in `ConDiS.Crypto.SamplerProofs`. No theorem
+relates the rest to the model in `ConDiS.Crypto`: it is checked by the test suite and by the
+Python reference `scripts/curve_ref.py`.
+
+Shares are scalars modulo `q = 2²⁵⁵ + 95`, the order of a subgroup of the supersingular curve
+`y² = x³ + x`. A Signature or Time leaf opens with a BLS signature. Private Proof, Public Proof
+and the time gate each have a checker that signs the literal of an accepted claim. A Commitment
+leaf opens with a KZG opening. Every signing key is a demo key (`mkDemoOracle`) held by the
+program, and the program makes the KZG setup itself.
+
+A private proof is a Fiat–Shamir sigma protocol over Pedersen commitments for knowledge of `w`
+with `(a₂·w² + a₁·w + a₀)·G = Y` (`execVerifyR1csNizk`): not a zkSNARK, and no R1CS; the names
+are older than the protocol. No code certifies that such a statement has no witness, so a
+negated private-proof leaf is never met.
+
+Deposit samples scalars, shares the root scalar along the policy, commits to the secret, and
+encrypts the payload. Disclosure verifies leaf witnesses, reconstructs the root scalar, and
+opens the payload.
 -/
 
 @[expose] public section
@@ -539,7 +544,7 @@ def sampleDepositCoinsIO (mp : MonotonePolicy) : IO DepositCoins := do
     leafScalars := leafSc
   }
 
-/-! ## Polynomial Arithmetic, Regime A (KZG Linear WE), and Regime C (ZK R1CS Bridge) -/
+/-! ## Polynomial arithmetic, KZG commitments, and the private proof -/
 
 /-- Horner polynomial evaluation over `𝔽_q` (`[c₀, c₁, …, c_d]` represents `∑ cᵢ xⁱ`). -/
 def evalPolyModQ : List Nat → Nat → Nat
@@ -596,7 +601,7 @@ structure ExecKzgPublicParams where
   srsG2 : CurvePoint
   deriving DecidableEq, Repr, Inhabited
 
-/-- Blinded KZG-committed sealed record batch (Regime A — commit-then-reveal with 0 signers).
+/-- Blinded KZG commitment to a batch of record values (no signer: opened by a pairing check).
 Slots `0..3` hold the committed record values `[v₀, v₁, v₂, v₃]` while slot `4` holds a random
 blinding scalar `b ∈ 𝔽_q` so `commitment = F(τ)•G` is information-theoretically hiding until
 individual slots are opened. -/
@@ -655,7 +660,9 @@ def mkKzgCatalogFromPowers (powers : List CurvePoint)
   mkCommittedRecord powers "audit" "Security Audit" [auditVal] b4
 ]
 
-/-- Deterministic public KZG SRS and blinded `Commitment` catalog, discarding `τ`. -/
+/-- KZG setup and commitment catalog computed from fixed public strings: `τ` is derived from
+the text `ConDiS.DemoKzgCeremony.v2`, so anyone can compute it. A default for the functions
+below and for the tests; the server draws its own setup (`sampleRandomKzgWorldIO`). -/
 def defaultKzgRegistry : ExecKzgPublicParams × List ExecKzgEntry :=
   let digest := Sha256.mgf1 "ConDiS.DemoKzgCeremony.v2".toUTF8 48
   let tau := 5 + (bytesToNatBE digest % (ss512Q - 6))
@@ -670,7 +677,7 @@ def defaultKzgRegistry : ExecKzgPublicParams × List ExecKzgEntry :=
   (srs, mkKzgCatalogFromPowers powers 1 42 250 742 2
     (bSeed "trial") (bSeed "exam") (bSeed "offer") (bSeed "draw") (bSeed "audit"))
 
-/-- Sample a fresh OS-CSPRNG world KZG setup: discards random `τ` after computing `[G..τ⁶G]`,
+/-- Draw a KZG setup from the OS random source: `τ` is used to compute `[G..τ⁶G]` and not kept,
 draws randomized single-blob commitments (`Clinical Trial`, `Contest Answer`, `Buyout Offer`,
 `Raffle Ticket`, `Security Audit`), and blinds each commitment with an independent `bᵢ ←$ 𝔽_q`. -/
 def sampleRandomKzgWorldIO : IO (ExecKzgPublicParams × List ExecKzgEntry) := do
@@ -710,10 +717,9 @@ def execVerifyLinearWitness (stmt : ExecLinearStmt) (witness : List CurvePoint) 
     stmt.bases.all CurvePoint.onCurveB &&
     execMultiPair witness stmt.bases == stmt.target
 
-/-- Client-side trustless KZG Witness Prover (Regime A): using only `srs.srsG1Powers` and
-`entry.proverCoeffs` (zero signers, zero `τ`), computes either:
-- the 1-element KZG evaluation witness `[q(τ)•G]` for `(kzg, true)` if `f(z) ≡ y (mod q)`, or
-- the 2-element Bézout disequality witness `[c•G, (-c·q(τ))•G]` for `(kzg, false)` if `f(z) ≢ y`. -/
+/-- Compute a quotient opening for equality or a Bézout opening for disequality using the
+registered coefficients and public setup powers. -/
+-- ANCHOR: execProveKzgOpening
 def execProveKzgOpening (srs : ExecKzgPublicParams) (entry : ExecKzgEntry)
     (z y : Nat) : SignedLit × List CurvePoint :=
   let yActual := evalPolyModQ entry.proverCoeffs (z % ss512Q)
@@ -727,16 +733,15 @@ def execProveKzgOpening (srs : ExecKzgPublicParams) (entry : ExecKzgEntry)
     let negC := modSub 0 c ss512Q
     ({ atom := .kzg entry.id z y, expected := false },
       [CurvePoint.smulQ c ss512Gen, CurvePoint.smulQ negC qPt])
+-- ANCHOR_END: execProveKzgOpening
 
-/-- Non-interactive zero-knowledge proof (Fiat–Shamir over Pedersen commitments) that the prover
-knows a number `w` with `Y = (a₂·w² + a₁·w + a₀)·G`, for a public point `Y` (used by the
-`zk_verifier` bridge). `execVerifyR1csNizk` states the exact relation. -/
+/-- Fiat–Shamir transcript for the quadratic point relation checked by `execVerifyR1csNizk`. -/
 structure ExecR1csZkProof where
   /-- Hiding Pedersen commitment `C_w = w • G + r_w • H`. -/
   commW : CurvePoint
   /-- Linear opening announcement `A₁ = k_w • G + k_r • H`. -/
   ann1 : CurvePoint
-  /-- Quadratic R1CS announcement `A₂ = k_w • C_w + k_α • H`. -/
+  /-- Announcement of the quadratic relation, `A₂ = k_w • (a₂ • C_w) + k_α • H`. -/
   ann2 : CurvePoint
   /-- Masked witness response `z_w = k_w + e · w mod q`. -/
   zW : Nat
@@ -788,12 +793,9 @@ whoever sees it can solve the quadratic for `w`. Only the point `P(w)·G` is pub
 def zkPolyValue (a2 a1 a0 w : Nat) : Nat :=
   evalPolyModQ [a0 % ss512Q, a1 % ss512Q, a2 % ss512Q] (w % ss512Q)
 
-/-- Public statement of a private code for the holder's number `w`: the point
-`Y = (a₂·w² + a₁·w + a₀)·G`, as the one number (`CurvePoint.toNat`) stored in the policy atom
-`EventAtom.snark a2 a1 a0 y`. Finding `w` from `Y` means finding the discrete logarithm of `Y`.
-Everything that creates or checks a statement goes through this function.
-
-In the negligible case `P(w) ≡ 0 (mod q)` the result is `0`, a statement no proof satisfies. -/
+/-- Encode the public point `(a₂·w² + a₁·w + a₀)·G` for witness `w`, as the number stored in
+`EventAtom.snark a2 a1 a0 y`. If `a₂·w² + a₁·w + a₀ ≡ 0 (mod q)` the result is `0`, which
+`CurvePoint.ofNat?` rejects: no proof satisfies that statement. -/
 def zkStatementNat (a2 a1 a0 w : Nat) : Nat :=
   (CurvePoint.smulQ (zkPolyValue a2 a1 a0 w) ss512Gen).toNat
 
@@ -820,16 +822,13 @@ def execProveR1csIO (a2 a1 a0 y w : Nat) : IO (Option ExecR1csZkProof) := do
     let kAlpha ← sampleUniformScalarIO
     return some (execProveR1csDet a2 a1 a0 Y w rW kW kR kAlpha)
 
-/-- Verifier for the point statement. With `Y` the point encoded by `y`, it accepts `π` only as a
-proof of knowledge of `w` and `β` with `Y = (a₂·w² + a₁·w + a₀)·G + β·H`. For a `Y` that was
-computed as `P(w₀)·G`, a prover who does not know `log_G H` can only have `β = 0`, so `w` is a
-root of `P(w) = P(w₀)`: `w₀` itself or the other root of that quadratic.
-
-Checks, cheapest first: coefficients and responses are below `q`; the polynomial is not constant
-(`a₂ = a₁ = 0` would hold for every `w`); `y` decodes to a point of the order-`q` subgroup (a
-`Y` with a small-order component would let a false statement pass for some challenges); the
-three commitments are in the subgroup; and the two equations
-`z_w·G + z_r·H = A₁ + e·C_w` and `z_w·(a₂·C_w) + z_α·H = A₂ + e·(Y − a₀·G − a₁·C_w)`. -/
+/-- Verifier of the Fiat–Shamir sigma protocol for `Y = (a₂·w² + a₁·w + a₀)·G`, with `Y` the
+point encoded by `y`. It checks that coefficients and responses are below `q`; that `a₂` and
+`a₁` are not both zero (a constant polynomial would hold for every `w`); that `y` decodes to a
+point of the order-`q` subgroup; and that `C_w`, `A₁`, `A₂` are in that subgroup. For the
+challenge `e` it then requires
+`z_w·G + z_r·H = A₁ + e·C_w` and `z_w·a₂·C_w + z_α·H = A₂ + e·(Y − a₀·G − a₁·C_w)`.
+No theorem states soundness or zero knowledge of this protocol. -/
 def execVerifyR1csNizk (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Bool :=
   a2 < ss512Q && a1 < ss512Q && a0 < ss512Q && !(a2 == 0 && a1 == 0) &&
     π.zW < ss512Q && π.zR < ss512Q && π.zAlpha < ss512Q &&
@@ -907,12 +906,14 @@ def hashLockTarget (code : String) : Nat :=
 def hashLockOfWitness (w : Nat) : Nat :=
   hashLockOfBytes ((natToClaimBytes? w).getD ByteArray.empty)
 
-/-- Direct computable evaluator for `Public Witness` when `w : Nat` is publicly revealed:
-- `.factor`: non-trivial factor `1 < w < N` dividing semiprime `N`;
-- `.hashMod`: SHA-256 hashlock preimage matching `target % 1000`;
-- `.discreteLog`: modular discrete logarithm `5^w ≡ target (mod 65537)`;
-- `.powNonce`: SHA-256 proof-of-work nonce with `≥ 9` leading zero bits;
-- `.hashLock`: `w` encodes a claim code whose full SHA-256 lock equals `target`. -/
+/-- Predicate on a publicly revealed natural number `w`, selected by `kind`.
+- `.factor` requires `1 < w < target` and divisibility of `target` by `w`.
+- `.hashMod` checks the hash tag modulo 1000 for `1 ≤ w ≤ 2000`.
+- `.discreteLog` checks `5^w ≡ target (mod 65537)` for `1 ≤ w ≤ 2000` and a nonzero residue.
+- `.powNonce` checks a nonzero challenge and nine leading hash bits equal to zero for
+  `1 ≤ w ≤ 4096`.
+- `.hashLock` checks that the claim bytes encoded by `w` have the domain-separated SHA-256
+  digest `target`. -/
 def evalPubWitnessPred (kind : PubPredKind) (target w : Nat) : Bool :=
   match kind with
   | .factor => 1 < w && w < target && target % w == 0
@@ -950,7 +951,7 @@ def execIsPubWitnessUnsatisfiable (kind : PubPredKind) (target : Nat) : Bool :=
 
 /-! ## Executable Secret Sharing, BLS Signing, Hybrid Deposit, and Disclosure -/
 
-/-- Executable oracle/entity key record (for Signers, Time Beacon, and Regime C `zk_verifier`). -/
+/-- Key record of an entity that signs: an authority, the time source, the log, or a checker. -/
 structure ExecOracleKey where
   /-- Entity identifier (`"pk1"`, `"time_beacon"`, `"zk_verifier"`, etc.). -/
   id : OracleId
@@ -976,10 +977,12 @@ def mkDemoOracle (id displayName : String) : ExecOracleKey :=
 def execBlsSign (sk : Nat) (lit : SignedLit) : CurvePoint :=
   CurvePoint.smulQ sk (hashToG1 lit)
 
-/-- Verify a BLS signature `σ` against public key `pk`: `e(σ, G) == e(H₁(lit), pk)`. -/
+/-- Check the BLS pairing equation, on-curve public key, and nonidentity subgroup signature. -/
+-- ANCHOR: execBlsVerify
 def execBlsVerify (pk : CurvePoint) (lit : SignedLit) (sig : CurvePoint) : Bool :=
   sig != .inf && sig.inSubgroupB && pk.onCurveB &&
     tatePairing sig ss512Gen == tatePairing (hashToG1 lit) pk
+-- ANCHOR_END: execBlsVerify
 
 /-- Resolve any `SignedLit` across Signers, Time, Private Code (`zk_verifier`), Public Witness
 (`pub_witness_verifier`), and Record Match (KZG Linear WE) into its public `ExecLinearStmt`. -/
@@ -1032,8 +1035,9 @@ structure ExecServerBlob where
   payloadCt : ExecPayloadCt
   deriving DecidableEq, Inhabited
 
-/-- Executable leaf witness / attestation published to the bulletin (`[σ]` for BLS/Time/SNARK and
-positive KZG; `[π₁, π₂]` for Bézout KZG disequality). -/
+/-- Leaf witness published to the bulletin: `[σ]` for a BLS signature (of an authority, of the
+time source or of a checker) and for a KZG equality opening; `[π₁, π₂]` for a KZG disequality
+opening. -/
 structure ExecAttestation where
   /-- Satisfied literal. -/
   lit : SignedLit
@@ -1041,12 +1045,15 @@ structure ExecAttestation where
   witness : List CurvePoint
   deriving DecidableEq, Repr, Inhabited
 
-/-- Oblivious `drand` / `tlock` Time Beacon round emitter: emits `sk_time • H₁(.pos (.time r))`
-for round `r` without inspecting any policy or ledger, and NEVER signs `expected = false`. -/
+/-- Sign the positive time literal for the time `r` with the demo key of the time source
+(`timeBeaconId`), if that entity is configured. The program calls this with times of its own
+clock: no external time source is involved. -/
+-- ANCHOR: execBeaconSignRound
 def execBeaconSignRound (oracles : List ExecOracleKey) (r : Nat) : Option ExecAttestation := do
   let beacon ← oracles.find? (fun o ↦ o.id == timeBeaconId)
   let lit : SignedLit := { atom := .time r, expected := true }
   some { lit := lit, witness := [execBlsSign (beacon.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execBeaconSignRound
 
 /-- Domain-separated hash-to-curve `H₁("InclusionLog" ‖ r₀ ‖ lit)` for append-only Ledger
 Timestamp / Inclusion Receipts `τ_log = sk_log • H₁(lit, r₀)`. -/
@@ -1056,7 +1063,7 @@ def hashInclusionReceiptToG1 (lit : SignedLit) (r0 : Nat) : CurvePoint :=
   hashLitToCurveLoop ("ConDiS.H1|".toUTF8 ++ msg) 64
 
 /-- Append-only Ledger Inclusion Receipt `(lit, r₀, sig)` issued when a valid witness for `lit`
-is verified and published on the bulletin at beacon round `r₀` (prevents backdating across ALL
+is verified and published on the bulletin at the clock's time `r₀` (prevents backdating across ALL
 event classes: `Sign`, `Sealed Commitment`, `Private Code`, and `Public Witness`). -/
 structure ExecInclusionReceipt where
   lit : SignedLit
@@ -1085,13 +1092,10 @@ def execVerifyInclusionReceipt (pkLog : CurvePoint) (recp : ExecInclusionReceipt
     tatePairing recp.sig ss512Gen ==
       tatePairing (hashInclusionReceiptToG1 recp.lit recp.round) pkLog
 
-/-- Stateless Relative-Time Verifier Bridge (`rel_time_verifier`):
-Cryptographically verifies BOTH:
-1. `recp` is a valid append-only inclusion receipt under `logAuthorityId` proving `anchorLit` was
-   verified and logged at round `r₀`, AND
-2. `beaconAtt` is a valid BLS beacon signature by `timeBeaconId` on round `r₁`,
-and checks `r₀ + deltaHours ≤ r₁` before emitting
-`sk_rel • H₁({ atom := .after anchorLit.atom deltaHours, expected := anchorLit.expected })`. -/
+/-- Sign the shifted literal when its anchor receipt and the time source's signature on `r1`
+verify and `recp.round + deltaHours ≤ r1`, preserving the anchor's polarity. Despite its name,
+`deltaHours` is in the unit of the clock: seconds. -/
+-- ANCHOR: execStatelessAfterBridge
 def execStatelessAfterBridge (oracles : List ExecOracleKey)
     (anchorLit : SignedLit) (deltaHours : Nat)
     (recp : ExecInclusionReceipt) (r1 : Nat) (beaconAtt : ExecAttestation) :
@@ -1108,29 +1112,29 @@ def execStatelessAfterBridge (oracles : List ExecOracleKey)
   let relEntity ← oracles.find? (fun o ↦ o.id == relTimeId)
   let lit : SignedLit := { atom := .after anchorLit.atom deltaHours, expected := anchorLit.expected }
   some { lit := lit, witness := [execBlsSign (relEntity.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execStatelessAfterBridge
 
-/-- Stateless `zk_verifier` bridge: verifies `π` for the point statement
-`Y = (a₂·w² + a₁·w + a₀)·G` encoded by `y`, without seeing `w` or any `ServerBlob`, and signs the
-literal of that statement iff the proof passes. -/
+/-- Sign the positive private-proof literal if its verifier accepts and its authority exists. -/
+-- ANCHOR: execStatelessSnarkBridgePos
 def execStatelessSnarkBridgePos (oracles : List ExecOracleKey)
     (a2 a1 a0 y : Nat) (π : ExecR1csZkProof) : Option ExecAttestation := do
   guard (execVerifyR1csNizk a2 a1 a0 y π)
   let zkEntity ← oracles.find? (fun o ↦ o.id == zkVerifierId)
   let lit : SignedLit := { atom := .snark a2 a1 a0 y, expected := true }
   some { lit := lit, witness := [execBlsSign (zkEntity.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execStatelessSnarkBridgePos
 
-/-- Stateless Public-Witness Evaluator Bridge (`pub_witness_verifier`): directly evaluates
-`evalPubWitnessPred kind target w` on the **publicly revealed** witness `w : Nat` and emits a
-1-element BLS attestation iff `w` satisfies the constraint. -/
+/-- Sign the positive public-witness literal if the predicate accepts and its authority exists. -/
+-- ANCHOR: execStatelessPubWitnessPos
 def execStatelessPubWitnessPos (oracles : List ExecOracleKey)
     (kind : PubPredKind) (target w : Nat) : Option ExecAttestation := do
   guard (evalPubWitnessPred kind target w)
   let pubEntity ← oracles.find? (fun o ↦ o.id == pubWitnessId)
   let lit : SignedLit := { atom := .pubWitness kind target, expected := true }
   some { lit := lit, witness := [execBlsSign (pubEntity.simSecretKey?.getD 1) lit] }
+-- ANCHOR_END: execStatelessPubWitnessPos
 
-/-- Stateless Public-Witness Unsatisfiability Bridge: checks that `(kind, target)` has no witness
-on its bounded domain (e.g. prime `target = 97` for `.factor`) and emits `!.pubWitness kind target`. -/
+/-- Sign the negative literal if an exhaustive search finds no witness and the authority exists. -/
 def execStatelessPubWitnessNeg (oracles : List ExecOracleKey)
     (kind : PubPredKind) (target : Nat) : Option ExecAttestation := do
   guard (execIsPubWitnessUnsatisfiable kind target)
@@ -1191,7 +1195,10 @@ def splitAdditiveModQ : Nat → Nat → CoinTape (List Nat)
 
 mutual
 
-/-- Executable secret sharing over `𝔽_q` matching `SecretSharing.shareM`. -/
+/-- Distribute the root scalar modulo `ss512Q` along the compiled policy. Conjunctions
+consume additive masks from the coin tape, disjunctions replicate the scalar, and a threshold
+of `k` uses `k - 1` tape scalars as Shamir coefficients. -/
+-- ANCHOR: execShareTree
 def execShareTree : MonotonePolicy → Nat → CoinTape (ShareTree Nat)
   | .lit l, s => pure (.leaf l (s % ss512Q))
   | .all ps, s => do
@@ -1207,6 +1214,7 @@ def execShareTree : MonotonePolicy → Nat → CoinTape (ShareTree Nat)
         evalPolyModQ ((s % ss512Q) :: coeffs) (idx + 1)
       let cs ← execShareZip ps evals
       pure (.thresh k cs)
+-- ANCHOR_END: execShareTree
 
 /-- Zip sub-policies with target scalar shares. -/
 def execShareZip : List MonotonePolicy → List Nat → CoinTape (List (ShareTree Nat))
@@ -1229,7 +1237,10 @@ end
 
 mutual
 
-/-- Reconstruct root scalar mod `q` from a masked `ShareTree (Option Nat)`. -/
+/-- Reconstruct a scalar modulo `ss512Q` from available leaf shares. Sum all children of a
+conjunction, take the first available disjunct, or interpolate the first `k` available threshold
+children at zero using their original indices. -/
+-- ANCHOR: execReconstructTree
 def execReconstructTree : ShareTree (Option Nat) → Option Nat
   | .leaf _ v? => v?
   | .all cs => if cs.isEmpty then none else execReconstructSum cs
@@ -1240,6 +1251,7 @@ def execReconstructTree : ShareTree (Option Nat) → Option Nat
         let pts := execCollectIndexed 0 cs
         if pts.length < k then none
         else some (lagrangeAtZeroModQ (pts.take k))
+-- ANCHOR_END: execReconstructTree
 
 /-- Sum all child shares mod `q`. -/
 def execReconstructSum : List (ShareTree (Option Nat)) → Option Nat
@@ -1280,8 +1292,8 @@ def encryptLeavesWithTape (resolveStmt : SignedLit → Option ExecLinearStmt) :
       let tail ← encryptLeavesWithTape resolveStmt rest
       pure ({ lit := lit, ephemerals := Us, maskedShare := V } :: tail)
 
-/-- Pure deterministic deposit with explicit OS-sampled `DepositCoins` across all four regimes
-(Signers, Time, Regime C SNARK bridge, and Regime A KZG Linear WE). -/
+/-- Deterministic deposit from explicit `DepositCoins`, for a policy over any of the five
+conditions. -/
 def execDepositWithCoins (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1)
     (kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2)
@@ -1320,8 +1332,8 @@ def execDepositIO (oracles : List ExecOracleKey)
     let coins ← sampleDepositCoinsIO policy.toNNF
     return execDepositWithCoins oracles kzgParams kzgEntries policy secret coins
 
-/-- Attempt to disclose `blob` given public witnesses/attestations `atts` (BLS signatures, time
-beacons, Regime C SNARK bridge signatures, and signer-free Regime A KZG openings). -/
+/-- Attempt to disclose `blob` given public witnesses `atts`: BLS signatures of authorities, of
+the time source and of the checkers, and KZG openings. -/
 def execDisclose (oracles : List ExecOracleKey)
     (kzgParams : ExecKzgPublicParams := defaultKzgRegistry.1)
     (kzgEntries : List ExecKzgEntry := defaultKzgRegistry.2)

@@ -11,17 +11,12 @@ public import Mathlib.Tactic.ByContra
 public import ConDiS.Policy.Semantics
 
 /-!
-# Epistemic Policy Monotonicity and NNF Semantic Equivalence Proofs
+# Correctness of policy compilation
 
-Proves the three core meta-theorems of the policy layer:
-1. **Structural Well-Formedness (`wellFormed_toNNF`)**: `Policy.toNNFPos` and `Policy.toNNFNeg`
-   map every well-formed `Policy` to a well-formed `MonotonePolicy`.
-2. **Epistemic Monotonicity (`eval3_monotone`, `satisfiedB_mono`)**: Extending a consistent set
-   of signed oracle attestations only refines `.unknown` into `.true` or `.false` and never
-   flips a settled `.true` or `.false` truth value.
-3. **Three-Valued NNF Equivalence (`satisfied_toNNF_iff`)**: For every consistent set of signed
-   literals `E` and every well-formed `p : Policy`,
-   `p.toNNF.satisfied E = true ↔ p.eval3 (envOf E) = .true`.
+For consistent evidence and a well-formed policy, the positive translation is satisfied exactly
+when the policy is true and the negative translation exactly when it is false
+(`Policy.satisfied_toNNF_dual_iff`). Both translations preserve well-formedness.
+Refining unknown atoms preserves every settled policy value (`Policy.eval3_monotone`).
 -/
 
 @[expose] public section
@@ -286,11 +281,12 @@ private theorem countVal_mono_of_leInfo :
 
 mutual
 
-/-- Epistemic monotonicity of Kleene three-valued evaluation: refining `.unknown` atoms in `env₁`
-to concrete truth values in `env₂` preserves all settled `.true` and `.false` evaluations. -/
+/-- Refining a valuation at unknown atoms preserves every policy value already true or false. -/
+-- ANCHOR: eval3_monotone
 theorem Policy.eval3_monotone :
     ∀ (p : Policy) {env₁ env₂ : EventAtom → TriVal},
       EnvRefines env₁ env₂ → (p.eval3 env₁).leInfo (p.eval3 env₂) = Bool.true
+-- ANCHOR_END: eval3_monotone
   | .atom a, _, _, href => href a
   | .not p, _, _, href => by
       have ih := Policy.eval3_monotone p href
@@ -347,10 +343,12 @@ end
 mutual
 
 /-- `shiftAfter d` commutes with `satisfiedB` by pre-composing `auth` with `.after _ d`. -/
+-- ANCHOR: satisfiedB_shiftAfter
 theorem MonotonePolicy.satisfiedB_shiftAfter (d : Nat) (auth : SignedLit → Bool) :
     ∀ mp : MonotonePolicy,
       (mp.shiftAfter d).satisfiedB auth =
         mp.satisfiedB (fun l ↦ auth { l with atom := .after l.atom d })
+-- ANCHOR_END: satisfiedB_shiftAfter
   | .lit _ => rfl
   | .all ps => by
       have hne : (MonotonePolicy.shiftAfterList d ps).isEmpty = ps.isEmpty := by
@@ -431,13 +429,15 @@ private theorem satisfied_shiftAfter_eq (d : Nat) (E : List SignedLit) (mp : Mon
 
 mutual
 
-/-- Simultaneous positive and negative NNF equivalence over any consistent literal set `E`:
-- `p.toNNFPos` is satisfied by `E` iff `p.eval3 (envOf E) = .true`;
-- `p.toNNFNeg` is satisfied by `E` iff `p.eval3 (envOf E) = .false`. -/
+/-- For any well-formed policy and consistent signed evidence, the positive translation
+is satisfied exactly when the policy is true. The negative translation is satisfied exactly
+when the policy is false. -/
+-- ANCHOR: satisfied_toNNF_dual_iff
 theorem Policy.satisfied_toNNF_dual_iff :
     ∀ (p : Policy) {E : List SignedLit}, Consistent E → p.wellFormedB = true →
       (p.toNNFPos.satisfied E = true ↔ p.eval3 (envOf E) = .true) ∧
       (p.toNNFNeg.satisfied E = true ↔ p.eval3 (envOf E) = .false)
+-- ANCHOR_END: satisfied_toNNF_dual_iff
   | .atom a, E, hcons, _ => by
       constructor
       · simp only [Policy.toNNFPos, MonotonePolicy.satisfied, MonotonePolicy.satisfiedB,
@@ -557,9 +557,8 @@ theorem Policy.countSatisfied_toNNF_eq :
 
 end
 
-/-- **Headline NNF Semantic Equivalence Theorem**: For any consistent set of signed literals `E`
-and any well-formed `p : Policy`, `p.toNNF` is satisfied by `E` if and only if `p` evaluates to
-`.true` under strong Kleene three-valued logic. -/
+/-- For a well-formed policy and consistent evidence, the compiled policy is satisfied
+exactly when the surface policy evaluates to true. -/
 theorem satisfied_toNNF_iff {E : List SignedLit} {p : Policy}
     (hcons : Consistent E) (hw : p.WellFormed) :
     p.toNNF.satisfied E = true ↔ p.eval3 (envOf E) = .true :=

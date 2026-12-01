@@ -12,14 +12,13 @@ public import VCVio.OracleComp.Constructions.SampleableType.Basic
 public import ConDiS.Policy.Syntax
 
 /-!
-# Bilinear Pairing Groups, BDH Assumption, and BLS Oracle Signatures
+# Bilinear pairings and BLS signatures
 
-Formalizes asymmetric bilinear groups `(G₁, G₂, GT)` over a prime scalar field `F` using
-additive `Module F` notation matching `VCVio.CryptoFoundations.HardnessAssumptions.DiffieHellman`:
-- `pair : G₁ → G₂ → GT` satisfies `pair (a • P) (b • Q) = (a * b) • pair P Q`.
-- `bdhExperiment`: given `(g₁, g₂, a • g₁, b • g₂, c • g₂)`, compute `(a * b * c) • pair g₁ g₂`.
-- `blsSign` / `blsVerify`: short oracle attestations where `σ = sk • H₁(lit) ∈ G₁` verifies via
-  `pair σ g₂ = pair (H₁ lit) (sk • g₂)`.
+For a bilinear pairing `e` with distinguished points `g₁,g₂`, a BLS signature on a literal
+`l` is `σ = sk • H₁(l)`. It satisfies `e(σ,g₂) = e(H₁(l),sk • g₂)`.
+
+The computational BDH game gives the adversary `(a • g₁, b • g₁, b • g₂, c • g₂)` for independent
+uniform scalars `a,b,c` and asks for `(a*b*c) • e(g₁,g₂)`. No theorem uses it yet.
 -/
 
 @[expose] public section
@@ -34,9 +33,9 @@ structure BilinearPairing (F G₁ G₂ GT : Type) [Field F]
     [AddCommGroup G₁] [Module F G₁]
     [AddCommGroup G₂] [Module F G₂]
     [AddCommGroup GT] [Module F GT] where
-  /-- Distinguished generator of `G₁`. -/
+  /-- Distinguished point of `G₁`. -/
   g₁ : G₁
-  /-- Distinguished generator of `G₂`. -/
+  /-- Distinguished point of `G₂`. -/
   g₂ : G₂
   /-- Bilinear pairing map `e : G₁ × G₂ → GT`. -/
   pair : G₁ → G₂ → GT
@@ -71,23 +70,28 @@ theorem pair_smul_right (bp : BilinearPairing F G₁ G₂ GT) (b : F) (P : G₁)
   have h := bp.pair_smul 1 b P Q
   simpa [one_smul, one_mul] using h
 
-/-- Derive an oracle's BLS public key `pk = sk • g₂ ∈ G₂` from secret scalar `sk : F`. -/
+/-- BLS verification key `sk • g₂`. -/
 def blsPubKey (bp : BilinearPairing F G₁ G₂ GT) (sk : F) : G₂ :=
   sk • bp.g₂
 
-/-- Produce a BLS signature `σ = sk • H₁(lit) ∈ G₁` on signed literal `lit`. -/
+/-- BLS signature `sk • H₁(lit)`. -/
 def blsSign {Lit : Type} (hashToG₁ : Lit → G₁) (sk : F) (lit : Lit) : G₁ :=
   sk • hashToG₁ lit
 
-/-- Verify a BLS signature `σ ∈ G₁` against oracle public key `pk ∈ G₂` and `hashToG₁`. -/
+/-- BLS verification equation `e(σ,g₂) = e(H₁(lit),pk)`. -/
+-- ANCHOR: blsVerify
 def blsVerify {Lit : Type} [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : Lit → G₁) (pk : G₂) (lit : Lit) (σ : G₁) : Bool :=
   decide (bp.pair σ bp.g₂ = bp.pair (hashToG₁ lit) pk)
+-- ANCHOR_END: blsVerify
 
-/-- Every honestly generated BLS signature passes `blsVerify`. -/
+/-- Every signature verifies under the public key derived from its signing key. -/
+-- ANCHOR: blsVerify_blsSign
 theorem blsVerify_blsSign {Lit : Type} [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : Lit → G₁) (sk : F) (lit : Lit) :
-    bp.blsVerify hashToG₁ (bp.blsPubKey sk) lit (blsSign hashToG₁ sk lit) = true := by
+    bp.blsVerify hashToG₁ (bp.blsPubKey sk) lit (blsSign hashToG₁ sk lit) = true
+-- ANCHOR_END: blsVerify_blsSign
+    := by
   unfold blsVerify blsPubKey blsSign
   rw [bp.pair_smul_left, bp.pair_smul_right]
   exact decide_eq_true rfl

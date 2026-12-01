@@ -9,18 +9,11 @@ module
 public import ConDiS.Wire.Codec
 
 /-!
-# Visual Policy Studio, Parameterizer & Live Ledger MVU Model
+# Policies, locked secrets and the ledger
 
-Organizes `ConDiS` into three dedicated workspaces:
-1. **`Policies` (`activeTab = 1`)**: Policy Library dock (starter templates + `+ New Policy`)
-   and interactive SVG Policy Designer using intuitive condition names (`Signature`, `Time`,
-   `Secret Proof`, `Data Check`).
-2. **`Lock Secret` (`activeTab = 2`)**: Select any saved/custom policy, instantiate concrete
-   leaf parameters (`lockCanvas`), and seal a secret onto the public Ledger.
-3. **`Ledger` (`activeTab = 3`)**: Lists all sealed secrets alongside their dependent events,
-   individual event statuses, policy status symbol, and a **Time Arrow** world simulation that
-   advances `t` and provisions real cryptographic witnesses — automatically unlocking secrets
-   inline on the Ledger as soon as their policy is satisfied.
+The canvas translates a visual circuit into a disclosure policy and evaluates its three-valued
+status. The editor state records policy templates, parameterized instances, sealed secrets and
+the published evidence used to unlock them.
 -/
 
 @[expose] public section
@@ -989,7 +982,7 @@ def signerOracles (oracles : List ExecOracleKey) : List ExecOracleKey :=
 def defaultNewPolicy : Policy :=
   .and [.atom (.sig "pk1" blobScopeTag), .atom (.time 86400)]
 
-/-- Reusable starter **Policies** (templates) in `Lock Secret`. -/
+/-- The app's starter policies, including Quorum and Vault Recovery. -/
 def starterPolicies : List SavedPolicy := [
   { id := "single_sig"
     title := "Signature"
@@ -1040,6 +1033,7 @@ def starterPolicies : List SavedPolicy := [
       ]
     ] },
   -- Any two of three authorities sign: the `k`-of-`n` gate on its own.
+  -- ANCHOR: starterQuorum
   { id := "quorum"
     title := "Quorum"
     policy := .threshold 2 [
@@ -1047,8 +1041,10 @@ def starterPolicies : List SavedPolicy := [
       .atom (.sig "pk2" blobScopeTag),
       .atom (.sig "pk3" blobScopeTag)
     ] },
+  -- ANCHOR_END: starterQuorum
   -- The owner opens it at any time with a private code; after a waiting period, any two of
   -- three trustees can open it instead.
+  -- ANCHOR: starterVaultRecovery
   { id := "vault_recovery"
     title := "Vault Recovery"
     policy := .or [
@@ -1062,6 +1058,7 @@ def starterPolicies : List SavedPolicy := [
         ]
       ]
     ] }
+  -- ANCHOR_END: starterVaultRecovery
 ]
 
 /-- Whether `sp` is one of the built-in atomic templates, listed under "Atomic": a starter template

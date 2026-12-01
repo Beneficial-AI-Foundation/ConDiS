@@ -9,15 +9,11 @@ module
 public import ConDiS.Policy.Syntax
 
 /-!
-# Kleene Three-Valued Epistemic Semantics and NNF Compilation
+# Three-valued evaluation and compilation
 
-In an asynchronous real-world setting, an unattested event is `unknown` rather than `false`:
-treating the absence of a signature as `false` would allow censorship to satisfy negated guards.
-
-We therefore interpret `Policy` in strong Kleene three-valued logic (`TriVal`) induced by a
-consistent set of signed oracle literals `E : List SignedLit`, and compile `Policy` into a
-monotone formula `Policy.toNNF : Policy → MonotonePolicy` over signed literals via De Morgan
-and threshold dualization (`¬ Thresh(k, ps) ≡ Thresh(|ps| - k + 1, map ¬ ps)`).
+A consistent list of signed literals assigns each atom its attested outcome, or unknown if
+neither polarity occurs. The positive and negative translations compile a policy into monotone
+formulas for its true and false outcomes.
 -/
 
 @[expose] public section
@@ -37,10 +33,12 @@ inductive TriVal where
 namespace TriVal
 
 /-- Strong Kleene negation: swaps `true` and `false`, preserving `unknown`. -/
+-- ANCHOR: not
 def not : TriVal → TriVal
   | .true => .false
   | .false => .true
   | .unknown => .unknown
+-- ANCHOR_END: not
 
 /-- Information-order comparison: `u.leInfo v` holds when `u = .unknown` or `u = v`. -/
 def leInfo (u v : TriVal) : Bool :=
@@ -78,11 +76,12 @@ namespace Policy
 
 mutual
 
-/-- Evaluate a `Policy` under strong Kleene three-valued semantics.
-- `and ps`: `.true` if all children are `.true`, `.false` if any child is `.false`, else `.unknown`.
-- `or ps`: `.true` if any child is `.true`, `.false` if all children are `.false`, else `.unknown`.
-- `threshold k ps`: `.true` if at least `k` children are `.true`, `.false` if at least
-  `ps.length - k + 1` children are `.false`, else `.unknown`. -/
+/-- Three-valued evaluation from an atom valuation.
+- `and`: false if a child is false; otherwise true if all children are true; otherwise unknown.
+- `or`: true if a child is true; otherwise false if all children are false; otherwise unknown.
+- `threshold k` over `n` children: true if at least `k` children are true; otherwise false if
+  at least `n - k + 1` are false; otherwise unknown. -/
+-- ANCHOR: eval3
 def eval3 (env : EventAtom → TriVal) : Policy → TriVal
   | .atom a => env a
   | .not p => (eval3 env p).not
@@ -102,6 +101,7 @@ def eval3 (env : EventAtom → TriVal) : Policy → TriVal
       if TriVal.countVal .true vs ≥ k then .true
       else if TriVal.countVal .false vs ≥ ps.length - k + 1 then .false
       else .unknown
+-- ANCHOR_END: eval3
 
 /-- Evaluate a list of sub-policies under `eval3`. -/
 def eval3List (env : EventAtom → TriVal) : List Policy → List TriVal
@@ -112,7 +112,9 @@ end
 
 mutual
 
-/-- Positive NNF translation: produces a `MonotonePolicy` satisfied iff `p` evaluates to `.true`. -/
+/-- Positive translation of a policy into a monotone formula over signed literals. An atom
+requires its positive literal, and a negation invokes the negative translation of its child. -/
+-- ANCHOR: toNNFPos
 def toNNFPos : Policy → MonotonePolicy
   | .atom a => .lit { atom := a, expected := Bool.true }
   | .not p => toNNFNeg p
@@ -120,8 +122,12 @@ def toNNFPos : Policy → MonotonePolicy
   | .and ps => .all (toNNFPosList ps)
   | .or ps => .any (toNNFPosList ps)
   | .threshold k ps => .thresh k (toNNFPosList ps)
+-- ANCHOR_END: toNNFPos
 
-/-- Negative NNF translation: produces a `MonotonePolicy` satisfied iff `p` evaluates to `.false`. -/
+/-- Negative translation of a policy into a monotone formula over signed literals. An atom
+requires its negative literal. A threshold of `k` among `n` children requires negative evidence
+for at least `n - k + 1` children. -/
+-- ANCHOR: toNNFNeg
 def toNNFNeg : Policy → MonotonePolicy
   | .atom a => .lit { atom := a, expected := Bool.false }
   | .not p => toNNFPos p
@@ -129,6 +135,7 @@ def toNNFNeg : Policy → MonotonePolicy
   | .and ps => .any (toNNFNegList ps)
   | .or ps => .all (toNNFNegList ps)
   | .threshold k ps => .thresh (ps.length - k + 1) (toNNFNegList ps)
+-- ANCHOR_END: toNNFNeg
 
 /-- Map `toNNFPos` across a list of sub-policies. -/
 def toNNFPosList : List Policy → List MonotonePolicy
@@ -172,8 +179,8 @@ def satisfied (E : List SignedLit) (mp : MonotonePolicy) : Bool :=
 
 mutual
 
-/-- Select a minimal satisfying list of signed literals from `auth` when `mp` is satisfied
-(used both by `disclose` witness pruning and by the visual studio's active-cut highlighter). -/
+/-- Collect witnesses from every conjunct, the first satisfied disjunct, or the first `k`
+satisfied threshold children. Return `none` if the required witnesses are unavailable. -/
 def minimalWitness (auth : SignedLit → Bool) : MonotonePolicy → Option (List SignedLit)
   | .lit l => if auth l then some [l] else none
   | .all ps =>

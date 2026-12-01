@@ -9,11 +9,10 @@ module
 public import ConDiS.Policy.Semantics
 
 /-!
-# Share Trees Aligned with Monotone Policies
+# Share trees
 
-Defines the pure `ShareTree α` container and flattening/unflattening operations shared by both
-the `VCVio` secret-sharing proofs (`ConDiS.SecretSharing`) and the standalone executable
-runtime (`ConDiS.Exec`).
+A share tree labels each leaf of a monotone policy with a value. Flattening lists the leaves
+in order. Masking retains the tree and its labels and reveals the authorized leaf values.
 -/
 
 @[expose] public section
@@ -112,13 +111,15 @@ end
 
 mutual
 
-/-- Apply a masking predicate `auth` to leaves: authorized leaves keep `some val`, while
-unauthorized leaves become `none`. -/
+/-- Reveal the values of authorized leaves and replace every other value by `none`,
+preserving the tree and all literal labels. -/
+-- ANCHOR: mask
 def mask {α : Type} (auth : SignedLit → Bool) : ShareTree α → ShareTree (Option α)
   | .leaf lit v => .leaf lit (if auth lit then some v else none)
   | .all cs => .all (maskList auth cs)
   | .any cs => .any (maskList auth cs)
   | .thresh k cs => .thresh k (maskList auth cs)
+-- ANCHOR_END: mask
 
 /-- Apply `mask` across a list of child share trees. -/
 def maskList {α : Type} (auth : SignedLit → Bool) :
