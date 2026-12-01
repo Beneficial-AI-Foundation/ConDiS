@@ -34,16 +34,18 @@ public import ConDiS.EndToEnd
 /-!
 # ConDiS
 
-A depositor seals a secret under a policy of signed events, time conditions, and witness
-statements. The disclosure protocol shares a field element according to the policy and encrypts
-each leaf share for its witness. Satisfying evidence lets a recipient reconstruct the element
-and open the committed secret.
+ConDiS stands for conditional disclosure of secrets. `BlobProtocol` shares a scalar along a
+policy, encrypts each leaf share under the pairing statement of its literal, and encrypts the
+secret under a key derived from the scalar. In this model, evidence that satisfies the policy
+recovers the secret.
 
-For every sequence of Studio editor actions, the root status computed for the visual policy
-agrees with three-valued policy evaluation. The disclosure theorems connect this evaluation to
-recovery and public verification for `BlobProtocol`. The confidentiality theorem bounds the
-distinguishing distance in the selective game with simulated leaves.
-
-The executable backend supplies the Studio's concrete deposit, disclosure, and verification
-operations. The wire-frame codecs round-trip its blobs and disclosure proofs.
+Theorems about code the program runs: policy logic (`ConDiS.Policy.Proofs`), the editor and
+its layout (`ConDiS.UI.Proofs`), and the scalar filter of `ConDiS.Exec.Backend`
+(`ConDiS.Crypto.SamplerProofs`). The frame codec has round-trip theorems (`ConDiS.Wire.Proofs`);
+the program calls only its blob encoder, to report a size. Theorems about a mathematical model
+(an abstract pairing, with the hashes, the commitment and the cipher as parameters): secret
+sharing (`ConDiS.SecretSharing`), deposit and disclosure, and a bound in an idealised secrecy
+game (`ConDiS.Crypto.Security`). `ConDiS.EndToEnd` states the latter for the policy on the
+editor's canvas. Apart from the scalar filter, `ConDiS.Exec.Backend`, the cryptography the
+program runs, has no theorems, and no theorem relates it to the model.
 -/

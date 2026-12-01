@@ -9,15 +9,11 @@ module
 public import ConDiS.Policy.Syntax
 
 /-!
-# Policy evaluation and compilation
+# Three-valued evaluation and compilation
 
-A consistent list of signed literals assigns each atom one of three values. A positive or
-negative literal settles the atom as true or false. An atom with neither literal is unknown.
-Negation fixes the unknown value.
-
-The positive and negative translations of a policy are monotone formulas over signed literals.
-For a well-formed policy and consistent evidence, they recognize exactly the true and false
-outcomes of three-valued evaluation, respectively (`Policy.satisfied_toNNF_dual_iff`).
+A consistent list of signed literals assigns each atom its attested outcome, or unknown if
+neither polarity occurs. The positive and negative translations compile a policy into monotone
+formulas for its true and false outcomes.
 -/
 
 @[expose] public section
@@ -80,11 +76,11 @@ namespace Policy
 
 mutual
 
-/-- Evaluate a `Policy` under strong Kleene three-valued semantics.
-- `and ps`: `.true` if all children are `.true`, `.false` if any child is `.false`, else `.unknown`.
-- `or ps`: `.true` if any child is `.true`, `.false` if all children are `.false`, else `.unknown`.
-- `threshold k ps`: `.true` if at least `k` children are `.true`, `.false` if at least
-  `ps.length - k + 1` children are `.false`, else `.unknown`. -/
+/-- Three-valued evaluation from an atom valuation.
+- `and`: false if a child is false; otherwise true if all children are true; otherwise unknown.
+- `or`: true if a child is true; otherwise false if all children are false; otherwise unknown.
+- `threshold k` over `n` children: true if at least `k` children are true; otherwise false if
+  at least `n - k + 1` are false; otherwise unknown. -/
 -- ANCHOR: eval3
 def eval3 (env : EventAtom → TriVal) : Policy → TriVal
   | .atom a => env a
@@ -183,8 +179,8 @@ def satisfied (E : List SignedLit) (mp : MonotonePolicy) : Bool :=
 
 mutual
 
-/-- Select a minimal satisfying list of signed literals from `auth` when `mp` is satisfied
-(used both by `disclose` witness pruning and by the visual studio's active-cut highlighter). -/
+/-- Collect witnesses from every conjunct, the first satisfied disjunct, or the first `k`
+satisfied threshold children. Return `none` if the required witnesses are unavailable. -/
 def minimalWitness (auth : SignedLit → Bool) : MonotonePolicy → Option (List SignedLit)
   | .lit l => if auth l then some [l] else none
   | .all ps =>

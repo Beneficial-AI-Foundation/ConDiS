@@ -16,7 +16,7 @@ public import ConDiS.UI.RenderSVG
 
 Serves:
 1. Interactive application (`GET /`, `GET /studio`, `POST /api/ui/action`);
-2. The rendered cryptography manual (`GET /docs/`);
+2. The rendered manual (`GET /docs/`, from the folder `documentationRoot`);
 3. Public JSON ledger & witness endpoints (`/api/blobs`, `/api/attestations`);
 4. Real cryptographic commitment, signature, zero-knowledge proof, public proof, and live UTC
    clock handlers over `EditorState`.
@@ -758,7 +758,7 @@ instance : Handler StudioHandler where
         Response.ok |>.json (Lean.Json.compress arr)
     | _, _ =>
         if req.line.method == .get && (path == "/docs" || path.startsWith "/docs/") then
-          serveDocumentation ".lake/build/docs/html-multi" rawUri
+          serveDocumentation (← documentationRoot) rawUri
         else
           Response.notFound |>.text s!"Not Found: {path}"
 

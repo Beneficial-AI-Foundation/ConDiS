@@ -14,14 +14,9 @@ public import ConDiS.Policy.ShareTree
 /-!
 # Hierarchical secret sharing
 
-For a well-formed monotone policy and a secret `s` in a field, each internal node distributes
-its scalar to its children. A conjunction distributes additive shares summing to the scalar.
-A disjunction gives every child the same scalar. A threshold of `k` distributes evaluations
-of a polynomial of degree less than `k` whose constant coefficient is the scalar.
-
-`shareProb` samples field elements uniformly. `reconstructTree` combines available child
-shares by addition, selection, or interpolation at zero, respectively. Threshold correctness
-requires distinct nonzero evaluation points, as expressed by `SecretSharing.ValidFieldFor`.
+Each policy gate distributes a scalar to its children. Conjunction uses additive shares,
+disjunction replicates the scalar, and a threshold of `k` uses Shamir evaluations of degree
+less than `k`. Reconstruction sums, selects, or interpolates at zero, respectively.
 -/
 
 @[expose] public section
@@ -142,8 +137,8 @@ def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
 
 end
 
-/-- Distribution of the share tree for a root secret under a monotone policy. Each additive
-split and each higher Shamir coefficient uses fresh uniform field randomness. -/
+/-- Random share tree for a root secret under a monotone policy, using independent uniform
+field elements for additive masks and Shamir coefficients. -/
 -- ANCHOR: shareProb
 def shareProb [SampleableType F] (mp : MonotonePolicy) (secret : F) : ProbComp (ShareTree F) :=
   shareM ($ᵗ F) mp secret

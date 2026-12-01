@@ -1,8 +1,219 @@
-.titlepage .bp_build_metadata { display: none; }
-.bp_heading_title_row.bp_heading_title_row_statement {
-  grid-template-columns: max-content max-content minmax(0, 1fr);
+/* Paper-style statements, each with its Lean source under a pill that opens it. */
+:root {
+  --verso-content-max-width: 62rem;
+  --verso-text-font-family: "STIX Two Text", Charter, Georgia, serif;
+  --verso-structure-font-family: Inter, -apple-system, system-ui, sans-serif;
+  --verso-text-color: #18272b;
+  --verso-structure-color: #18272b;
+  --verso-toc-background-color: #f7f9f8;
+  --manual-ink: #18272b;
+  --manual-accent: #1c625a;
+  --manual-muted: #526461;
+  --manual-line: #cbd9d5;
 }
-.atom-title { font-weight: 650; }
-.lean-source { margin-block: .6rem; }
-.lean-source summary { cursor: pointer; color: inherit; font-size: .9em; }
-.lean-source[open] > code { max-width: 100%; overflow-x: auto; }
+.titlepage .bp_build_metadata, #bp-style-switcher { display: none !important; }
+/* Each atom carries its own checked excerpts. Keep Blueprint's generated declaration list
+   available for direct links, without displaying a second copy below the statement. */
+.bp_code_panel_wrapper:not(:target):not(:has(:target)) { display: none !important; }
+header { box-shadow: none; border-bottom: 1px solid var(--manual-line); }
+.header-title h1 { font-size: 1.4rem; letter-spacing: -.025em; color: var(--manual-ink); }
+main h1 { font-family: var(--verso-text-font-family); line-height: 1.15; font-weight: 600; }
+main .prev-next-buttons { font: 500 .87rem/1.4 var(--verso-structure-font-family); }
+#toc { font-size: .9rem; }
+#toc .split-toc :is(a, .title) { line-height: 1.45; }
+.content-wrapper .bp_wrapper[title] {
+  margin: 1.2rem 0;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--manual-line);
+  border-radius: .35rem;
+  box-shadow: none;
+  color: var(--manual-ink);
+}
+.content-wrapper .bp_wrapper .bp_heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3rem .9rem;
+  border-bottom: 1px solid var(--manual-line);
+  padding-bottom: .48rem;
+}
+.bp_heading_title_row.bp_heading_title_row_statement {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: .3em;
+  min-width: 0;
+}
+.bp_heading_title_row_statement :is(.bp_caption, .bp_label) {
+  font: 600 .78rem/1.5 var(--verso-structure-font-family);
+  color: var(--manual-accent);
+}
+.bp_heading_title_row_statement .atom-title {
+  margin-left: .3rem;
+  font: 600 1.16rem/1.25 var(--verso-text-font-family);
+}
+.atom-title a { color: inherit; text-decoration: none; }
+.atom-title a:hover, .atom-title a:focus-visible { text-decoration: underline; }
+.bp_heading .bp_extras { margin-left: auto; }
+.bp_extras .bp_relation_chip { font: 500 .72rem/1.4 var(--verso-structure-font-family); }
+.bp_extras .bp_relation_chip:disabled { display: none; }
+.content-wrapper .bp_wrapper .bp_content {
+  padding: 0;
+  border: 0;
+  font: normal 1.05rem/1.5 var(--verso-text-font-family);
+}
+.bp_content :is(p, li) { font-family: var(--verso-text-font-family); font-style: normal; }
+.bp_content > :is(p, ul, ol) { margin-block: .65rem; max-width: 82ch; }
+.bp_content .bp_inline_preview_ref a, main .bp_inline_preview_ref a {
+  color: var(--manual-accent);
+  text-decoration-color: #8db4aa;
+  text-underline-offset: .15em;
+}
+main .bp_math.display { display: block; max-width: 100%; overflow-x: auto; }
+main .bp_math.display .katex-display > .katex { width: max-content; min-width: 100%; }
+
+/* The cryptographic operation and its corresponding Lean pill stay together at every width. */
+.game-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+  gap: .65rem;
+  margin: .85rem 0;
+}
+.game-cell {
+  min-width: 0;
+  border: 1px solid var(--manual-line);
+  border-radius: .25rem;
+  background: #fff;
+}
+.game-cell-header {
+  cursor: pointer;
+  padding: .45rem .7rem;
+  color: var(--manual-ink);
+  background: #edf4f2;
+}
+.game-cell-header::marker { color: var(--manual-accent); font-size: .8em; }
+.game-cell-header .katex { font-size: 1.03em; }
+.game-cell[open] > summary { border-bottom: 1px solid var(--manual-line); }
+.game-cell-body { padding: .45rem .7rem; }
+.game-cell-body > :is(p, ul, ol) { margin-block: .35rem; }
+.game-cell-body .bp_math.display { display: block; padding-block: .15rem; }
+.game-cell-body > p:has(> .bp_math:only-child) { overflow-x: auto; padding-block: .15rem; }
+.game-cell-body .katex-display, .game-cell-body .katex-display > .katex {
+  margin: 0;
+  text-align: left;
+}
+.game-cell-body .katex { font-size: 1.05em; }
+.lean-source { margin-block: .4rem; min-width: 0; }
+.lean-source summary {
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  list-style: none;
+  font: normal .8rem/1.35 var(--verso-structure-font-family);
+}
+.lean-source summary::-webkit-details-marker { display: none; }
+.lean-pill {
+  flex: none;
+  padding: .05rem .45rem;
+  border: 1px solid #b1c6c0;
+  border-radius: .3rem;
+  color: var(--manual-accent);
+  background: #f4f8f6;
+  font-weight: 600;
+}
+.lean-source[open] .lean-pill { color: white; background: var(--manual-accent); }
+.lean-caption { color: var(--manual-muted); overflow-wrap: anywhere; }
+.lean-source > .hl.lean.block {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: .75rem 1rem;
+  margin: .5rem 0;
+  overflow: auto;
+  border: 1px solid var(--manual-line);
+  border-radius: .3rem;
+  background: #f6f8f7;
+  font: normal .85rem/1.6 var(--verso-code-font-family);
+}
+.lean-source .hl.lean .keyword { color: #983949; }
+.lean-source .hl.lean .const { color: #6639ba; }
+.lean-source .hl.lean :is(.sort, .literal) { color: #0550ae; }
+:is(.lean-source, .game-cell) > summary:focus-visible { outline: 2px solid var(--manual-accent); }
+@media (max-width: 700px) {
+  .content-wrapper .bp_wrapper[title] { padding: .7rem; }
+  .bp_heading_title_row_statement .atom-title { flex-basis: 100%; margin-left: 0; }
+  .permalink-widget.inline > a { position: static; }
+}
+
+/* "Work in progress" capsule beside the title, as on the app's page. */
+header .header-title-wrapper { display: flex; align-items: center; gap: .8rem; }
+.wip-mark {
+  flex: none;
+  padding: .12rem .6rem;
+  border: 1px solid #ead0d8;
+  border-radius: 999px;
+  color: #8f5568;
+  background: #fbf4f6;
+  font: 700 .7rem/1.5 var(--verso-structure-font-family);
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* Hover explanations. An element with a data-tip attribute shows its text in one bubble (see
+   manual.js). A phrase that explains itself this way has a dotted underline. */
+.tip-text {
+  text-decoration: underline dotted #7d9a93;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+#condis-tip {
+  position: fixed;
+  z-index: 1000;
+  left: 0;
+  top: 0;
+  max-width: 300px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #18272b;
+  color: #ffffff;
+  font: 500 12px/1.4 var(--verso-structure-font-family);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .2);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .12s ease;
+}
+#condis-tip.on { opacity: 1; visibility: visible; }
+
+/* Link back to the app, drawn like the app's own pill buttons (see manual.js). */
+.app-link {
+  flex: none;
+  display: inline-block;
+  margin-left: .5rem;
+  padding: .3rem .8rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #475569;
+  font: 600 .78rem/1.3 var(--verso-structure-font-family);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.app-link:hover, .app-link:focus-visible { border-color: #4338ca; color: #4338ca; }
+.app-link-narrow { display: none; margin-left: 0; }
+/* On a narrow page the menu button sits at the left edge: the link takes the room the title
+   left for it. */
+@media screen and (max-width: 700px) {
+  .app-link-narrow {
+    display: inline-block;
+    margin-left: calc(var(--verso-burger-width) + 1.5rem);
+  }
+  header .header-title { margin-left: 0; }
+}

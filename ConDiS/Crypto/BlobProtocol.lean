@@ -12,16 +12,10 @@ public import ConDiS.Crypto.BonehFranklin
 /-!
 # Deposit, disclosure, and public verification
 
-A public blob contains a policy, a commitment to a secret, the encrypted shares of a root
-scalar, and the encrypted payload. A resolver assigns a linear pairing statement to each
-signed leaf literal for which a public verification statement is available.
-
-- `depositM` samples an opening and a root scalar, encrypts the leaf shares of the compiled
-  policy, and encrypts the secret and its opening under a key derived from the root scalar.
-- `disclose` verifies candidate witnesses, reconstructs the root scalar from the available
-  shares, decrypts the payload, and checks its opening.
-- `verifyDisclosure` checks the opening and verifies that the supplied attestations represent
-  consistent evidence making the blob policy true.
+A deposit shares a root scalar under a policy and witness-encrypts the leaf shares. It encrypts
+the secret and commitment opening under a key derived from the scalar. Disclosure reconstructs
+that key from verified attestations. Public verification checks the opening and the evidence
+for the policy.
 -/
 
 @[expose] public section
@@ -50,8 +44,8 @@ structure ServerBlob (Comm G₂ F PayloadCt : Type) where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Leaf witness / attestation bundling a `SignedLit` with its `G₁` proof vector `witness`
-(`[σ]` for BLS signatures, time beacons, Regime C SNARK bridges, and positive KZG openings;
-`[π₁, π₂]` for Bézout KZG disequality openings). -/
+(`[σ]` for a BLS signature of an authority, of the time source or of a proof checker, and for
+a KZG equality opening; `[π₁, π₂]` for a KZG disequality opening). -/
 structure SignedAttestation (G₁ : Type) where
   /-- Satisfied literal `(atom, expected)`. -/
   lit : SignedLit

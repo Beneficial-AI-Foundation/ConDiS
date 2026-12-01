@@ -11,17 +11,12 @@ public import Mathlib.Tactic.ByContra
 public import ConDiS.Policy.Semantics
 
 /-!
-# Epistemic Policy Monotonicity and NNF Semantic Equivalence Proofs
+# Correctness of policy compilation
 
-Proves the three core meta-theorems of the policy layer:
-1. **Structural Well-Formedness (`wellFormed_toNNF`)**: `Policy.toNNFPos` and `Policy.toNNFNeg`
-   map every well-formed `Policy` to a well-formed `MonotonePolicy`.
-2. **Epistemic Monotonicity (`eval3_monotone`, `satisfiedB_mono`)**: Extending a consistent set
-   of signed oracle attestations only refines `.unknown` into `.true` or `.false` and never
-   flips a settled `.true` or `.false` truth value.
-3. **Three-Valued NNF Equivalence (`satisfied_toNNF_iff`)**: For every consistent set of signed
-   literals `E` and every well-formed `p : Policy`,
-   `p.toNNF.satisfied E = true ↔ p.eval3 (envOf E) = .true`.
+For consistent evidence and a well-formed policy, the positive translation is satisfied exactly
+when the policy is true and the negative translation exactly when it is false
+(`Policy.satisfied_toNNF_dual_iff`). Both translations preserve well-formedness.
+Refining unknown atoms preserves every settled policy value (`Policy.eval3_monotone`).
 -/
 
 @[expose] public section
@@ -286,8 +281,7 @@ private theorem countVal_mono_of_leInfo :
 
 mutual
 
-/-- Epistemic monotonicity of Kleene three-valued evaluation: refining `.unknown` atoms in `env₁`
-to concrete truth values in `env₂` preserves all settled `.true` and `.false` evaluations. -/
+/-- Refining a valuation at unknown atoms preserves every policy value already true or false. -/
 -- ANCHOR: eval3_monotone
 theorem Policy.eval3_monotone :
     ∀ (p : Policy) {env₁ env₂ : EventAtom → TriVal},
@@ -563,9 +557,8 @@ theorem Policy.countSatisfied_toNNF_eq :
 
 end
 
-/-- **Headline NNF Semantic Equivalence Theorem**: For any consistent set of signed literals `E`
-and any well-formed `p : Policy`, `p.toNNF` is satisfied by `E` if and only if `p` evaluates to
-`.true` under strong Kleene three-valued logic. -/
+/-- For a well-formed policy and consistent evidence, the compiled policy is satisfied
+exactly when the surface policy evaluates to true. -/
 theorem satisfied_toNNF_iff {E : List SignedLit} {p : Policy}
     (hcons : Consistent E) (hw : p.WellFormed) :
     p.toNNF.satisfied E = true ↔ p.eval3 (envOf E) = .true :=

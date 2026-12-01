@@ -14,14 +14,11 @@ public import ConDiS.Policy.Syntax
 /-!
 # Bilinear pairings and BLS signatures
 
-Let `e : G₁ × G₂ → GT` be a bilinear map over a field `F`, and let `g₁` and `g₂`
-be the distinguished points. A signer with secret scalar `sk` and public key `pk = sk • g₂`
-signs a literal `l` as `σ = sk • H₁(l)`. Every such signature satisfies
-`e(σ, g₂) = e(H₁(l), pk)` (`blsVerify_blsSign`).
+For a bilinear pairing `e` with distinguished points `g₁,g₂`, a BLS signature on a literal
+`l` is `σ = sk • H₁(l)`. It satisfies `e(σ,g₂) = e(H₁(l),sk • g₂)`.
 
-In the computational bilinear Diffie–Hellman experiment (`bdhExperiment`), the adversary receives
-`(a • g₁, b • g₁, b • g₂, c • g₂)` for independent uniform scalars `a, b, c` and wins if it
-returns `(a * b * c) • e(g₁, g₂)`.
+The computational BDH game gives the adversary `(a • g₁, b • g₁, b • g₂, c • g₂)` for independent
+uniform scalars `a,b,c` and asks for `(a*b*c) • e(g₁,g₂)`. No theorem uses it yet.
 -/
 
 @[expose] public section
@@ -73,23 +70,22 @@ theorem pair_smul_right (bp : BilinearPairing F G₁ G₂ GT) (b : F) (P : G₁)
   have h := bp.pair_smul 1 b P Q
   simpa [one_smul, one_mul] using h
 
-/-- Public verification key of a signer with secret scalar `sk`. -/
+/-- BLS verification key `sk • g₂`. -/
 def blsPubKey (bp : BilinearPairing F G₁ G₂ GT) (sk : F) : G₂ :=
   sk • bp.g₂
 
-/-- BLS signature on `lit` under secret scalar `sk`. The hash covers the entire literal. -/
+/-- BLS signature `sk • H₁(lit)`. -/
 def blsSign {Lit : Type} (hashToG₁ : Lit → G₁) (sk : F) (lit : Lit) : G₁ :=
   sk • hashToG₁ lit
 
-/-- Accept `σ` on literal `lit` under public key `pk` if `e(σ, g₂) = e(H₁(lit), pk)`. -/
+/-- BLS verification equation `e(σ,g₂) = e(H₁(lit),pk)`. -/
 -- ANCHOR: blsVerify
 def blsVerify {Lit : Type} [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : Lit → G₁) (pk : G₂) (lit : Lit) (σ : G₁) : Bool :=
   decide (bp.pair σ bp.g₂ = bp.pair (hashToG₁ lit) pk)
 -- ANCHOR_END: blsVerify
 
-/-- For every literal and secret scalar, verification under the corresponding public key accepts
-the signature on that literal. -/
+/-- Every signature verifies under the public key derived from its signing key. -/
 -- ANCHOR: blsVerify_blsSign
 theorem blsVerify_blsSign {Lit : Type} [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : Lit → G₁) (sk : F) (lit : Lit) :

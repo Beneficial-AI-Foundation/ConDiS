@@ -13,11 +13,9 @@ public import ConDiS.SecretSharing.Correctness
 /-!
 # Perfect privacy of masked shares
 
-Fix a well-formed monotone policy whose threshold evaluation points are valid in the sharing
-field. Fix an authorization predicate on signed literals that does not satisfy this policy.
-For any two root secrets, uniformly sampling the share tree and revealing the authorized leaves
-induces identical distributions on masked trees (`evalDist_share_unauthorized_eq`).
-The view includes the public tree shape, the literal labels, and the shares at authorized leaves.
+Fix a well-formed monotone policy over a valid sharing field. For any fixed authorization
+predicate that fails the policy, the masked share trees of all root secrets have the same
+distribution (`evalDist_share_unauthorized_eq`).
 -/
 
 @[expose] public section
@@ -397,10 +395,8 @@ private theorem exists_unsat_idx_of_countSatisfied_lt (auth : SignedLit → Bool
 
 mutual
 
-/-- **Perfect Information-Theoretic Privacy (`EvalDistEq`)**:
-For every well-formed `mp` over a valid Shamir field `F`, if `mp.satisfiedB auth = false`, then
-for all secrets `s₀, s₁ : F`,
-`ShareTree.mask auth <$> shareProb mp s₀ =ᵈ ShareTree.mask auth <$> shareProb mp s₁`. -/
+/-- For a well-formed policy over a valid field and a fixed authorization predicate that
+fails the policy, the masked share trees of any two secrets are equal in distribution. -/
 theorem shareProb_mask_unauthorized_evalDistEq (auth : SignedLit → Bool) {W : Nat}
     (hW : ∀ m : Nat, 1 ≤ m → m ≤ W → (m : F) ≠ 0) :
     ∀ (mp : MonotonePolicy),
@@ -604,9 +600,8 @@ theorem shareList_privacy_aux (auth : SignedLit → Bool) {W : Nat}
 
 end
 
-/-- For a well-formed policy whose threshold points are valid in the field, fix a literal
-authorization predicate that fails to satisfy it. The joint distribution of the masked share
-tree is identical for every pair of root secrets. -/
+/-- For any fixed authorization predicate that fails a well-formed policy over a valid
+field, the joint distribution of the masked share tree is independent of the root secret. -/
 -- ANCHOR: evalDist_share_unauthorized_eq
 theorem evalDist_share_unauthorized_eq {mp : MonotonePolicy} {auth : SignedLit → Bool}
     (hw : mp.WellFormed) (hF : ValidFieldFor F mp) (hunsat : mp.satisfiedB auth = false)

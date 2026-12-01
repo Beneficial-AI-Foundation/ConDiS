@@ -17,19 +17,19 @@ public import ConDiS.SecretSharing.Privacy
 /-!
 # Disclosure, binding, and selective confidentiality
 
-For a well-formed policy over a valid sharing field, a successful honest deposit can be opened
-by consistent verified evidence making the policy true, assuming correct symmetric decryption.
-An accepted proof supplies a commitment opening and witnesses for consistent, satisfying literals.
+For a well-formed policy over a valid sharing field and correct payload decryption, satisfying
+verified evidence recovers an honest deposit. Acceptance certifies a commitment opening and
+consistent, satisfying witnesses. Two distinct openings under a keyed hash yield a collision.
 
-For a keyed hash commitment, producing openings to two distinct secrets gives a hash collision.
-For a symmetric pairing with a common generator and injective pairing against it, the
-single-target BLS experiment equals the computational Diffie–Hellman experiment.
+For consistent evidence leaving the policy false or unknown, the simulated leaves have identical
+distributions for all root scalars. The idealised game samples the payload key independently
+of that scalar, where `depositM` derives it by `suite.kdf`, and gives each unmet leaf a uniform
+masked share. No theorem relates the game to `depositM`. The distance between its two branches
+is bounded by the distances to one middle hybrid; no theorem bounds those by an advantage
+against the cipher or the commitment.
 
-Fix consistent evidence under which a well-formed policy is false or unknown. In a valid sharing
-field, the simulated leaf ciphertexts have the same distribution for every root scalar. In the
-selective game the payload key is generated independently of that scalar. The distance between
-the two challenge branches is bounded by the sum of two hybrid distances, obtained by changing
-the payload and then the commitment.
+Forging a BLS signature on one given point, with no signing queries, is the CDH experiment
+(`blsSingleForgery_eq_cdh`). This is not unforgeability under chosen messages.
 -/
 
 @[expose] public section
@@ -359,7 +359,7 @@ theorem verifyDisclosure_sound
 
 end CompletenessAndSoundness
 
-/-! ## 2. Commitment Binding (`≤ keyedCRAdvantage`) and BLS Unforgeability (`= cdhExperiment`) -/
+/-! ## 2. Two openings of one commitment, and forging a signature on one given point -/
 
 section BindingAndUnforgeability
 
@@ -451,7 +451,7 @@ theorem blsSingleForgery_eq_cdh {F G GT : Type} [Field F] [SampleableType F]
 
 end BindingAndUnforgeability
 
-/-! ## 3. Linear WE ROM Masking & Selective-Policy IND-CPA Secrecy in `VCVio` -/
+/-! ## 3. The idealised secrecy game -/
 
 section SecrecyReductions
 
@@ -478,9 +478,9 @@ theorem linLeaf_rom_mask_evalDistEq {F G₂ GT : Type}
       LinearLeafCiphertext G₂ F))
   simpa [← bind_pure_comp, bind_assoc] using hb
 
-/-- Simulate the Linear WE leaf ciphertexts from a masked `ShareTree (Option F)`:
-- on authorized leaves (`some share`), encrypts `share` honestly using `linEncryptM`;
-- on unauthorized leaves (`none`, after ROM masking), samples uniform `u ← $ᵗ F`. -/
+/-- Encrypt each available share and replace each missing share by an independent uniform
+field element paired with honestly sampled ephemerals. -/
+-- ANCHOR: simLeafCiphertexts
 def simLeafCiphertexts {F G₁ G₂ GT : Type} [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]
     [AddCommGroup G₂] [Module F G₂]
@@ -501,6 +501,7 @@ def simLeafCiphertexts {F G₁ G₂ GT : Type} [Field F] [SampleableType F]
       let ct : LinearLeafCiphertext G₂ F :=
         { ephemerals := (stmtOf lit).bases.map (r • ·), maskedShare := u }
       pure ({ lit := lit, ct := ct } :: tail)
+-- ANCHOR_END: simLeafCiphertexts
 
 /-- Fix a well-formed policy over a valid sharing field and consistent literals under
 which it evaluates to false or unknown. For any two root scalars, the complete simulated lists
@@ -542,11 +543,11 @@ theorem idealLeaves_evalDistEq_of_unsatisfied {F G₁ G₂ GT : Type}
     (fun mtree ↦ simLeafCiphertexts bp hashGTToF stmtOf mtree.flattenLeaves)
   simpa [← bind_pure_comp, bind_assoc] using hb
 
-/-! ### Selective-Policy IND-CPA Hybrid Reduction to `SymmEncAlg` + `CommitmentScheme` -/
+/-! ### The game, its middle hybrid, and the bound -/
 
-/-- Selective-policy IND-CPA adversary against the idealized-leaf `ConDiS` blob Deposit:
-given commitment parameters `pp`, chooses secrets `(s₁, s₀)` and distinguishes the deposited
-`(comm, leafCts, payloadCt)` for `b = true` (`s₁`) vs `b = false` (`s₀`). -/
+/-- Adversary of the idealised secrecy game: given commitment parameters `pp`, it chooses secrets
+`(s₁, s₀)`, then guesses the branch from `(comm, leafCts, payloadCt)`, which are those of `s₁`
+for `b = true` and of `s₀` for `b = false`. -/
 structure SelectiveBlobAdversary (PP Secret Comm G₂ F PayloadCt : Type) where
   /-- State carried from challenge selection to guessing phase. -/
   State : Type
@@ -585,7 +586,8 @@ def selectiveIdealBranch {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt
   adv.distinguish st (if b then c₁ else c₀, leaves, payload)
 -- ANCHOR_END: selectiveIdealBranch
 
-/-- Intermediate hybrid: commitment uses `c₁` (`s₁`), while DEM payload encrypts `(s₀, d₀)`. -/
+/-- Middle hybrid: the commitment is `c₁`, that of `s₁`, and the payload encrypts `(s₀, d₀)`.
+The root scalar is zero. -/
 def selectiveHybridMid {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]
@@ -609,7 +611,9 @@ def selectiveHybridMid {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt :
   let payload ← sym.encrypt k (s₀, d₀)
   adv.distinguish st (c₁, leaves, payload)
 
-/-- Reduction from `SelectiveBlobAdversary` to `SymmEncAlg.IND_CPA_OneTime_Adversary`. -/
+/-- One-time IND-CPA adversary against the cipher, built from a `SelectiveBlobAdversary` by
+running the rest of the middle hybrid itself. No theorem uses it yet: its advantage is not
+related to the first distance of `selectivePolicy_boolDist_le`. -/
 def toSymINDCPAAdversary {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]
@@ -636,7 +640,9 @@ def toSymINDCPAAdversary {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt
   distinguish := fun ⟨st, c₁, leaves⟩ payload ↦
     adv.distinguish st (c₁, leaves, payload)
 
-/-- Reduction from `SelectiveBlobAdversary` to `CommitmentScheme.HidingAdversary`. -/
+/-- Hiding adversary against the commitment, built from a `SelectiveBlobAdversary` by running
+the rest of the middle hybrid itself. No theorem uses it yet: its advantage is not related to
+the second distance of `selectivePolicy_boolDist_le`. -/
 def toCommitmentHidingAdversary {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]
@@ -664,8 +670,11 @@ def toCommitmentHidingAdversary {PP F G₁ G₂ GT Secret Opening Comm SymKey Pa
     adv.distinguish st (commChall, leaves, payload)
 
 /-- For a well-formed policy over a valid sharing field, fix consistent evidence under
-which the policy is false or unknown. The distance between the ideal challenge branches is
-bounded by the sum of the payload and commitment hybrid distances with root scalar zero. -/
+which the policy is false or unknown. Write `G_zero b` for branch `b` with root scalar zero and
+`G_mid` for the hybrid that shows the commitment of `s₁` and encrypts `(s₀, d₀)`. The distance
+between the two branches of the idealised game is at most the distance from `G_zero true` to
+`G_mid` (they differ in the payload) plus that from `G_mid` to `G_zero false` (they differ in
+the commitment). -/
 theorem selectivePolicy_boolDist_le {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
     [AddCommGroup G₁] [Module F G₁]

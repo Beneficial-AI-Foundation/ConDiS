@@ -10,19 +10,13 @@ public import Mathlib.Algebra.Polynomial.Div
 public import ConDiS.Crypto.BlobProtocol
 
 /-!
-# Pairing statements for commitment openings and verifier attestations
+# Witnesses for disclosure conditions
 
-A literal concerning a polynomial commitment has a public pairing statement for either equality
-or disequality of an evaluation. For a polynomial `f`, evaluation point `z`, and claimed value
-`y`, the honest witness for the true polarity verifies and decrypts the corresponding leaf.
-If `f(z) ≠ y`, the setup scalar `τ ≠ z`, and pairing against `g₂` is injective, an accepted
-equality witness yields `(τ − z)⁻¹ • g₁` (`kzgPos_false_witness_solves_qSDH`).
-
-Three verifiers issue BLS attestations. The private-proof verifier signs a literal accepted by its
-proof predicate. The public-witness verifier signs a positive literal when the revealed witness
-passes its predicate. The relative-time verifier authenticates an inclusion receipt and a beacon
-round and checks that the specified delay has elapsed. The bridge theorems characterize these
-checks and prove leaf decryption for honestly issued attestations.
+For a committed polynomial `f`, the quotient and Bézout openings decrypt shares conditioned
+on `f(z) = y` and `f(z) ≠ y`, respectively. The other definitions are checkers: each signs a
+literal after checking a proof predicate, a revealed witness, or a receipt, a signed time and
+an elapsed-time bound. The proof predicate is a parameter. Names containing `Snark` are older
+than the proof the program uses, a Fiat–Shamir sigma protocol (`Exec.execVerifyR1csNizk`).
 -/
 
 @[expose] public section
@@ -33,7 +27,7 @@ open Polynomial
 
 /-! ## Polynomial commitment openings -/
 
-section RegimeAKZG
+section KzgOpenings
 
 variable {F G₁ G₂ GT : Type} [Field F]
   [AddCommGroup G₁] [Module F G₁]
@@ -78,8 +72,7 @@ noncomputable def kzgNegWitness (bp : BilinearPairing F G₁ G₂ GT) (f : F[X])
   let qτ := (f /ₘ (X - C z)).eval τ
   [c • bp.g₁, (-c * qτ) • bp.g₁]
 
-/-- If polynomial `f` satisfies `f(z) = y`, its quotient witness verifies the equality statement
-and recovers every share encrypted under that statement, for every encryption coin. -/
+/-- When `f(z) = y`, its quotient opening verifies and decrypts every equality leaf share. -/
 -- ANCHOR: kzgPos_complete
 theorem kzgPos_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (f : F[X]) (z y τ share r : F)
@@ -107,8 +100,7 @@ theorem kzgPos_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     rw [hmul]
   exact ⟨hver, BonehFranklin.linDecrypt_of_verify bp hashGTToF stmt π share r hver⟩
 
-/-- If polynomial `f` satisfies `f(z) ≠ y`, its Bézout witness verifies the disequality statement
-and recovers every share encrypted under that statement, for every encryption coin. -/
+/-- When `f(z) ≠ y`, its Bézout opening verifies and decrypts every disequality leaf share. -/
 -- ANCHOR: kzgNeg_complete
 theorem kzgNeg_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (f : F[X]) (z y τ share r : F)
@@ -145,9 +137,8 @@ theorem kzgNeg_complete [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     rw [hbezout, one_smul]
   exact ⟨hver, BonehFranklin.linDecrypt_of_verify bp hashGTToF stmt π share r hver⟩
 
-/-- Suppose pairing against `g₂` is injective, the setup scalar `τ` differs from `z`, and
-`f(z) ≠ y`. From any accepted one-point witness for the equality claim one obtains
-`(τ − z)⁻¹ • g₁` by subtracting the quotient witness and scaling by `(f(z) − y)⁻¹`. -/
+/-- If `f(z) ≠ y`, `τ ≠ z`, and pairing against `g₂` is injective, an accepted equality
+opening and the honest quotient opening yield `(τ − z)⁻¹ • g₁`. -/
 -- ANCHOR: kzgPos_false_witness_solves_qSDH
 theorem kzgPos_false_witness_solves_qSDH [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT)
@@ -195,19 +186,18 @@ theorem kzgPos_false_witness_solves_qSDH [DecidableEq GT]
             rw [inv_mul_cancel₀ hδ, mul_one]
   exact h1
 
-end RegimeAKZG
+end KzgOpenings
 
-/-! ## Private-proof, public-witness, and relative-time verifiers -/
+/-! ## The checkers of Private Proof, Public Proof and the time gate -/
 
-section RegimeCSnarkBridge
+section Checkers
 
 variable {F G₁ G₂ GT SnarkProof : Type} [Field F]
   [AddCommGroup G₁] [Module F G₁]
   [AddCommGroup G₂] [Module F G₂]
   [AddCommGroup GT] [Module F GT]
 
-/-- Verifier attestation on a private-proof literal. For the given coefficients, statement, and
-polarity, the verifier signs that literal exactly when `snarkVerify` accepts the supplied proof. -/
+/-- Sign the submitted literal exactly when the supplied verifier accepts its proof. -/
 -- ANCHOR: statelessSnarkBridge
 def statelessSnarkBridge (hashToG₁ : SignedLit → G₁) (skZk : F)
     (snarkVerify : Nat → Nat → Nat → Nat → Bool → SnarkProof → Bool)
@@ -220,9 +210,7 @@ def statelessSnarkBridge (hashToG₁ : SignedLit → G₁) (skZk : F)
     none
 -- ANCHOR_END: statelessSnarkBridge
 
-/-- If the supplied verifier accepts the proof for this statement and polarity, the bridge signs
-the claimed literal. Its attestation verifies and recovers any share encrypted for the literal
-under the bridge public key. -/
+/-- An accepted proof yields a verifying attestation on its literal that decrypts the leaf. -/
 -- ANCHOR: statelessSnarkBridge_complete
 theorem statelessSnarkBridge_complete [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
@@ -249,8 +237,7 @@ theorem statelessSnarkBridge_complete [DecidableEq GT]
     simp only [SignedAttestation.ofBls, stmt, bp.verifyLinearWitness_blsLinearStmt]
     exact bp.blsVerify_blsSign hashToG₁ skZk lit
 
-/-- Whenever the bridge returns an attestation, the supplied verifier accepted the submitted
-proof, and the attested literal has exactly the submitted statement and polarity. -/
+/-- An emitted attestation names the submitted literal, and its proof passed verification. -/
 -- ANCHOR: statelessSnarkBridge_sound
 theorem statelessSnarkBridge_sound (hashToG₁ : SignedLit → G₁) (skZk : F)
     (snarkVerify : Nat → Nat → Nat → Nat → Bool → SnarkProof → Bool)
@@ -267,8 +254,7 @@ theorem statelessSnarkBridge_sound (hashToG₁ : SignedLit → G₁) (skZk : F)
   subst h
   exact ⟨hs, rfl⟩
 
-/-- Verifier attestation on a positive public-witness literal. The verifier signs the literal
-exactly when its predicate accepts the revealed witness for this predicate kind and target. -/
+/-- Sign the positive literal exactly when the supplied predicate accepts the revealed witness. -/
 -- ANCHOR: statelessPubWitnessBridge
 def statelessPubWitnessBridge {Witness : Type} (hashToG₁ : SignedLit → G₁) (skPub : F)
     (evalPred : PubPredKind → Nat → Witness → Bool)
@@ -281,9 +267,8 @@ def statelessPubWitnessBridge {Witness : Type} (hashToG₁ : SignedLit → G₁)
     none
 -- ANCHOR_END: statelessPubWitnessBridge
 
-/-- A revealed witness satisfying the supplied predicate yields an attestation that verifies
-and recovers every share encrypted for the positive literal. Conversely, every attestation
-returned by the bridge names that literal, and the predicate accepted the witness. -/
+/-- The bridge issues an attestation exactly when the witness satisfies the predicate.
+The attestation names the positive literal, verifies, and decrypts its leaf share. -/
 -- ANCHOR: statelessPubWitnessBridge_spec
 theorem statelessPubWitnessBridge_spec [DecidableEq GT] {Witness : Type}
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
@@ -319,9 +304,8 @@ theorem statelessPubWitnessBridge_spec [DecidableEq GT] {Witness : Type}
     subst h
     exact ⟨heval, rfl⟩
 
-/-- Verifier attestation on an anchor literal shifted by a delay. The verifier checks the log
-receipt on the literal at round `r0`, the beacon signature at round `r1`, and `r0 + delta ≤ r1`.
-On success it signs the shifted literal with the anchor’s polarity. -/
+/-- Sign the shifted literal with its original polarity if its log receipt and the time
+source's signature on `r1` verify and `r0 + delta ≤ r1`. -/
 -- ANCHOR: statelessAfterBridge
 def statelessAfterBridge [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁)
@@ -341,10 +325,9 @@ def statelessAfterBridge [DecidableEq GT]
     none
 -- ANCHOR_END: statelessAfterBridge
 
-/-- Honest log and beacon signatures for rounds `r0` and `r1` yield a verifying attestation
-that decrypts the shifted leaf whenever `r0 + delta ≤ r1`. For arbitrary submitted signatures,
-every attestation returned by the bridge implies both verification equations, the elapsed-time
-inequality, and the stated literal and polarity. -/
+/-- Honest signatures and `r0 + delta ≤ r1` yield an attestation that verifies and decrypts
+the shifted leaf. Any returned attestation names the shifted literal and implies that the log
+receipt and the time source's signature verify and that `r0 + delta ≤ r1`. -/
 -- ANCHOR: statelessAfterBridge_spec
 theorem statelessAfterBridge_spec [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
@@ -394,7 +377,7 @@ theorem statelessAfterBridge_spec [DecidableEq GT]
     subst h
     exact ⟨hcond.1.1, hcond.1.2, hcond.2, rfl⟩
 
-end RegimeCSnarkBridge
+end Checkers
 
 /-! ## Resolving literals to public pairing statements -/
 
@@ -405,9 +388,8 @@ variable {F G₁ G₂ GT : Type} [Field F]
   [AddCommGroup G₂] [Module F G₂]
   [AddCommGroup GT] [Module F GT]
 
-/-- Public pairing statement for a signed literal. A commitment literal uses the evaluation or
-disequality statement of its named commitment. Each other literal uses its authority’s BLS
-public key. A missing commitment or key yields `none`. -/
+/-- Resolve a commitment literal to its equality or disequality statement and each other literal
+to its authority’s BLS statement. Missing entries yield `none`. -/
 def hybridStmtResolver (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : SignedLit → G₁)
     (lookupOraclePk : OracleId → Option G₂)

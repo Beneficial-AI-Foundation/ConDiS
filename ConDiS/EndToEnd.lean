@@ -11,20 +11,16 @@ public import ConDiS.Wire.Proofs
 public import ConDiS.Crypto.Security
 
 /-!
-# Guarantees for policies constructed in the Studio
+# Theorems for the policy on the editor's canvas
 
-Let `s` be the state after a finite sequence of editor actions from the initial state, and
-let `p` be its canvas policy.
+Every reachable editor state has a well-formed canvas policy whose root layout status equals
+its three-valued evaluation. For that policy, `endToEnd_visual_disclosure_iff` gives recovery
+from an honest deposit under satisfying verified evidence and soundness of any accepted proof.
+Under consistent evidence evaluating to false or unknown, `endToEnd_visual_confidentiality_bound`
+bounds the distance between the two branches of the idealised secrecy game.
 
-- **Studio semantics.** The state satisfies the editor invariant, the policy round-trips through
-  its frame codec, and the root layout status equals the three-valued evaluation of `p`.
-- **Disclosure.** Assuming correct symmetric decryption and a valid sharing field for `p`,
-  consistent verified evidence making the canvas true recovers the secret from every possible
-  successful deposit. Every accepted proof for a blob carrying `p` gives a matching opening
-  and consistent, individually verified evidence making the canvas true.
-- **Selective confidentiality.** Fix consistent evidence under which the canvas is false or
-  unknown, and a valid sharing field. In the ideal experiment, the distance between the two
-  challenge branches is bounded by the sum of the payload and commitment hybrid distances.
+The deposit, the disclosure and the game are those of the model in `ConDiS.Crypto`. No theorem
+relates them to `ConDiS.Exec.Backend`, the code the program runs.
 -/
 
 @[expose] public section
@@ -36,7 +32,7 @@ open ConDiS.UI
 open ConDiS.Wire
 open ConDiS.Crypto
 
-/-- Folding any sequence of `UIAction`s from a well-formed studio state preserves
+/-- Folding any sequence of `UIAction`s from a well-formed editor state preserves
 `WellFormedEditor`. -/
 theorem foldl_update_preserves_wellFormed :
     ∀ (acts : List UIAction) (s : EditorState),
@@ -146,9 +142,10 @@ theorem endToEnd_visual_disclosure_iff
 
 omit [DecidableEq F] [DecidableEq GT] [DecidableEq Comm] [SampleableType Opening] in
 /-- Fix a reachable canvas and consistent evidence under which it is false or unknown.
-Assume a valid sharing field for the compiled policy. For every selective adversary, the
-difference in acceptance probability between the two ideal branches is bounded by the sum of
-the payload and commitment hybrid distances with root scalar zero. -/
+Assume a valid sharing field for the compiled policy. For every adversary of the idealised
+secrecy game, the difference in acceptance probability between its two branches is at most the
+distance from `G_zero true` to `G_mid` plus that from `G_mid` to `G_zero false`
+(`Crypto.selectivePolicy_boolDist_le`). -/
 -- ANCHOR: endToEnd_visual_confidentiality_bound
 theorem endToEnd_visual_confidentiality_bound
     {PP : Type}

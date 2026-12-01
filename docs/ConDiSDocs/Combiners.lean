@@ -4,30 +4,32 @@ import ConDiS.SecretSharing.Privacy
 import ConDiS.Crypto.WitnessEncryption
 import ConDiS.Exec.Backend
 
-/-! Three-valued evaluation, compilation, and sharing for the policy combiners. -/
+/-! The gates: three-valued evaluation, compilation, and secret sharing. -/
 
 open Verso.Genre Manual
 open Verso.Genre.Manual.InlineLean
 open Verso.Code.External
 open Informal
 
-#doc (Manual) "Policy combiners" =>
+#doc (Manual) "Gates" =>
 
-A policy describes which evidence authorizes release. Its compiled form describes how to
-distribute one scalar among the leaves so that authorized evidence recovers it.
+A gate combines the values of its children and shares a secret among them. The app has four
+gates (and, or, k of n, time gate) and negation.
 
 # Evaluation and compilation
 
-:::defTitle "def-policy-evaluation" "Three-valued policy evaluation"
+:::defTitle "def-policy-evaluation" "Three-valued evaluation"
 :::
 
 ::::definition "def-policy-evaluation" (lean := "ConDiS.Policy.eval3, ConDiS.Consistent, ConDiS.envOf")
-A signed literal is a pair $`(a,b)` of an event and a Boolean outcome. A list $`E` of literals
-is consistent if it contains at most one polarity for each event. Its valuation gives an atom
-the value true or false when the corresponding literal occurs in $`E`, and unknown otherwise.
-A well-formed policy has nonempty conjunctions and disjunctions, and every threshold $`k` on
-$`n` children satisfies $`1\le k\le n`. The rules below evaluate the policy on this valuation.
+- A *literal* $`(a,b)` is an event $`a` with an outcome $`b`.
+- A list $`E` of literals is *consistent* if no event has both outcomes in $`E`.
+- Under $`E`, an event has the value of its outcome in $`E`, and the value unknown if it has
+  none.
+- A policy is *well formed* if every and-gate and or-gate has a child, and every k-of-n gate
+  has $`1\le k\le n`.
 
+:::leanPillCaption "eval3"
 ```anchor eval3 (project := ".") (module := ConDiS.Policy.Semantics)
 def eval3 (env : EventAtom → TriVal) : Policy → TriVal
   | .atom a => env a
@@ -49,59 +51,62 @@ def eval3 (env : EventAtom → TriVal) : Policy → TriVal
       else if TriVal.countVal .false vs ≥ ps.length - k + 1 then .false
       else .unknown
 ```
+:::
 ::::
 
-:::defTitle "thm-policy-refinement" "Settled policy values persist"
+:::defTitle "thm-policy-refinement" "Settled values persist"
 :::
 
 ::::theorem "thm-policy-refinement" (lean := "ConDiS.Policy.eval3_monotone") (uses := "def-policy-evaluation")
-Suppose a second valuation preserves every atom already true or false under a first valuation.
-For every policy, if its value under the first valuation is true or false, its value under the
-second valuation is the same.
+Let a valuation $`v'` agree with $`v` on every event that $`v` makes true or false. Then
+$`P(v')=P(v)` for every policy $`P` that $`v` makes true or false.
 
+:::leanPillCaption "eval3_monotone"
 ```anchor eval3_monotone (project := ".") (module := ConDiS.Policy.Proofs)
 theorem Policy.eval3_monotone :
     ∀ (p : Policy) {env₁ env₂ : EventAtom → TriVal},
       EnvRefines env₁ env₂ → (p.eval3 env₁).leInfo (p.eval3 env₂) = Bool.true
 ```
+:::
 ::::
 
-:::defTitle "thm-compilation" "Compilation preserves both settled outcomes"
+:::defTitle "thm-compilation" "A policy and its compiled form agree"
 :::
 
 ::::theorem "thm-compilation" (lean := "ConDiS.Policy.satisfied_toNNF_dual_iff") (uses := "def-policy-evaluation, def-not")
-For a well-formed policy $`P` and consistent signed evidence $`E`, let $`P^+` and $`P^-`
-be the positive and negative translations into monotone policies over signed literals. A
-translated leaf is authorized exactly when its literal belongs to $`E`. Then
+Let $`P` be well formed, with negation-free {bpref "def-not"}[translations] $`P^+` and
+$`P^-`, and let $`E` be consistent. Write $`E\models Q` when the literals of $`E` satisfy
+$`Q`. Then:
 
-$$`
-\begin{aligned}
+$$`\begin{aligned}
 E\models P^+ &\iff P(E)=\mathsf{true},\\
 E\models P^- &\iff P(E)=\mathsf{false}.
 \end{aligned}`
 
-If the policy value is unknown, neither translation is satisfied.
-
+:::leanPillCaption "satisfied_toNNF_dual_iff"
 ```anchor satisfied_toNNF_dual_iff (project := ".") (module := ConDiS.Policy.Proofs)
 theorem Policy.satisfied_toNNF_dual_iff :
     ∀ (p : Policy) {E : List SignedLit}, Consistent E → p.wellFormedB = true →
       (p.toNNFPos.satisfied E = true ↔ p.eval3 (envOf E) = .true) ∧
       (p.toNNFNeg.satisfied E = true ↔ p.eval3 (envOf E) = .false)
 ```
+:::
 ::::
 
-# AND
+# And
 
-:::defTitle "def-and" "Conjunction and additive sharing"
+:::defTitle "def-and" "And: additive sharing"
 :::
 
 ::::definition "def-and" (lean := "ConDiS.SecretSharing.splitAdditiveM, ConDiS.SecretSharing.reconstructSum") (uses := "def-policy-evaluation")
-A conjunction is true when all children are true, false when any child is false, and unknown
-otherwise. To share $`s` among $`n\ge1` children, draw $`n-1` independent uniform field
-elements $`r_1,\ldots,r_{n-1}`. Give these to the first children and give
-$`s-\sum_{i=1}^{n-1}r_i` to the last. Reconstruction requires a scalar from every child
-and returns their sum.
+- *Value:* true if all children are true, false if one is false, unknown otherwise.
+- *Shares* of $`s\in F` among $`n\ge1` children, for $`r_1,\ldots,r_{n-1}` uniform in $`F`:
 
+$$`(s_1,\ldots,s_n)=\left(r_1,\ldots,r_{n-1},\,s-\sum_{i=1}^{n-1}r_i\right).`
+
+- *Reconstruction:* the sum of the $`n` child values.
+
+:::leanPillCaption "splitAdditiveM"
 ```anchor splitAdditiveM (project := ".") (module := ConDiS.SecretSharing.Scheme)
 def splitAdditiveM {m : Type → Type*} [Monad m] (sample : m F) : Nat → F → m (List F)
   | 0, _ => pure []
@@ -111,36 +116,37 @@ def splitAdditiveM {m : Type → Type*} [Monad m] (sample : m F) : Nat → F →
       let rest ← splitAdditiveM sample (n + 1) (s - r)
       pure (r :: rest)
 ```
+:::
 ::::
 
-:::defTitle "thm-and-privacy" "Hiding one additive share"
+:::defTitle "thm-and-privacy" "One missing share hides the secret"
 :::
 
 ::::theorem "thm-and-privacy" (lean := "ConDiS.SecretSharing.splitAdditiveM_zeroAt_evalDistEq") (uses := "def-and")
-For any two secrets in a uniformly sampled field, fix a child index $`0\le j<n`. After the
-share at index $`j` is replaced by zero, the distributions of the entire vectors of $`n`
-additive shares are equal.
+For every $`0\le j<n` and all $`s_0,s_1\in F`, the {bpref "def-and"}[shares] of $`s_0` and of
+$`s_1`, with share $`j` replaced by $`0`, have the same distribution.
 
+:::leanPillCaption "splitAdditiveM_zeroAt_evalDistEq"
 ```anchor splitAdditiveM_zeroAt_evalDistEq (project := ".") (module := ConDiS.SecretSharing.Privacy)
 theorem splitAdditiveM_zeroAt_evalDistEq {F : Type} [Field F] [SampleableType F] :
     ∀ (n j : Nat), j < n → ∀ s₀ s₁ : F,
       (zeroAt j <$> splitAdditiveM ($ᵗ F : ProbComp F) n s₀) =ᵈ
         (zeroAt j <$> splitAdditiveM ($ᵗ F : ProbComp F) n s₁)
 ```
+:::
 ::::
 
-# OR
+# Or
 
-:::defTitle "def-or" "Disjunction and replication"
+:::defTitle "def-or" "Or: replication"
 :::
 
 ::::definition "def-or" (lean := "ConDiS.SecretSharing.shareListReplicateM, ConDiS.SecretSharing.reconstructAny") (uses := "def-policy-evaluation")
-A disjunction is true when any child is true, false when every child is false, and unknown
-otherwise. Give the same scalar $`s` to each child and share it recursively under that child's
-policy. Reconstruction scans the children in order and returns the first available scalar.
-The {bpref "thm-reconstruction"}[reconstruction theorem] shows that every successful choice
-recovers $`s` for a tree produced by the sharing algorithm.
+- *Value:* true if one child is true, false if all are false, unknown otherwise.
+- *Shares:* every child receives $`s`.
+- *Reconstruction:* the value of the first child that reconstructs.
 
+:::leanPillCaption "shareListReplicateM"
 ```anchor shareListReplicateM (project := ".") (module := ConDiS.SecretSharing.Scheme)
 def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
     List MonotonePolicy → F → m (List (ShareTree F))
@@ -150,38 +156,40 @@ def shareListReplicateM {m : Type → Type*} [Monad m] (sample : m F) :
       let ts ← shareListReplicateM sample ps s
       pure (t :: ts)
 ```
+:::
 ::::
 
-# Threshold
+# k of n
 
-:::defTitle "def-threshold" "Threshold and Shamir sharing"
+:::defTitle "def-threshold" "k of n: Shamir sharing"
 :::
 
 ::::definition "def-threshold" (lean := "ConDiS.SecretSharing.shamirEvaluations, ConDiS.SecretSharing.lagrangeAtZero") (uses := "def-policy-evaluation")
-A threshold of $`k` among $`n` children is true when at least $`k` are true, false when at
-least $`n-k+1` are false, and unknown otherwise. To share a scalar $`s`, sample independent
-uniform field coefficients $`a_1,\ldots,a_{k-1}` and form
+- *Value:* true if at least $`k` children are true, false if at least $`n-k+1` are false,
+  unknown otherwise.
+- *Shares* of $`s\in F`, for $`a_1,\ldots,a_{k-1}` uniform in $`F`: child $`i` receives
 
-$$`P(X)=s+\sum_{j=1}^{k-1}a_j X^j.`
+$$`s_i=P(i),\qquad P(X)=s+\sum_{j=1}^{k-1}a_j X^j,\qquad 1\le i\le n.`
 
-Give child $`i` the evaluation $`P(i)` for $`1\le i\le n`. Reconstruction takes the first
-$`k` available children in their original order and interpolates their evaluations at
-zero. Fewer than $`k` available children yield a failed reconstruction.
+- *Reconstruction:* interpolation at $`0` from the first $`k` children that reconstruct, at
+  their own indices; $`\bot` if fewer than $`k` do.
 
+:::leanPillCaption "shamirEvaluations"
 ```anchor shamirEvaluations (project := ".") (module := ConDiS.SecretSharing.Scheme)
 def shamirEvaluations (s : F) (coeffs : List F) (n : Nat) : List F :=
   shamirEvaluationsAux s coeffs 0 n
 ```
+:::
 ::::
 
-:::defTitle "thm-interpolation" "Recovery from distinct evaluation points"
+:::defTitle "thm-interpolation" "Interpolation at zero"
 :::
 
 ::::theorem "thm-interpolation" (lean := "ConDiS.SecretSharing.lagrangeAtZero_eq_secret") (uses := "def-threshold")
-Let $`k\ge1`. For a polynomial over a field with constant coefficient $`s` and $`k-1` higher
-coefficients, Lagrange interpolation at zero on any $`k` evaluations at distinct points
-returns $`s`.
+For every polynomial $`P` over a field with $`\deg P<k` and $`k\ge1`, interpolation at $`0`
+from $`k` evaluations at distinct points returns $`P(0)`.
 
+:::leanPillCaption "lagrangeAtZero_eq_secret"
 ```anchor lagrangeAtZero_eq_secret (project := ".") (module := ConDiS.SecretSharing.Correctness)
 theorem lagrangeAtZero_eq_secret {s : F} {coeffs : List F} {k : Nat} {pts : List (F × F)}
     (hk1 : 1 ≤ k) (hcoeffs : coeffs.length = k - 1) (hlen : pts.length = k)
@@ -189,19 +197,23 @@ theorem lagrangeAtZero_eq_secret {s : F} {coeffs : List F} {k : Nat} {pts : List
     (heval : ∀ p ∈ pts, p.2 = evalCoeffs (s :: coeffs) p.1) :
     lagrangeAtZero pts = s
 ```
+:::
 ::::
 
-# NOT
+# Not
 
-:::defTitle "def-not" "Negation and negative evidence"
+:::defTitle "def-not" "Not: the opposite outcome"
 :::
 
 ::::definition "def-not" (lean := "ConDiS.TriVal.not, ConDiS.Policy.toNNFPos, ConDiS.Policy.toNNFNeg") (uses := "def-policy-evaluation")
-Negation exchanges true and false and preserves unknown. A negated atom requires an explicit
-negative literal. Compiling a negation exchanges the positive and negative translations of
-its child. The negative translation exchanges AND and OR and replaces a threshold of $`k`
-among $`n` children by a threshold of $`n-k+1` on their negative translations.
+- *Value:* true and false are exchanged; unknown stays unknown.
+- *Compilation:* $`P^+` asks for the positive literal of an event and $`P^-` for the negative
+  one. Negation exchanges $`P^+` with $`P^-`, and with or, and
 
+$$`\neg\big(k\text{ of }(P_1,\ldots,P_n)\big)
+\ \equiv\ (n-k+1)\text{ of }(\neg P_1,\ldots,\neg P_n).`
+
+:::leanPillCaption "toNNFPos"
 ```anchor toNNFPos (project := ".") (module := ConDiS.Policy.Semantics)
 def toNNFPos : Policy → MonotonePolicy
   | .atom a => .lit { atom := a, expected := Bool.true }
@@ -211,7 +223,9 @@ def toNNFPos : Policy → MonotonePolicy
   | .or ps => .any (toNNFPosList ps)
   | .threshold k ps => .thresh k (toNNFPosList ps)
 ```
+:::
 
+:::leanPillCaption "toNNFNeg"
 ```anchor toNNFNeg (project := ".") (module := ConDiS.Policy.Semantics)
 def toNNFNeg : Policy → MonotonePolicy
   | .atom a => .lit { atom := a, expected := Bool.false }
@@ -221,19 +235,25 @@ def toNNFNeg : Policy → MonotonePolicy
   | .or ps => .all (toNNFNegList ps)
   | .threshold k ps => .thresh (ps.length - k + 1) (toNNFNegList ps)
 ```
+:::
 ::::
 
-# AFTER
+# Time gate
 
-:::defTitle "def-after" "A delay on each signed literal"
+:::defTitle "def-after" "Time gate"
 :::
 
 ::::definition "def-after" (lean := "ConDiS.MonotonePolicy.shiftAfter, ConDiS.Crypto.statelessAfterBridge") (uses := "def-policy-evaluation, def-time")
-For a delay $`d`, AFTER evaluates a policy on shifted atoms. Compilation replaces each literal
-$`(a,b)` by $`(\mathsf{after}(a,d),b)`, preserving the gates and the polarity $`b`. A shifted
-literal can be attested using a timestamp log receipt for $`(a,b)` at round $`r_0` and
-a signed beacon round $`r_1\ge r_0+d`. Each leaf has its own receipt round.
+For a waiting time $`d`, the gate (AFTER in the diagram) replaces each literal $`(a,b)` under
+it by $`(\mathsf{after}(a,d),b)`.
 
+- *Public:* the keys of the log authority, of the {tip "time-source"}[time source] and of the
+  gate's checker.
+- *Witness:* the checker's {bpref "def-signature"}[signature] on $`(\mathsf{after}(a,d),b)`,
+  issued exactly when it is shown a receipt of the log authority for $`(a,b)` at a time
+  $`r_0` and a signature of the time source on a time $`r_1\ge r_0+d`.
+
+:::leanPillCaption "shiftAfter"
 ```anchor shiftAfter (project := ".") (module := ConDiS.Policy.Syntax)
 def shiftAfter (deltaHours : Nat) : MonotonePolicy → MonotonePolicy
   | .lit l => .lit { l with atom := .after l.atom deltaHours }
@@ -241,7 +261,9 @@ def shiftAfter (deltaHours : Nat) : MonotonePolicy → MonotonePolicy
   | .any ps => .any (shiftAfterList deltaHours ps)
   | .thresh k ps => .thresh k (shiftAfterList deltaHours ps)
 ```
+:::
 
+:::leanPillCaption "statelessAfterBridge"
 ```anchor statelessAfterBridge (project := ".") (module := ConDiS.Crypto.WitnessEncryption)
 def statelessAfterBridge [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁)
@@ -260,16 +282,18 @@ def statelessAfterBridge [DecidableEq GT]
   else
     none
 ```
+:::
 ::::
 
-:::defTitle "impl-after" "Receipt and beacon verification in the Studio"
+:::defTitle "impl-after" "In the program: the checker of the time gate"
 :::
 
 ::::definition "impl-after" (lean := "ConDiS.Exec.execStatelessAfterBridge") (uses := "def-after")
-The Studio checks the receipt's literal and log signature, checks the beacon's positive
-signature for the supplied round, and compares that round with the receipt time plus the
-delay in seconds. On success the relative-time authority signs the shifted literal.
+{tip "program"}[Program code.] The receipt and the signature are verified for the exact
+literal and times. The three keys are {tip "demo-key"}[demo keys], and
+{tip "delta-hours"}[times are in seconds].
 
+:::leanPillCaption "execStatelessAfterBridge"
 ```anchor execStatelessAfterBridge (project := ".") (module := ConDiS.Exec.Backend)
 def execStatelessAfterBridge (oracles : List ExecOracleKey)
     (anchorLit : SignedLit) (deltaHours : Nat)
@@ -288,22 +312,22 @@ def execStatelessAfterBridge (oracles : List ExecOracleKey)
   let lit : SignedLit := { atom := .after anchorLit.atom deltaHours, expected := anchorLit.expected }
   some { lit := lit, witness := [execBlsSign (relEntity.simSecretKey?.getD 1) lit] }
 ```
+:::
 ::::
 
-:::defTitle "thm-after" "Evidence for a delayed literal"
+:::defTitle "thm-after" "The checker signs exactly when the wait has passed"
 :::
 
 ::::theorem "thm-after" (lean := "ConDiS.Crypto.statelessAfterBridge_spec, ConDiS.MonotonePolicy.satisfiedB_shiftAfter") (uses := "def-after")
-Fix a signed literal, a delay $`d`, and log, beacon, and relative-time signing keys in the
-bilinear pairing model. For honest log and beacon signatures at rounds $`r_0,r_1` with
-$`r_0+d\le r_1`, the bridge returns an attestation that verifies and decrypts the
-shifted leaf to its original share for every share and encryption coin. For arbitrary submitted
-signatures, any successful return implies that both signature checks passed, the time bound
-holds, and the returned literal has the specified shift and polarity.
+Fix a literal $`(a,b)`, a waiting time $`d`, times $`r_0,r_1`, and the three keys.
 
-For any monotone policy and authorization predicate, satisfaction of the shifted policy equals
-satisfaction of the original policy with authorization tested on the shifted literals.
+* If $`r_0+d\le r_1`, the {bpref "def-after"}[checker], given the log authority's receipt at
+  $`r_0` and the time source's signature on $`r_1`, returns an attestation that verifies and
+  decrypts every share encrypted for $`(\mathsf{after}(a,d),b)`.
+* Every attestation it returns, on any input, names $`(\mathsf{after}(a,d),b)` and implies
+  that the receipt and the signature verify and that $`r_0+d\le r_1`.
 
+:::leanPillCaption "statelessAfterBridge_spec"
 ```anchor statelessAfterBridge_spec (project := ".") (module := ConDiS.Crypto.WitnessEncryption)
 theorem statelessAfterBridge_spec [DecidableEq GT]
     (bp : BilinearPairing F G₁ G₂ GT) (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
@@ -330,35 +354,41 @@ theorem statelessAfterBridge_spec [DecidableEq GT]
         r0 + delta ≤ r1 ∧
         att.lit = lit)
 ```
+:::
 
+For every negation-free policy $`Q` and predicate $`A` on literals, with
+$`A_d(a,b)=A(\mathsf{after}(a,d),b)`, the delayed $`Q` is satisfied by $`A` if and only if
+$`Q` is satisfied by $`A_d`.
+
+:::leanPillCaption "satisfiedB_shiftAfter"
 ```anchor satisfiedB_shiftAfter (project := ".") (module := ConDiS.Policy.Proofs)
 theorem MonotonePolicy.satisfiedB_shiftAfter (d : Nat) (auth : SignedLit → Bool) :
     ∀ mp : MonotonePolicy,
       (mp.shiftAfter d).satisfiedB auth =
         mp.satisfiedB (fun l ↦ auth { l with atom := .after l.atom d })
 ```
+:::
 ::::
 
 # Reconstruction and share privacy
 
-:::defTitle "def-share-tree" "The masked share tree"
+:::defTitle "def-share-tree" "Share tree"
 :::
 
 ::::definition "def-share-tree" (lean := "ConDiS.SecretSharing.shareProb, ConDiS.ShareTree.mask, ConDiS.SecretSharing.reconstructTree, ConDiS.SecretSharing.ValidFieldFor") (uses := "def-and, def-or, def-threshold")
-The randomized sharing algorithm applies the gate rules recursively from a root secret $`s` to
-the literal leaves. Write $`T_s` for the resulting random tree. For a predicate $`A` on signed
-literals, the masked tree $`M_A(T_s)` retains the shape, all leaf labels, and exactly those
-leaf shares whose literals satisfy $`A`. Each other leaf records a missing share.
+- $`T_s` is the random tree of shares of $`s\in F` under a negation-free policy, with one
+  share per leaf.
+- $`M_A(T_s)` keeps the shares of the leaves whose literal satisfies the predicate $`A`, and
+  removes the others.
 
-A field is valid for this policy if each integer from one through its maximum threshold width
-is nonzero in the field. This ensures that child evaluation points at each threshold are
-nonzero and pairwise distinct.
-
+:::leanPillCaption "shareProb"
 ```anchor shareProb (project := ".") (module := ConDiS.SecretSharing.Scheme)
 def shareProb [SampleableType F] (mp : MonotonePolicy) (secret : F) : ProbComp (ShareTree F) :=
   shareM ($ᵗ F) mp secret
 ```
+:::
 
+:::leanPillCaption "mask"
 ```anchor mask (project := ".") (module := ConDiS.Policy.ShareTree)
 def mask {α : Type} (auth : SignedLit → Bool) : ShareTree α → ShareTree (Option α)
   | .leaf lit v => .leaf lit (if auth lit then some v else none)
@@ -366,7 +396,9 @@ def mask {α : Type} (auth : SignedLit → Bool) : ShareTree α → ShareTree (O
   | .any cs => .any (maskList auth cs)
   | .thresh k cs => .thresh k (maskList auth cs)
 ```
+:::
 
+:::leanPillCaption "reconstructTree"
 ```anchor reconstructTree (project := ".") (module := ConDiS.SecretSharing.Scheme)
 def reconstructTree : ShareTree (Option F) → Option F
   | .leaf _ v? => v?
@@ -380,22 +412,27 @@ def reconstructTree : ShareTree (Option F) → Option F
         if pts.length < k then none
         else some (lagrangeAtZero (pts.take k))
 ```
+:::
 
+- $`F` is *valid* for the policy if $`1,\ldots,w` are nonzero in $`F`, where $`w` is the
+  largest number of children of a k-of-n gate.
+
+:::leanPillCaption "ValidFieldFor"
 ```anchor ValidFieldFor (project := ".") (module := ConDiS.SecretSharing.Correctness)
 def ValidFieldFor (F : Type) [Field F] (mp : MonotonePolicy) : Prop :=
   ∀ m : Nat, 1 ≤ m → m ≤ mp.maxThreshWidth → (m : F) ≠ 0
 ```
+:::
 ::::
 
-:::defTitle "impl-share-tree" "Sharing and reconstruction in the Studio"
+:::defTitle "impl-share-tree" "In the program: sharing and reconstruction"
 :::
 
 ::::definition "impl-share-tree" (lean := "ConDiS.Exec.execShareTree, ConDiS.Exec.execReconstructTree") (uses := "def-share-tree")
-The Studio represents shares by integers modulo the subgroup order $`q`. It consumes validated
-scalars from the supplied coin tape for additive masks and for Shamir coefficients. Missing or
-out-of-range coins cause sharing to fail. Reconstruction uses addition modulo $`q`, selection
-of an available branch, and interpolation modulo $`q`.
+{tip "program"}[Program code.] The same rules modulo the subgroup order $`q`, with the random
+scalars taken from a list drawn in advance.
 
+:::leanPillCaption "execShareTree"
 ```anchor execShareTree (project := ".") (module := ConDiS.Exec.Backend)
 def execShareTree : MonotonePolicy → Nat → CoinTape (ShareTree Nat)
   | .lit l, s => pure (.leaf l (s % ss512Q))
@@ -413,7 +450,9 @@ def execShareTree : MonotonePolicy → Nat → CoinTape (ShareTree Nat)
       let cs ← execShareZip ps evals
       pure (.thresh k cs)
 ```
+:::
 
+:::leanPillCaption "execReconstructTree"
 ```anchor execReconstructTree (project := ".") (module := ConDiS.Exec.Backend)
 def execReconstructTree : ShareTree (Option Nat) → Option Nat
   | .leaf _ v? => v?
@@ -426,17 +465,19 @@ def execReconstructTree : ShareTree (Option Nat) → Option Nat
         if pts.length < k then none
         else some (lagrangeAtZeroModQ (pts.take k))
 ```
+:::
 ::::
 
-:::defTitle "thm-reconstruction" "Correctness of hierarchical reconstruction"
+:::defTitle "thm-reconstruction" "Reconstruction"
 :::
 
 ::::theorem "thm-reconstruction" (lean := "ConDiS.SecretSharing.reconstructTree_mask_spec, ConDiS.SecretSharing.reconstruct_share_eq_some") (uses := "def-share-tree")
-Fix a well-formed monotone policy over a uniformly sampled field valid for its threshold
-widths, a root secret $`s`, and a predicate $`A` on signed literals. For every possible share
-tree $`t` of $`s`, if reconstruction of $`M_A(t)` returns a scalar, that scalar equals $`s`.
-If $`A` satisfies the policy, reconstruction of $`M_A(t)` returns $`s`.
+Let $`Q` be a well-formed negation-free policy over a {bpref "def-share-tree"}[valid field].
+For every possible tree $`t` of shares of $`s` and every predicate $`A` on literals,
+reconstruction from $`M_A(t)` returns $`s` or $`\bot`, and returns $`s` if $`A` satisfies
+$`Q`.
 
+:::leanPillCaption "reconstructTree_mask_spec"
 ```anchor reconstructTree_mask_spec (project := ".") (module := ConDiS.SecretSharing.Correctness)
 theorem reconstructTree_mask_spec (auth : SignedLit → Bool) {W : Nat}
     (hW : ∀ m : Nat, 1 ≤ m → m ≤ W → (m : F) ≠ 0) :
@@ -447,25 +488,29 @@ theorem reconstructTree_mask_spec (auth : SignedLit → Bool) {W : Nat}
       (∀ v, reconstructTree (t.mask auth) = some v → v = s) ∧
       (mp.satisfiedB auth = true → reconstructTree (t.mask auth) = some s)
 ```
+:::
 
+:::leanPillCaption "reconstruct_share_eq_some"
 ```anchor reconstruct_share_eq_some (project := ".") (module := ConDiS.SecretSharing.Correctness)
 theorem reconstruct_share_eq_some {mp : MonotonePolicy} {auth : SignedLit → Bool}
     (hw : mp.WellFormed) (hF : ValidFieldFor F mp) (hsat : mp.satisfiedB auth = true)
     (s : F) {t : ShareTree F} (ht : t ∈ support (shareProb mp s)) :
     reconstructTree (t.mask auth) = some s
 ```
+:::
 ::::
 
-:::defTitle "thm-share-privacy" "Perfect privacy of the masked share tree"
+:::defTitle "thm-share-privacy" "Share privacy"
 :::
 
 ::::theorem "thm-share-privacy" (lean := "ConDiS.SecretSharing.evalDist_share_unauthorized_eq") (uses := "def-share-tree")
-Fix a well-formed monotone policy over a uniformly sampled field valid for its threshold widths.
-Fix a predicate $`A` on signed literals that does not satisfy the policy. For all root secrets
-$`s_0,s_1`, the masked trees have identical distributions, jointly over all visible leaves.
+Let $`Q` be a well-formed negation-free policy over a {bpref "def-share-tree"}[valid field],
+and $`A` a predicate on literals that does not satisfy $`Q`. Then, for all secrets $`s_0`
+and $`s_1`, the masked trees have the same distribution:
 
-$$`\mathcal L(M_A(T_{s_0}))=\mathcal L(M_A(T_{s_1})).`
+$$`M_A(T_{s_0})\ \overset{d}{=}\ M_A(T_{s_1}).`
 
+:::leanPillCaption "evalDist_share_unauthorized_eq"
 ```anchor evalDist_share_unauthorized_eq (project := ".") (module := ConDiS.SecretSharing.Privacy)
 theorem evalDist_share_unauthorized_eq {mp : MonotonePolicy} {auth : SignedLit → Bool}
     (hw : mp.WellFormed) (hF : ValidFieldFor F mp) (hunsat : mp.satisfiedB auth = false)
@@ -474,4 +519,5 @@ theorem evalDist_share_unauthorized_eq {mp : MonotonePolicy} {auth : SignedLit �
     𝒟[ShareTree.mask auth <$> shareProb mp s₀] =
       𝒟[ShareTree.mask auth <$> shareProb mp s₁]
 ```
+:::
 ::::

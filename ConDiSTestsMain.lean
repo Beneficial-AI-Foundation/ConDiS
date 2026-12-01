@@ -19,7 +19,7 @@ private def assertCond (label : String) (cond : Bool) : IO Unit := do
     throw <| IO.userError s!"  [FAIL] {label}"
 
 open Std Async Http in
-/-- Exercise the manual through the same response builder as the Studio HTTP handler. -/
+/-- Exercise the manual through the same response builder as the app's HTTP handler. -/
 private def testDocumentation : IO Unit := IO.FS.withTempDir fun root => do
   let chapter := root / "threshold"
   IO.FS.createDirAll chapter
@@ -38,6 +38,29 @@ private def testDocumentation : IO Unit := IO.FS.withTempDir fun root => do
     (asset.line.headers.get? .contentType).map toString == some "text/css; charset=utf-8")
   let absent ← Async.block (serveDocumentation root "/docs/absent/")
   assertCond "Missing documentation returns 404" (absent.line.status == .notFound)
+
+/-- The top bar: the pink `Work in progress` capsule, then `Show math` and `Show proofs`. The
+link opens the manual in the same tab (the manual has a link back), by a relative address, so
+it also works where the app is published under a sub-path. Hover text is in `data-tip`, never
+in `title`. -/
+private def testTopBar : IO Unit := do
+  let html := renderStudioInner initialEditorState
+  let bar := ((html.splitOn "<div class=\"topbar\">").getD 1 "").splitOn "<span id=\"ui-ctx\""
+    |>.headD ""
+  let zone := ((bar.splitOn "<div class=\"top-tools\">").getD 1 "")
+  assertCond "Top bar: the Work in progress capsule, then Show math and Show proofs"
+    ((zone.splitOn "id=\"math-toggle\"").length == 2 &&
+      (zone.splitOn ">Show math</button>").length == 2 &&
+      (zone.splitOn "id=\"proofs-link\"").length == 2 &&
+      (zone.splitOn ">Show proofs</a>").length == 2 &&
+      (zone.splitOn "<span class=\"wip-mark\">Work in progress</span>").length == 2 &&
+      ((zone.splitOn "wip-mark").headD "").length < ((zone.splitOn "math-toggle").headD "").length)
+  assertCond "Top bar: the manual link is relative, opens in the same tab, and is no page tab"
+    ((zone.splitOn " href=\"docs/\"").length == 2 &&
+      (zone.splitOn "target=").length == 1 &&
+      (html.splitOn "href=\"/docs").length == 1 &&
+      (html.splitOn "Documentation</a>").length == 1 &&
+      (bar.splitOn " title=\"").length == 1)
 
 /-- Lock Secret, `Commitment Match` row, before (`unchosen`) and after (`picked`) Clinical Trial
 is chosen. -/
@@ -72,6 +95,7 @@ rejection scalar sampling (`0 .. q - 1`), Lagrange vector-table interpolation
 on the `Ledger`. -/
 def main : IO Unit := do
   testDocumentation
+  testTopBar
   IO.println "=== ConDiS End-to-End Verification & Conformance Suite ==="
   let (kzgParams, kzgEntries) := defaultKzgRegistry
   let recTrial := (kzgEntries.find? (·.id == "trial")).getD default

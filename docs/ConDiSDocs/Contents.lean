@@ -1,18 +1,18 @@
 import ConDiSDocs.Guarantees
 import ConDiSDocs.PolicyReference
 
-/-! The ConDiS cryptography manual. -/
+/-! The ConDiS manual, in two parts: the app as a whole, then policies and their cryptography. -/
 
 open Verso.Genre Manual
+open Informal
 
-#doc (Manual) "Conditional secret disclosure" =>
+#doc (Manual) "ConDiS: conditional disclosure of secrets" =>
 %%%
 shortTitle := "ConDiS"
-authors := ["Beneficial AI Foundation"]
 %%%
 
-ConDiS seals a secret under a policy. A recipient presents evidence for the policy's conditions
-to recover the secret and its commitment opening.
+ConDiS locks a secret under a policy. The secret opens when the policy's conditions are met.
+This manual states what Lean proves about it.
 
 {include 0 ConDiSDocs.Guarantees}
 

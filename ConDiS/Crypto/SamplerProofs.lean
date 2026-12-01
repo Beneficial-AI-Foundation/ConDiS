@@ -202,10 +202,13 @@ theorem acceptScalarCandidate_zero :
 Under 32 independent uniform OS bytes `raw ← OracleComp.replicate 32 ($ᵗ UInt8)`, every scalar
 `v : Fin ss512Q` (including `0`) is produced by `acceptScalarCandidate` with identical probability
 `((256 ^ 32 : ℕ) : ℝ≥0∞)⁻¹`. -/
+-- ANCHOR: prEvent_acceptScalarCandidate_singleton
 theorem prEvent_acceptScalarCandidate_singleton (v : Fin ss512Q) :
     Pr{let raw ← OracleComp.replicate 32 ($ᵗ UInt8)}[
       acceptScalarCandidate (ByteArray.mk raw.toArray) = some v.val] =
-      ((256 ^ 32 : ℕ) : ℝ≥0∞)⁻¹ := by
+      ((256 ^ 32 : ℕ) : ℝ≥0∞)⁻¹
+-- ANCHOR_END: prEvent_acceptScalarCandidate_singleton
+    := by
   let targetList : List UInt8 := (natToBytesBE v.val 32).data.toList
   have hlen : targetList.length = 32 := natToBytesBE_size v.val 32
   have hev : (fun raw : List UInt8 ↦

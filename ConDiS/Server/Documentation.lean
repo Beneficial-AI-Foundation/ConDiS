@@ -6,13 +6,22 @@ module
 
 public import Std.Http
 
-/-! # Serving the rendered Verso manual under the Studio's `/docs/` route -/
+/-! # Serving the rendered manual under the app's `/docs/` route -/
 
 @[expose] public section
 
 namespace ConDiS.Server
 
 open Std Async Http
+
+/-- Folder that holds the rendered manual: the value of the environment variable `CONDIS_DOCS`
+if it is set and not empty, otherwise `.lake/build/docs/html-multi` under the working directory,
+where `scripts/docs-studio.sh` writes it. The variable lets a copy of the program that was not
+built on the spot, such as a downloaded one, serve a manual unpacked next to it. -/
+def documentationRoot : IO System.FilePath := do
+  match ← IO.getEnv "CONDIS_DOCS" with
+  | some dir => if dir.isEmpty then pure ".lake/build/docs/html-multi" else pure dir
+  | none => pure ".lake/build/docs/html-multi"
 
 /-- Media type of an asset emitted by the Verso renderer. -/
 def docsContentType (path : System.FilePath) : String :=
@@ -45,7 +54,9 @@ def serveDocumentation (root : System.FilePath) (uri : String) :
       s.toList.all (fun c => c.isAlphanum || "-._~@".toList.contains c)) do
     return ← missing
   unless ← root.isDir do
-    return ← Response.notFound.text "Build the ConDiS manual with scripts/docs-studio.sh --render-only."
+    return ← Response.notFound.text <|
+      "The manual is not built here. Run scripts/docs-studio.sh --render-only, " ++
+      "or set CONDIS_DOCS to the folder that holds it."
   let dir ← IO.FS.realPath root
   let target := segments.foldl (fun p s => if s.isEmpty then p else p / s) dir
   let isDir ← target.isDir

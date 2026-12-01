@@ -7,17 +7,11 @@ Authors: Beneficial AI Foundation
 module
 
 /-!
-# Disclosure Policy Syntax
+# Disclosure policies
 
-Abstract syntax for conditional secret disclosure policies over real-world oracle events,
-together with the target Negation Normal Form (`MonotonePolicy`) used by the linear
-secret-sharing compiler.
-
-- `EventAtom`: an atomic real-world proposition identified by a trusted source `oracleId`,
-  a canonical `topic` string, and an optional expiration `deadline`.
-- `SignedLit`: an explicit boolean outcome `(atom, expected)` attested by `atom.oracleId`.
-- `Policy`: surface Boolean and `k`-of-`n` threshold formulas including negation (`not`).
-- `MonotonePolicy`: negation-free monotone formulas over `SignedLit` leaves.
+A surface policy combines events by negation, conjunction, disjunction, thresholds and delays.
+Its compiled form is a monotone policy over signed literals. Each literal specifies an event and
+the Boolean outcome required to authorize its leaf share.
 -/
 
 @[expose] public section
@@ -242,24 +236,15 @@ def zkPointShort (y : Nat) : String :=
   let hex := String.ofList (List.replicate (130 - digits.length) '0' ++ digits)
   "0x" ++ (hex.take 8).toString ++ "…" ++ (hex.drop 122).toString
 
-/-- Atomic disclosure condition spanning the five base classes plus shifted relative-time leaves:
-- `sig signerId tag`: public-key entity `signerId` signs `(tag, expected)`.
-- `time epoch`: **Absolute Time** — oblivious `drand`/`tlock` beacon (`timeBeaconId`) attests round `t ≥ epoch`.
-- `snark a2 a1 a0 y`: **Private Proof** — stateless ZK verifier (`zkVerifierId`) verifies
-  knowledge of a *hidden* `w ∈ 𝔽_q` with `(a₂·w² + a₁·w + a₀)·G = Y`, where `y` holds the curve
-  point `Y` as one number.
-- `pubWitness kind target`: **Public Proof** — stateless evaluator (`pubWitnessId`) directly
-  checks a *publicly revealed* `w` against an arbitrary computable predicate.
-- `kzg polyId z y`: **Sealed Commitment** — signer-free KZG vector opening `polyId[z] = y`.
-- `after anchor deltaHours`: **Relative Time** — `anchor` was verified and timestamped on the
-  append-only log at round `r₀`, and the oblivious beacon has reached `r₁ ≥ r₀ + deltaHours`. -/
+/-- Event named by a policy leaf. The constructors specify the statement for which evidence
+is required. -/
 inductive EventAtom where
   /-- Public-key signer `signerId` attests boolean outcome on message `tag`. -/
   | sig (signerId : OracleId) (tag : String)
-  /-- Oblivious wall-clock beacon attests round `t ≥ epoch`. -/
+  /-- The time source has signed the time `epoch`. -/
   | time (epoch : Nat)
-  /-- Zero-knowledge proof of a hidden `w` with `(a₂·w² + a₁·w + a₀)·G = Y`; `y` holds the curve
-  point `Y` as one number. -/
+  /-- Private proof of knowledge of a scalar `w` satisfying `(a₂·w² + a₁·w + a₀)·G = Y`,
+  where `y` encodes the public point `Y`. -/
   | snark (a2 a1 a0 y : Nat)
   /-- Publicly revealed witness `w` satisfying computable predicate `(kind, target)`. -/
   | pubWitness (kind : PubPredKind) (target : Nat)
@@ -269,8 +254,7 @@ inductive EventAtom where
   | after (anchor : EventAtom) (deltaHours : Nat)
   deriving DecidableEq, Repr, Inhabited, Hashable
 
-/-- A signed literal `(atom, expected)` representing an explicit `true` or `false` outcome
-attested by an entity signature or a direct linear pairing witness. -/
+/-- An event and the Boolean outcome required of its evidence. -/
 structure SignedLit where
   /-- Underlying atomic proposition. -/
   atom : EventAtom
@@ -292,10 +276,12 @@ def baseAtom : EventAtom → EventAtom
 
 /-- Resolve design-time dynamic `Absolute Time` (`Now + delta`) to a concrete wall-clock round
 `nowRound + delta` when locking a secret onto the Ledger. -/
+-- ANCHOR: EventAtom_resolveNow
 def resolveNow (nowRound : Nat) : EventAtom → EventAtom
   | .time delta => .time (nowRound + delta)
   | .after anchor d => .after (anchor.resolveNow nowRound) d
   | other => other
+-- ANCHOR_END: EventAtom_resolveNow
 
 /-- Resolve design-time per-secret signature placeholder `blobScopeTag` (`"@blob"`) to the
 specific locked secret's `blobId` at deposit time. -/
@@ -367,8 +353,7 @@ def prettyHuman : SignedLit → String
 
 end SignedLit
 
-/-- Surface disclosure policy supporting Boolean connectives, `k`-of-`n` thresholds, and
-relative cooldown windows (`after`). -/
+/-- A policy over events with Boolean connectives, thresholds, and relative-time delays. -/
 inductive Policy where
   /-- Atomic real-world event proposition. -/
   | atom (a : EventAtom)
@@ -718,8 +703,8 @@ end
 
 mutual
 
-/-- Replace each literal’s atom by its shift through `deltaHours` beacon units, preserving
-the literal’s polarity and the shape of the policy. -/
+/-- Replace each literal's atom by its shift through `deltaHours` time units (seconds in the
+program, despite the name), preserving the literal's polarity and the shape of the policy. -/
 -- ANCHOR: shiftAfter
 def shiftAfter (deltaHours : Nat) : MonotonePolicy → MonotonePolicy
   | .lit l => .lit { l with atom := .after l.atom deltaHours }

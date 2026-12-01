@@ -1,14 +1,14 @@
 import ConDiSDocs.Common
 import ConDiS.UI.Model
 
-/-! Two policies from the Studio library and their conditions for disclosure. -/
+/-! Two of the app's starter policies, and how their secret is shared. -/
 
 open Verso.Genre Manual
 open Verso.Genre.Manual.InlineLean
 open Verso.Code.External
 open Informal
 
-#doc (Manual) "Worked policies" =>
+#doc (Manual) "Starter policies" =>
 
 # Quorum
 
@@ -16,18 +16,14 @@ open Informal
 :::
 
 ::::definition "example-quorum" (lean := "ConDiS.UI.starterPolicies") (uses := "def-signature, def-threshold, thm-reconstruction, thm-share-privacy")
-Let $`S_i` be a positive {bpref "def-signature"}[signature] on the deposited secret's
-identifier by authority $`i`. Quorum is the {bpref "def-threshold"}[threshold]
-$`2` of $`(S_1,S_2,S_3)`. With no signatures or just one, the value is unknown if the
-remaining authorities have supplied no evidence. Any two positive signatures make it true.
+$$`Q=2\text{ of }(S_1,S_2,S_3),`
 
-For a root scalar $`s`, draw a uniform scalar $`a`. The three leaves protect
-$`s+a,s+2a,s+3a`. For example, if the first and third signatures are available, the
-two points $`(1,s+a)` and $`(3,s+3a)` determine the constant term $`s` by
-{bpref "thm-interpolation"}[interpolation at zero]. In the ideal sharing model, the
-distribution of any one visible share is independent of $`s` by
-{bpref "thm-share-privacy"}[share privacy].
+where $`S_i` is the {bpref "def-signature"}[Signature] of authority $`i` on the secret's blob.
+The {bpref "def-threshold"}[shares] of $`s` are $`y_i=s+ia` for a uniform $`a`. Two
+signatures recover $`s`, for example $`s=2y_1-y_2`. One share alone is
+{bpref "thm-share-privacy"}[independent of $`s`].
 
+:::leanPillCaption "starterPolicies (Quorum)"
 ```anchor starterQuorum (project := ".") (module := ConDiS.UI.Model)
   { id := "quorum"
     title := "Quorum"
@@ -37,31 +33,34 @@ distribution of any one visible share is independent of $`s` by
       .atom (.sig "pk3" blobScopeTag)
     ] },
 ```
+:::
 ::::
 
 # Vault Recovery
 
-:::defTitle "example-vault-recovery" "A private credential or delayed trustee approval"
+:::defTitle "example-vault-recovery" "A private proof, or a wait and two of three signatures"
 :::
 
-::::definition "example-vault-recovery" (lean := "ConDiS.UI.starterPolicies, ConDiS.UI.defaultZkAtom") (uses := "example-quorum, def-private-proof, def-time, def-and, def-or")
-Let $`C` be the {bpref "def-private-proof"}[private proof] of the Recovery Credential, and
-$`T` the {bpref "def-time"}[beacon condition] for 86,400 seconds after locking. With the
-three signature conditions of {bpref "example-quorum"}[Quorum], the policy is
+:::::::definition "example-vault-recovery" (lean := "ConDiS.UI.starterPolicies, ConDiS.UI.defaultZkAtom") (uses := "example-quorum, def-private-proof, def-time, def-and, def-or")
+$$`C\ \text{or}\ (T\ \text{and}\ Q),`
 
-$$`C\ \lor\ \bigl(T\ \land\ \mathsf{Threshold}_2(S_1,S_2,S_3)\bigr).`
+where $`C` is the {bpref "def-private-proof"}[Private Proof] of the entry Recovery Credential,
+$`T` the {bpref "def-time"}[Time] condition for 24 hours after locking, and $`Q` the
+{bpref "example-quorum"}[Quorum]. Both children of the {bpref "def-or"}[or-gate] receive the
+shared scalar $`s`.
 
-The {bpref "def-or"}[disjunction] gives both branches the same root scalar $`s`. A verified
-credential attestation therefore suffices on its own. In the recovery branch, the
-{bpref "def-and"}[conjunction] draws a uniform scalar $`r`, gives $`r` to the time leaf,
-and gives $`s-r` to the trustees' threshold. Any two trustee signatures recover $`s-r`.
-The beacon evidence releases $`r`, so both results together recover $`s`.
+::::::gameGrid
+:::::gameCell "\\textsf{Private Proof}" (kind := "compact")
+The checker's signature on the literal of $`C` decrypts $`s`, at any time.
+:::::
+:::::gameCell "\\textsf{Time and Quorum}" (kind := "compact")
+The {bpref "def-and"}[and-gate] splits $`s` into a uniform share $`r` for $`T` and the share
+$`s-r` for $`Q`. The time source's signature decrypts $`r`, and two of the three signatures
+recover $`s-r`.
+:::::
+::::::
 
-For example, without the credential, two trustee signatures before the release time leave
-the time share unavailable. At the release time, the same signatures and the beacon
-attestation satisfy the recovery branch. With only one trustee signature, the beacon
-attestation still leaves the threshold one signature short.
-
+:::leanPillCaption "starterPolicies (Vault Recovery)"
 ```anchor starterVaultRecovery (project := ".") (module := ConDiS.UI.Model)
   { id := "vault_recovery"
     title := "Vault Recovery"
@@ -77,4 +76,5 @@ attestation still leaves the threshold one signature short.
       ]
     ] }
 ```
-::::
+:::
+:::::::

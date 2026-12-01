@@ -748,7 +748,7 @@ theorem starterInstances_wellFormed {i : PolicyInstance} (hmem : i ∈ starterIn
   have hall : starterInstances.all (fun inst ↦ inst.policy.wellFormedB) = true := by decide
   exact List.all_eq_true.mp hall i hmem
 
-/-- Initial studio state satisfies `WellFormedEditor`. -/
+/-- The initial editor state satisfies `WellFormedEditor`. -/
 theorem initialEditorState_wellFormed : WellFormedEditor initialEditorState :=
   ⟨by decide, rfl, by decide,
     fun _ hp ↦ starterPolicies_wellFormed hp,

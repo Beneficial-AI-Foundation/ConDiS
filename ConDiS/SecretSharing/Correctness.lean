@@ -14,13 +14,9 @@ public import ConDiS.SecretSharing.Scheme
 /-!
 # Correctness of hierarchical secret sharing
 
-For a well-formed monotone policy, suppose all positive integers up to its widest threshold
-are nonzero in the sharing field. Every possible share tree for a secret `s` satisfies two
-properties. Masking the tree by any authorization predicate can reconstruct only `s`.
-If the predicate satisfies the policy, reconstruction returns `some s`.
-
-The threshold case uses interpolation at zero. The leaf-flattening lemmas relate the tree
-representation to a list of individually disclosed leaf shares.
+Fix a well-formed monotone policy whose threshold evaluation points are valid in the field.
+For every generated share tree, any successful masked reconstruction returns the root secret.
+Reconstruction succeeds whenever the authorization predicate satisfies the policy.
 -/
 
 @[expose] public section
@@ -273,9 +269,8 @@ theorem lagrangeBasisAtZero_eq_eval_basis (pts : List (F × F))
   ext j
   simp [eval_zero_basisDivisor]
 
-/-- **Shamir Lagrange Reconstruction Lemma**: If `pts` has length `k ≥ 1`, distinct first
-coordinates, and every pair `(x, y) ∈ pts` satisfies `y = evalCoeffs (s :: coeffs) x` with
-`coeffs.length = k - 1`, then `lagrangeAtZero pts = s`. -/
+/-- Interpolation at zero from `k ≥ 1` distinct evaluations of a polynomial of degree
+less than `k` recovers its constant coefficient. -/
 -- ANCHOR: lagrangeAtZero_eq_secret
 theorem lagrangeAtZero_eq_secret {s : F} {coeffs : List F} {k : Nat} {pts : List (F × F)}
     (hk1 : 1 ≤ k) (hcoeffs : coeffs.length = k - 1) (hlen : pts.length = k)
@@ -793,8 +788,8 @@ theorem reconstructZip_indexed_spec (auth : SignedLit → Bool) {W : Nat}
 
 end
 
-/-- If the authorization predicate satisfies a well-formed policy and its threshold points
-are valid in the field, every possible share tree reconstructs the original secret after masking. -/
+/-- For a well-formed policy over a valid field, every share tree reconstructs its root
+secret when masked by an authorization predicate satisfying the policy. -/
 -- ANCHOR: reconstruct_share_eq_some
 theorem reconstruct_share_eq_some {mp : MonotonePolicy} {auth : SignedLit → Bool}
     (hw : mp.WellFormed) (hF : ValidFieldFor F mp) (hsat : mp.satisfiedB auth = true)

@@ -11,14 +11,11 @@ public import ConDiS.Crypto.BilinearGroup
 /-!
 # Leaf encryption for linear pairing statements
 
-Let `e : G₁ × G₂ → GT` be a bilinear pairing over a field `F`, and let `H₂ : GT → F`.
-A statement specifies bases `Q₁, …, Qₘ` and a target `T`. A witness is a length-`m`
-vector `π` satisfying `∑ᵢ e(πᵢ, Qᵢ) = T`.
-
-For a field share `s` and encryption coin `r`, the ciphertext is the list of points
-`Uᵢ = r • Qᵢ` and the masked share `V = s + H₂(r • T)`. Every accepted witness recovers
-`s = V − H₂(∑ᵢ e(πᵢ, Uᵢ))` (`linDecrypt_of_verify`). A BLS signature on a literal `l`
-is the one-point instance with basis `g₂` and target `e(H₁(l), pk)`.
+For a bilinear pairing `e`, a witness for bases `Q₁,…,Qₘ` and target `T` is a vector
+`π ∈ G₁ᵐ` satisfying `∑ᵢ e(πᵢ,Qᵢ) = T`. Encrypt a share `s` with coin `r` as
+`Uᵢ = r • Qᵢ`, `V = s + H₂(r • T)`. Every accepted witness recovers
+`s = V − H₂(∑ᵢ e(πᵢ,Uᵢ))` (`linDecrypt_of_verify`). A BLS leaf uses the single basis
+`g₂` and target `e(H₁(lit),pk)`.
 -/
 
 @[expose] public section
@@ -81,8 +78,7 @@ def verifyLinearWitness [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (stmt : LinearPairingStmt G₂ GT) (π : List G₁) : Bool :=
   (π.length == stmt.bases.length) && decide (bp.multiPair π stmt.bases = stmt.target)
 
-/-- One-point pairing statement for a signature on `lit` under key `pk`, with basis `g₂`
-and target `e(H₁(lit), pk)`. -/
+/-- One-point BLS statement with basis `g₂` and target `e(H₁(lit),pk)`. -/
 -- ANCHOR: blsLinearStmt
 def blsLinearStmt {Lit : Type} (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : Lit → G₁) (pk : G₂) (lit : Lit) : LinearPairingStmt G₂ GT :=
@@ -151,8 +147,7 @@ theorem bfDecrypt_bfEncryptDet (bp : BilinearPairing F G₁ G₂ GT)
   dsimp only
   rw [pair_blsSign_ephemeral, add_sub_cancel_right]
 
-/-- Any signature accepted on a literal under a given public key recovers every share encrypted
-for that literal and key, for every encryption coin. -/
+/-- A verifying signature decrypts any share encrypted for its literal and public key. -/
 -- ANCHOR: bfDecrypt_of_blsVerify
 theorem bfDecrypt_of_blsVerify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashToG₁ : SignedLit → G₁) (hashGTToF : GT → F)
@@ -187,8 +182,7 @@ def linDecrypt (bp : BilinearPairing F G₁ G₂ GT) (hashGTToF : GT → F)
     (π : List G₁) (ct : LinearLeafCiphertext G₂ F) : F :=
   ct.maskedShare - hashGTToF (bp.multiPair π ct.ephemerals)
 
-/-- For every statement and accepted witness, decrypting a leaf encrypted under that statement
-returns its original field share for every encryption coin. -/
+/-- Any accepted witness decrypts every leaf share encrypted under its pairing statement. -/
 theorem linDecrypt_of_verify [DecidableEq GT] (bp : BilinearPairing F G₁ G₂ GT)
     (hashGTToF : GT → F) (stmt : LinearPairingStmt G₂ GT) (π : List G₁)
     (share r : F) (hver : bp.verifyLinearWitness stmt π = true) :

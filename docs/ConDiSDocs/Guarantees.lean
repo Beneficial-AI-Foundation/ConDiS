@@ -1,30 +1,63 @@
 import ConDiSDocs.Common
 import ConDiS.EndToEnd
+import ConDiS.Crypto.SamplerProofs
 
-/-! Studio invariants, disclosure correctness, and selective confidentiality. -/
+/-! Part 1, the app: results that hold for every policy. -/
 
 open Verso.Genre Manual
 open Verso.Genre.Manual.InlineLean
 open Verso.Code.External
 open Informal
 
-#doc (Manual) "Application guarantees" =>
+#doc (Manual) "The app" =>
 
-A Studio policy specifies which evidence permits disclosure of a deposited secret. The results
-below connect an edited canvas to its policy, state when disclosure succeeds and what public
-verification certifies, and bound what a selective adversary can distinguish in the ideal game.
+Results that hold for every policy.
 
-# The Studio and its policy
+:::table +header (align := left)
+*
+  * Section
+  * Result
+  * Proved about
+*
+  * {bpref "thm-editor-session"}[Editor]
+  * After any sequence of edits, the policy is well formed, and the root of the diagram shows
+    the policy's value.
+  * the program's code
+*
+  * {bpref "thm-visual-disclosure"}[Lock and open]
+  * Evidence that meets the policy opens the secret. Every opening that verifies carries such
+    evidence.
+  * a {tip "model"}[model] of the scheme
+*
+  * {bpref "thm-visual-confidentiality"}[Secrecy]
+  * While the policy is not met: a bound on the {tip "advantage"}[advantage] of any adversary
+    in distinguishing which secret is locked.
+  * an {tip "game"}[idealised game]
+*
+  * {bpref "thm-frame-roundtrips"}[Frames]
+  * A policy, a blob or a proof is encoded as a list of frames. Decoding that list returns the
+    value that was encoded.
+  * the program's code
+*
+  * {bpref "thm-sampler"}[Random scalars]
+  * The program turns 32 random bytes into a scalar, or rejects them. If the bytes are
+    uniform, every scalar comes out with the same probability.
+  * the program's code
+:::
+
+# Editor
+
+The statements of this section are about {tip "program-thm"}[program code].
 
 :::defTitle "def-editor-invariant" "Well-formed editor state"
 :::
 
 ::::definition "def-editor-invariant" (lean := "ConDiS.UI.WellFormedEditor")
-An editor state is well formed when its design and lock canvases are well formed, the selected
-path identifies a node in the design canvas, and every saved policy and every policy instance
-carries a well-formed policy. In particular, threshold gates have a threshold between one and
-their number of children.
+An editor state is *well formed* if the design canvas, the *Lock Secret* canvas, every saved
+policy and every policy instance are well formed, and the selected path names a node of the
+design canvas.
 
+:::leanPillCaption "WellFormedEditor"
 ```anchor WellFormedEditor (project := ".") (module := ConDiS.UI.Proofs)
 def WellFormedEditor (s : EditorState) : Prop :=
   s.canvas.WellFormed ∧
@@ -33,44 +66,24 @@ def WellFormedEditor (s : EditorState) : Prop :=
   (∀ sp ∈ s.savedPolicies, sp.policy.WellFormed) ∧
   (∀ inst ∈ s.policyInstances, inst.policy.WellFormed)
 ```
+:::
 ::::
 
-:::defTitle "thm-frame-roundtrips" "Frame decoding recovers the encoded value"
+:::defTitle "thm-editor-session" "Editor session: well-formedness and root status"
 :::
 
-::::theorem "thm-frame-roundtrips" (lean := "ConDiS.Wire.decodePolicyFrames_encodePolicyFrames, ConDiS.Wire.decodeBlobFrames_encodeBlobFrames, ConDiS.Wire.decodeProofFrames_encodeProofFrames")
-For every policy, executable server blob, or executable disclosure proof, decoding its encoded
-sequence of wire frames returns the original value. The statement concerns the corresponding
-frame encoder and decoder for each of the three types.
+::::theorem "thm-editor-session" (lean := "ConDiS.studio_session_wellFormed_and_svg_sound") (uses := "def-editor-invariant, thm-frame-roundtrips")
+Let $`s` be the editor state after any finite sequence of actions from the initial state, and
+$`P` the policy on its design canvas. Then
 
-```anchor decodePolicyFrames_encodePolicyFrames (project := ".") (module := ConDiS.Wire.Proofs)
-theorem decodePolicyFrames_encodePolicyFrames (p : Policy) :
-    decodePolicyFrames (encodePolicyFrames p) = some p
-```
+- $`s` is {bpref "def-editor-invariant"}[well formed], and $`P` is well formed;
+- $`\mathsf{Decode}(\mathsf{Encode}(P))=P`;
+- for every valuation $`v` of the events and every set of highlighted events, the status of
+  the root node of the layout equals the value of the canvas under $`v`, which equals $`P(v)`.
 
-```anchor decodeBlobFrames_encodeBlobFrames (project := ".") (module := ConDiS.Wire.Proofs)
-theorem decodeBlobFrames_encodeBlobFrames (b : ExecServerBlob) :
-    decodeBlobFrames (encodeBlobFrames b) = some b
-```
+{tip "layout"}[Layout, not pixels.]
 
-```anchor decodeProofFrames_encodeProofFrames (project := ".") (module := ConDiS.Wire.Proofs)
-theorem decodeProofFrames_encodeProofFrames (pr : ExecDisclosureProof) :
-    decodeProofFrames (encodeProofFrames pr) = some pr
-```
-::::
-
-:::defTitle "thm-studio-session" "The root status agrees with the policy"
-:::
-
-::::theorem "thm-studio-session" (lean := "ConDiS.studio_session_wellFormed_and_svg_sound") (uses := "def-editor-invariant, thm-frame-roundtrips")
-Start from the initial editor state and apply any finite sequence of editor actions. The final
-state satisfies the {bpref "def-editor-invariant"}[editor invariant]. Its design canvas denotes
-a well-formed policy that round-trips through the {bpref "thm-frame-roundtrips"}[frame codec].
-
-For every three-valued assignment to events and every selection of events to highlight, the first
-node in the computed layout is the root. Its status equals the canvas evaluation and the policy
-evaluation under that assignment. The three possible values are true, false, and unknown.
-
+:::leanPillCaption "studio_session_wellFormed_and_svg_sound"
 ```anchor studio_session_wellFormed_and_svg_sound (project := ".") (module := ConDiS.EndToEnd)
 theorem studio_session_wellFormed_and_svg_sound (acts : List UIAction)
     (env : EventAtom → TriVal) (cut : List EventAtom) :
@@ -83,32 +96,41 @@ theorem studio_session_wellFormed_and_svg_sound (acts : List UIAction)
       rootPn.status = s.canvas.evalVisual env ∧
       s.canvas.evalVisual env = s.canvas.toPolicy.eval3 env
 ```
+:::
 ::::
 
-# Deposit and disclosure
+# Lock and open
 
-:::defTitle "def-blob-protocol" "Deposit, disclose, and verify"
+:::defTitle "def-blob-protocol" "Deposit, Disclose, Verify"
 :::
 
-::::definition "def-blob-protocol" (lean := "ConDiS.BlobProtocol.depositM, ConDiS.BlobProtocol.disclose, ConDiS.BlobProtocol.verifyDisclosure") (uses := "def-policy-evaluation, def-share-tree")
-Fix a field for secret sharing, a resolver assigning public pairing statements to signed
-literals, a commitment algorithm, and symmetric encryption with a key derived from a field
-element. A signed literal specifies an event and its expected Boolean outcome. A set of
-literals is consistent when it contains no event with both outcomes.
+:::::::definition "def-blob-protocol" (lean := "ConDiS.BlobProtocol.depositM, ConDiS.BlobProtocol.disclose, ConDiS.BlobProtocol.verifyDisclosure") (uses := "def-policy-evaluation, def-share-tree")
+Let $`F` be a field and $`R` a map from literals to pairing statements. A *blob*
+$`B=(P,c,L,C)` holds a policy, a commitment, encrypted leaf shares and an encrypted payload.
+For a list $`A` of attestations:
 
-- *Deposit.* Given a well-formed policy and a secret, sample a commitment opening and a root
-  scalar. Share the scalar according to the policy compiled into negation normal form. Encrypt
-  each share under the statement for its leaf. Publish the policy, the commitment, the encrypted
-  leaves, and the secret and opening encrypted under the key derived from the root scalar.
-  Deposit fails for a malformed policy or an unresolved leaf.
-- *Disclose.* Check policy well-formedness and discard candidate attestations that fail witness
-  verification. Require the remaining literals to be consistent and make the policy true.
-  Decrypt the available leaf shares, reconstruct the root scalar, and decrypt the payload.
-  Return the secret, opening, and selected attestations if the commitment check succeeds.
-- *Verify.* Check policy well-formedness, each attestation against its resolved statement,
-  consistency and satisfaction by the included literals, and the commitment opening to the
-  disclosed secret.
+- $`P^+` is the {bpref "thm-compilation"}[compiled form] of $`P`;
+- $`\mathsf{Valid}(A)` is the list of attestations of $`A` that verify under $`R`;
+- $`P[A]` holds if the literals of $`A` are consistent and make $`P` true.
 
+In the app: {tip "exec-scheme"}[program code].
+
+::::::gameGrid
+:::::gameCell "\\mathsf{Deposit}(P,m)" (kind := "scheme-algorithms")
+$`\begin{array}{l}
+\mathbf{require}\ \mathsf{WellFormed}(P)\\
+r\gets\mathsf{SampleOpening}()\\
+k_0\gets\mathsf{SampleScalar}()\\
+c\gets\mathsf{Com}(m,r)\\
+T\gets\mathsf{Share}(P^+,k_0),\quad L\gets[\,]\\
+\mathbf{for}\ (\ell,x)\ \mathbf{in}\ \mathsf{Leaves}(T)\ \mathbf{do}\\
+\quad q\gets R(\ell)\\
+\quad L.\mathsf{append}(\ell,\mathsf{WEnc}(q,x))\\
+C\gets\mathsf{Enc}_{\mathsf{KDF}(k_0)}(m,r)\\
+\mathbf{return}\ (P,c,L,C)
+\end{array}`
+
+:::leanPillCaption "depositM"
 ```anchor depositM (project := ".") (module := ConDiS.Crypto.BlobProtocol)
 def depositM {m : Type → Type*} [Monad m]
     (sampleScalar : m F) (sampleOpening : m Opening)
@@ -136,7 +158,20 @@ def depositM {m : Type → Type*} [Monad m]
           payloadCt := payloadCt
         })
 ```
+:::
+:::::
+:::::gameCell "\\mathsf{Disclose}(B,A)" (kind := "scheme-algorithms")
+$`\begin{array}{l}
+V\gets\mathsf{Valid}(A)\\
+\mathbf{require}\ \mathsf{WellFormed}(P)\land P[V]\\
+X\gets [\,\mathsf{OpenLeaf}(V,\ell,D)\,]_{(\ell,D)\in L}\\
+k_0\gets\mathsf{Reconstruct}(P^+,X)\\
+(m,r)\gets\mathsf{Dec}_{\mathsf{KDF}(k_0)}(C)\\
+\mathbf{require}\ \mathsf{Com}(m,r)=c\\
+\mathbf{return}\ (m,r,\mathsf{Select}(P^+,V))
+\end{array}`
 
+:::leanPillCaption "disclose"
 ```anchor disclose (project := ".") (module := ConDiS.Crypto.BlobProtocol)
 def disclose
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
@@ -170,7 +205,16 @@ def disclose
     attestations := witnessAtts
   }
 ```
+:::
+:::::
+:::::gameCell "\\mathsf{Verify}(B,(m,r,A))" (kind := "scheme-algorithms")
+$`\begin{array}{l}
+\mathbf{return}\ \mathsf{WellFormed}(P)\\
+\qquad{}\land\mathsf{Valid}(A)=A\land P[A]\\
+\qquad{}\land\mathsf{Com}(m,r)=c
+\end{array}`
 
+:::leanPillCaption "verifyDisclosure"
 ```anchor verifyDisclosure (project := ".") (module := ConDiS.Crypto.BlobProtocol)
 def verifyDisclosure
     (suite : DisclosureSuite F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt)
@@ -188,29 +232,31 @@ def verifyDisclosure
     (blob.policy.eval3 (envOf lits) == .true) &&
     decide (suite.commitDet proof.secret proof.opening = blob.commitment)
 ```
-::::
+:::
+:::::
+::::::
 
-:::defTitle "thm-visual-disclosure" "Disclosure completeness and public verification soundness"
+- $`\bot` is returned on a failed requirement, an undefined $`R(\ell)`, or a failed
+  reconstruction.
+- $`\mathsf{OpenLeaf}(V,\ell,D)` decrypts $`D` with the first attestation of $`V` for $`\ell`.
+- $`\mathsf{Select}(P^+,V)` keeps the attestations of a satisfying set of literals of $`P^+`,
+  or $`V` if none is extracted.
+:::::::
+
+:::defTitle "thm-visual-disclosure" "Completeness and soundness"
 :::
 
-::::theorem "thm-visual-disclosure" (lean := "ConDiS.endToEnd_visual_disclosure_iff") (uses := "def-blob-protocol, thm-studio-session, thm-compilation, thm-reconstruction")
-Let the design canvas result from any finite sequence of editor actions from the initial state.
-Use its policy in the {bpref "def-blob-protocol"}[disclosure protocol].
+::::theorem "thm-visual-disclosure" (lean := "ConDiS.endToEnd_visual_disclosure_iff") (uses := "def-blob-protocol, thm-editor-session, thm-compilation, thm-reconstruction")
+Let $`P` be the policy on the canvas after any sequence of edits.
 
-- *Completeness.* Assume symmetric decryption recovers every honestly encrypted payload. Assume
-  each positive integer up to the largest threshold fan-out of the compiled policy is nonzero
-  in the sharing field. For every possible successful deposit of a secret, if the verified
-  candidate attestations give consistent literals that make the canvas true, disclosure returns
-  the deposited secret and a proof accepted by public verification.
-- *Soundness.* For any blob carrying this canvas policy, if public verification accepts a
-  proof, each of its witnesses verifies under its resolved statement. Its literals are
-  consistent and make the canvas true. Its secret and opening reproduce the blob commitment.
+- *Completeness.* Assume $`\mathsf{Dec}_K(\mathsf{Enc}_K(x))=x` for all $`K,x`, and a
+  {bpref "def-share-tree"}[valid field] for $`P^+`. If $`B` is a possible output of
+  $`\mathsf{Deposit}(P,m)` and $`P[\mathsf{Valid}(A)]` holds, then $`\mathsf{Disclose}(B,A)`
+  returns a proof $`(m,r,A')` that $`\mathsf{Verify}` accepts.
+- *Soundness.* If $`B` has policy $`P` and $`\mathsf{Verify}(B,(m,r,A))=1`, then
+  $`\mathsf{Valid}(A)=A`, $`P[A]` holds, and $`\mathsf{Com}(m,r)=c`.
 
-The two implications concern the mathematical protocol parameterized by a cryptographic suite
-and a statement resolver. The Studio executes `execDepositWithCoins`, `execDisclose`, and
-`execVerifyDisclosure`. Its concrete blob and proof values have the
-{bpref "thm-frame-roundtrips"}[frame round-trip guarantee].
-
+:::leanPillCaption "endToEnd_visual_disclosure_iff"
 ```anchor endToEnd_visual_disclosure_iff (project := ".") (module := ConDiS.EndToEnd)
 theorem endToEnd_visual_disclosure_iff
     (acts : List UIAction)
@@ -244,18 +290,21 @@ theorem endToEnd_visual_disclosure_iff
       suite.commitDet proof.secret proof.opening = blob.commitment ∧
       s.canvas.evalVisual (envOf proofLits) = .true)
 ```
+:::
 ::::
 
-:::defTitle "thm-commitment-binding" "Conflicting openings of a hash commitment"
+:::defTitle "thm-commitment-binding" "Two openings of one hash commitment give a collision"
 :::
 
 ::::theorem "thm-commitment-binding" (lean := "ConDiS.Crypto.doubleDisclosure_le_keyedCRAdvantage") (uses := "def-blob-protocol")
-Let the commitment be a keyed hash of a secret and an opening. An adversary receives the sampled
-hash key and returns a commitment and two candidate disclosures. Its success event requires
-distinct secrets and requires both secret-opening pairs to hash to that commitment. The
-probability of this event is at most the collision-finding advantage of the adversary that
-returns the two pairs. The experiment checks the openings independently of the policy evidence.
+Let $`\mathsf{Com}(m,r)=H_h(m,r)` for a keyed hash $`H` with sampled key $`h`. For every
+adversary returning $`c`, $`(m_1,r_1)`, $`(m_2,r_2)`, and the collision adversary $`\mathcal B`
+built from it,
 
+$$`\Pr[m_1\ne m_2\ \land\ H_h(m_1,r_1)=c=H_h(m_2,r_2)]
+\ \le\ \operatorname{Adv}^{\mathrm{coll}}_H(\mathcal B).`
+
+:::leanPillCaption "doubleDisclosure_le_keyedCRAdvantage"
 ```anchor doubleDisclosure_le_keyedCRAdvantage (project := ".") (module := ConDiS.Crypto.Security)
 theorem doubleDisclosure_le_keyedCRAdvantage {K Secret Opening Comm G₁ : Type}
     [SampleableType Opening] [DecidableEq Secret] [DecidableEq Opening] [DecidableEq Comm]
@@ -266,32 +315,34 @@ theorem doubleDisclosure_le_keyedCRAdvantage {K Secret Opening Comm G₁ : Type}
         (CollisionResistance.bindingAdversary_toKeyedCRAdversary
           (doubleDisclosureToBinding adv))
 ```
+:::
 ::::
 
-# Selective confidentiality
+# Secrecy
 
-:::defTitle "def-selective-game" "The ideal selective experiment"
+:::defTitle "def-selective-game" "The idealised game"
 :::
 
-::::definition "def-selective-game" (lean := "ConDiS.Crypto.selectiveIdealBranch") (uses := "def-blob-protocol, def-share-tree")
-Fix a policy $`p`, a list $`E` of signed literals, and public pairing statements for its leaves.
-The *simulated leaf view* of a root scalar is obtained by sharing that scalar under the compiled
-policy. For literals in $`E`, encrypt the share under the public statement. For every other
-leaf, sample the usual ephemeral group elements from one fresh scalar and replace its masked
-share by an independent uniform field element.
+:::::::definition "def-selective-game" (lean := "ConDiS.Crypto.selectiveIdealBranch, ConDiS.Crypto.simLeafCiphertexts") (uses := "def-blob-protocol, def-share-tree")
+Fix a policy $`P`, a list $`E` of literals for which the adversary holds evidence, and $`R`.
+The adversary chooses $`m_1,m_0` and guesses $`b` from $`(c_b,L,C)`. Compared with
+$`\mathsf{Deposit}`, {tip "ideal-key"}[the key $`K` is independent of $`t`] and
+{tip "ideal-leaf"}[a leaf outside $`E` gets a uniform masked share].
 
-Let $`G_b` be the following game for a challenge bit $`b`.
+::::::gameGrid
+:::::gameCell "G_b^{\\mathcal A}(P,E)" (kind := "scheme-algorithms")
+$`\begin{array}{l}
+pp\gets\mathsf{Setup}()\\
+(m_1,m_0,s)\gets\mathcal A.\mathsf{choose}(pp)\\
+K\gets\mathsf{KeyGen}(),\quad t\gets_{\$}F\\
+\mathbf{for}\ i\in(1,0)\ \mathbf{do}\\
+\quad(c_i,r_i)\gets\mathsf{Commit}(pp,m_i)\\
+L\gets\mathsf{Leaves}_{P,E}(t)\\
+C\gets\mathsf{Enc}_K(m_b,r_b)\\
+\mathbf{return}\ \mathcal A.\mathsf{distinguish}(s,c_b,L,C)
+\end{array}`
 
-1. Sample public commitment parameters. Given those parameters, the adversary chooses two
-   secrets $`s_1,s_0` and retains a private state.
-2. Generate a symmetric key and independently sample a uniform root scalar. Commit to both
-   secrets, obtaining commitments $`c_1,c_0` and respective openings $`d_1,d_0`.
-3. Give the adversary $`c_b`, the simulated leaves for the root scalar, and a symmetric
-   encryption of $`(s_b,d_b)`. Return its output bit.
-
-In {bpref "def-blob-protocol"}[deposit] the payload key is derived from the root scalar.
-In this experiment it is sampled by the symmetric scheme's key-generation algorithm.
-
+:::leanPillCaption "selectiveIdealBranch"
 ```anchor selectiveIdealBranch (project := ".") (module := ConDiS.Crypto.Security)
 def selectiveIdealBranch {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt : Type}
     [Field F] [SampleableType F]
@@ -318,17 +369,60 @@ def selectiveIdealBranch {PP F G₁ G₂ GT Secret Opening Comm SymKey PayloadCt
   let payload ← sym.encrypt k (if b then (s₁, d₁) else (s₀, d₀))
   adv.distinguish st (if b then c₁ else c₀, leaves, payload)
 ```
-::::
+:::
+:::::
+:::::gameCell "\\mathsf{Leaves}_{P,E}(t)" (kind := "scheme-algorithms")
+$`\begin{array}{l}
+T\gets\mathsf{Share}(P^+,t),\quad L\gets[\,]\\
+\mathbf{for}\ (\ell,x)\ \mathbf{in}\ \mathsf{Leaves}(T)\ \mathbf{do}\\
+\quad\mathbf{if}\ \ell\in E\ \mathbf{then}\\
+\qquad D\gets\mathsf{WEnc}(R(\ell),x)\\
+\quad\mathbf{else}\\
+\qquad a,u\gets_{\$}F\\
+\qquad D\gets((aQ)_{Q\in R(\ell).\mathsf{bases}},u)\\
+\quad L.\mathsf{append}(\ell,D)\\
+\mathbf{return}\ L
+\end{array}`
 
-:::defTitle "thm-ideal-leaves" "The simulated leaves hide the shared scalar"
+:::leanPillCaption "simLeafCiphertexts"
+```anchor simLeafCiphertexts (project := ".") (module := ConDiS.Crypto.Security)
+def simLeafCiphertexts {F G₁ G₂ GT : Type} [Field F] [SampleableType F]
+    [AddCommGroup G₁] [Module F G₁]
+    [AddCommGroup G₂] [Module F G₂]
+    [AddCommGroup GT] [Module F GT]
+    (bp : BilinearPairing F G₁ G₂ GT)
+    (hashGTToF : GT → F)
+    (stmtOf : SignedLit → LinearPairingStmt G₂ GT) :
+    List (SignedLit × Option F) → ProbComp (List (EncryptedLeaf G₂ F))
+  | [] => pure []
+  | (lit, some s) :: rest => do
+      let ct ← BonehFranklin.linEncryptM ($ᵗ F) bp hashGTToF (stmtOf lit) s
+      let tail ← simLeafCiphertexts bp hashGTToF stmtOf rest
+      pure ({ lit := lit, ct := ct } :: tail)
+  | (lit, none) :: rest => do
+      let r ← $ᵗ F
+      let u ← $ᵗ F
+      let tail ← simLeafCiphertexts bp hashGTToF stmtOf rest
+      let ct : LinearLeafCiphertext G₂ F :=
+        { ephemerals := (stmtOf lit).bases.map (r • ·), maskedShare := u }
+      pure ({ lit := lit, ct := ct } :: tail)
+```
+:::
+:::::
+::::::
+:::::::
+
+:::defTitle "thm-ideal-leaves" "Leaf ciphertexts are independent of the shared scalar"
 :::
 
 ::::theorem "thm-ideal-leaves" (lean := "ConDiS.Crypto.idealLeaves_evalDistEq_of_unsatisfied") (uses := "def-selective-game, thm-compilation, thm-share-privacy")
-Let $`p` be a well-formed policy with a valid sharing field. Fix consistent evidence $`E` for
-which $`p` evaluates to false or unknown. For every pair of root scalars, the complete
-{bpref "def-selective-game"}[simulated leaf view] has the same distribution in both cases.
-This is equality of the joint distribution of the leaf ciphertexts, including their order.
+Let $`P` be well formed over a {bpref "def-share-tree"}[valid field], and $`E` consistent
+with $`P(E)\ne\mathsf{true}`. Then, for all scalars $`t` and $`t'`, the lists of leaf
+ciphertexts have the same distribution:
 
+$$`\mathsf{Leaves}_{P,E}(t)\ \overset{d}{=}\ \mathsf{Leaves}_{P,E}(t').`
+
+:::leanPillCaption "idealLeaves_evalDistEq_of_unsatisfied"
 ```anchor idealLeaves_evalDistEq_of_unsatisfied (project := ".") (module := ConDiS.Crypto.Security)
 theorem idealLeaves_evalDistEq_of_unsatisfied {F G₁ G₂ GT : Type}
     [Field F] [SampleableType F]
@@ -352,25 +446,28 @@ theorem idealLeaves_evalDistEq_of_unsatisfied {F G₁ G₂ GT : Type}
       simLeafCiphertexts bp hashGTToF stmtOf
         ((tree.mask (fun l ↦ authLits.contains l)).flattenLeaves))
 ```
+:::
 ::::
 
-:::defTitle "thm-visual-confidentiality" "Selective distinguishing bound for a Studio policy"
+:::defTitle "thm-visual-confidentiality" "Distinguishing bound"
 :::
 
-::::theorem "thm-visual-confidentiality" (lean := "ConDiS.endToEnd_visual_confidentiality_bound") (uses := "thm-studio-session, def-selective-game, thm-ideal-leaves")
-Fix a Studio canvas reached by any finite sequence of editor actions, a valid sharing field
-for its compiled policy, and consistent evidence under which the canvas is false or unknown.
-For any adversary in the {bpref "def-selective-game"}[ideal selective experiment], write
-$`G^0_b` for the branch $`G_b` sharing zero and $`M` for the game sharing zero, showing
-commitment $`c_1`, and encrypting payload $`(s_0,d_0)`.
+::::theorem "thm-visual-confidentiality" (lean := "ConDiS.endToEnd_visual_confidentiality_bound") (uses := "thm-editor-session, def-selective-game, thm-ideal-leaves")
+Let $`P` be the policy on the canvas after any sequence of edits, over a valid field, and
+$`E` consistent with $`P(E)\ne\mathsf{true}`. For every adversary of the
+{bpref "def-selective-game"}[idealised game],
 
-For Boolean games $`X,Y`, let $`d(X,Y)=\lvert\Pr[X=1]-\Pr[Y=1]\rvert`. Then
+$$`d(G_1,G_0)\ \le\ d(G_1^0,M)+d(M,G_0^0),`
 
-$$`d(G_1,G_0)\;\le\;d(G^0_1,M)+d(M,G^0_0).`
+where
 
-The first distance changes the encrypted payload and the second changes the commitment. The
-bound compares these game distributions for the fixed evidence.
+- $`d(X,Y)=|\Pr[X=1]-\Pr[Y=1]|`;
+- $`G_b^0` is $`G_b` with $`t=0`;
+- $`M` is $`G_0^0` with the commitment $`c_1`.
 
+{tip "hybrid-terms"}[Neither term is bounded by an advantage.]
+
+:::leanPillCaption "endToEnd_visual_confidentiality_bound"
 ```anchor endToEnd_visual_confidentiality_bound (project := ".") (module := ConDiS.EndToEnd)
 theorem endToEnd_visual_confidentiality_bound
     {PP : Type}
@@ -406,4 +503,61 @@ theorem endToEnd_visual_confidentiality_bound
     (𝒟[G true]).boolDist (𝒟[G false]) ≤
       (𝒟[G_zero true]).boolDist (𝒟[G_mid]) + (𝒟[G_mid]).boolDist (𝒟[G_zero false])
 ```
+:::
+::::
+
+# Frames and random scalars
+
+The statements of this section are about {tip "program-thm"}[program code].
+
+:::defTitle "thm-frame-roundtrips" "Frame round trip"
+:::
+
+::::theorem "thm-frame-roundtrips" (lean := "ConDiS.Wire.decodePolicyFrames_encodePolicyFrames, ConDiS.Wire.decodeBlobFrames_encodeBlobFrames, ConDiS.Wire.decodeProofFrames_encodeProofFrames")
+For every policy, blob or disclosure proof $`x` of the program, with $`\mathsf{Encode}(x)` its
+list of frames,
+
+$$`\mathsf{Decode}(\mathsf{Encode}(x))=x.`
+
+{tip "bytes"}[Frames, not bytes.]
+
+:::leanPillCaption "decodePolicyFrames_encodePolicyFrames"
+```anchor decodePolicyFrames_encodePolicyFrames (project := ".") (module := ConDiS.Wire.Proofs)
+theorem decodePolicyFrames_encodePolicyFrames (p : Policy) :
+    decodePolicyFrames (encodePolicyFrames p) = some p
+```
+:::
+
+:::leanPillCaption "decodeBlobFrames_encodeBlobFrames"
+```anchor decodeBlobFrames_encodeBlobFrames (project := ".") (module := ConDiS.Wire.Proofs)
+theorem decodeBlobFrames_encodeBlobFrames (b : ExecServerBlob) :
+    decodeBlobFrames (encodeBlobFrames b) = some b
+```
+:::
+
+:::leanPillCaption "decodeProofFrames_encodeProofFrames"
+```anchor decodeProofFrames_encodeProofFrames (project := ".") (module := ConDiS.Wire.Proofs)
+theorem decodeProofFrames_encodeProofFrames (pr : ExecDisclosureProof) :
+    decodeProofFrames (encodeProofFrames pr) = some pr
+```
+:::
+::::
+
+:::defTitle "thm-sampler" "Uniformity of the scalar filter"
+:::
+
+::::theorem "thm-sampler" (lean := "ConDiS.Crypto.prEvent_acceptScalarCandidate_singleton")
+On 32 independent uniform bytes, the filter `acceptScalarCandidate` returns each scalar
+$`v<q` with probability $`256^{-32}`, where $`q` is the order of the scalar field.
+
+{tip "sampler-loop"}[The sampling loop is outside the theorem.]
+
+:::leanPillCaption "prEvent_acceptScalarCandidate_singleton"
+```anchor prEvent_acceptScalarCandidate_singleton (project := ".") (module := ConDiS.Crypto.SamplerProofs)
+theorem prEvent_acceptScalarCandidate_singleton (v : Fin ss512Q) :
+    Pr{let raw ← OracleComp.replicate 32 ($ᵗ UInt8)}[
+      acceptScalarCandidate (ByteArray.mk raw.toArray) = some v.val] =
+      ((256 ^ 32 : ℕ) : ℝ≥0∞)⁻¹
+```
+:::
 ::::
