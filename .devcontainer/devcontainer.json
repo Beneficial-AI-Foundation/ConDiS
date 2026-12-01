@@ -1,9 +1,16 @@
 // GitHub Codespaces: a private copy of the full app for one person.
 //
-// It does not build Lean. It downloads the program and the manual that the "Site and release"
-// workflow publishes on the "latest" release, starts the program on port 8080, and asks for that
-// port to be opened in the preview (if the preview does not open, the Ports tab has the address).
+// A codespace always opens the editor. The app is a page: in the editor's preview, or in a
+// browser tab at the address the Ports tab shows for port 8080.
+//
+// It does not build Lean. When the codespace is created, it downloads the program and the manual
+// that the "Site and release" workflow publishes on the "latest" release. Each time the editor
+// connects, it starts the program on port 8080, unless it is already running, and prints its
+// address in the terminal. Port 8080 is forwarded, with a request to open it in the preview.
 // The world is yours alone and is gone when the codespace stops.
+//
+// The program is started when the editor connects (postAttachCommand), as GitHub's templates
+// start their servers, and not when the container starts.
 //
 // If the download fails, for example because the release is not published yet, the create command
 // prints one line that says so and fails. Both commands are in condis.sh, next to this file.
@@ -11,7 +18,7 @@
   "name": "ConDiS",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu24.04",
   "postCreateCommand": "bash .devcontainer/condis.sh download",
-  "postStartCommand": "bash .devcontainer/condis.sh start",
+  "postAttachCommand": { "app": "bash .devcontainer/condis.sh start" },
   "forwardPorts": [8080],
   "portsAttributes": {
     "8080": { "label": "ConDiS", "onAutoForward": "openPreview" }
