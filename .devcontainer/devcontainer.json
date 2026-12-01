@@ -1,9 +1,9 @@
 // GitHub Codespaces: a private copy of the full app for one person.
 //
-// It does not build Lean. It downloads the program that the "Site and release" workflow publishes
-// on the "latest" release, starts it on port 8080, and asks for that port to be opened in the
-// preview (if the preview does not open, the Ports tab has the address). The world is yours alone
-// and is gone when the codespace stops.
+// It does not build Lean. It downloads the program and the manual that the "Site and release"
+// workflow publishes on the "latest" release, starts the program on port 8080, and asks for that
+// port to be opened in the preview (if the preview does not open, the Ports tab has the address).
+// The world is yours alone and is gone when the codespace stops.
 //
 // If the download fails, for example because the release is not published yet, the create command
 // prints one line that says so and fails. Both commands are in condis.sh, next to this file.

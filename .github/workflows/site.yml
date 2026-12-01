@@ -1,8 +1,8 @@
 # Every push to main: build and test, then publish two things.
 # - On GitHub Pages: the recorded demo, a small copy of the app that needs no server
-#   (see ConDiS/Server/Recording.lean).
-# - On the "latest" release: the program for Linux, which GitHub Codespaces downloads
-#   (see .devcontainer/devcontainer.json).
+#   (see ConDiS/Server/Recording.lean), and the whole manual under docs/ (see docs/).
+# - On the "latest" release: the program for Linux and the manual, which GitHub Codespaces
+#   downloads (see .devcontainer/condis.sh).
 #
 # This workflow does not switch GitHub Pages on. Do it by hand, once, before the first push to
 # main: in the repository's settings, Pages > Build and deployment > Source = GitHub Actions.
@@ -49,11 +49,20 @@ jobs:
           build: true
           test: true
 
-      - name: Record the demo
+      # The manual, as static pages (see docs/ and scripts/docs-studio.sh). The first run also
+      # compiles Verso, which is not prebuilt.
+      - name: Render the manual
+        run: scripts/docs-studio.sh --render-only
+
+      # The site: the recorded demo at its root and the whole manual under docs/, which is where
+      # the demo's "Show proofs" link points.
+      - name: Record the demo and add the manual
         run: |
           .lake/build/bin/condis-studio record --out _site \
             --repo "https://github.com/${GITHUB_REPOSITORY}" --build "${GITHUB_SHA::7}"
-          du -sh _site
+          cp -R .lake/build/docs/html-multi _site/docs
+          test -f _site/docs/index.html
+          du -sh _site _site/docs
 
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -64,6 +73,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp .lake/build/bin/condis-studio condis-studio-linux-x86_64
+          # The manual goes on the release too, so that a codespace can serve it.
+          tar -czf condis-docs.tar.gz -C .lake/build/docs html-multi
           # What the program needs from the system it runs on.
           ldd condis-studio-linux-x86_64 || true
           gh release delete latest --cleanup-tag --yes || true
@@ -71,10 +82,10 @@ jobs:
           # Remove the tag, or the new release would keep the commit the old tag names.
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
             > /dev/null 2>&1 || true
-          gh release create latest condis-studio-linux-x86_64 \
+          gh release create latest condis-studio-linux-x86_64 condis-docs.tar.gz \
             --target "$GITHUB_SHA" --prerelease \
             --title "Latest build" \
-            --notes "The ConDiS program for Linux (x86-64), rebuilt on every push to main."
+            --notes "The ConDiS program for Linux (x86-64) and the manual, built from main."
 
   publish:
     needs: build
