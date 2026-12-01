@@ -1,0 +1,23 @@
+# Every pull request: build the library and the program, and run the test suite.
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    # Stops a run that hangs.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      # Installs Lean, fetches prebuilt Mathlib, then runs `lake build` and `lake test`.
+      # VCVio, PolyFun and cslib are not prebuilt: a run with no cached build compiles from
+      # source the parts of them that ConDiS needs.
+      - uses: leanprover/lean-action@v1
+        with:
+          build: true
+          test: true

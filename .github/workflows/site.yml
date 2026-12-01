@@ -1,0 +1,91 @@
+# Every push to main: build and test, then publish two things.
+# - On GitHub Pages: the recorded demo, a small copy of the app that needs no server
+#   (see ConDiS/Server/Recording.lean).
+# - On the "latest" release: the program for Linux, which GitHub Codespaces downloads
+#   (see .devcontainer/devcontainer.json).
+#
+# This workflow does not switch GitHub Pages on. Do it by hand, once, before the first push to
+# main: in the repository's settings, Pages > Build and deployment > Source = GitHub Actions.
+#
+# If the "publish" job failed because Pages was off: the "build" job has already published the
+# release, and only the demo is missing. Switch Pages on, then use "Re-run failed jobs" on that
+# run within one day (the demo uploaded by "build" is kept for one day), or run the workflow
+# again on main from the Actions tab.
+name: Site and release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The default. Each job below sets its own permissions, which replace these for that job.
+permissions:
+  contents: read
+
+# One publication at a time, in order.
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Only on main: a manual run from another branch would put that branch's program on the
+    # "latest" release. When this job is skipped, "publish" is skipped too.
+    if: github.ref == 'refs/heads/main'
+    # The same system as the codespace the program runs in.
+    runs-on: ubuntu-24.04
+    # Stops a run that hangs.
+    timeout-minutes: 120
+    permissions:
+      contents: write   # to publish the program on the "latest" release
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs Lean, fetches prebuilt Mathlib, then runs `lake build` and `lake test`.
+      # VCVio, PolyFun and cslib are not prebuilt: a run with no cached build, such as the first
+      # one, compiles from source the parts of them that ConDiS needs.
+      - uses: leanprover/lean-action@v1
+        with:
+          build: true
+          test: true
+
+      - name: Record the demo
+        run: |
+          .lake/build/bin/condis-studio record --out _site \
+            --repo "https://github.com/${GITHUB_REPOSITORY}" --build "${GITHUB_SHA::7}"
+          du -sh _site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Publish the program on the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp .lake/build/bin/condis-studio condis-studio-linux-x86_64
+          # What the program needs from the system it runs on.
+          ldd condis-studio-linux-x86_64 || true
+          gh release delete latest --cleanup-tag --yes || true
+          # A release deleted by hand leaves its tag, and the line above then removes nothing.
+          # Remove the tag, or the new release would keep the commit the old tag names.
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+            > /dev/null 2>&1 || true
+          gh release create latest condis-studio-linux-x86_64 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Latest build" \
+            --notes "The ConDiS program for Linux (x86-64), rebuilt on every push to main."
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write      # to publish the demo on GitHub Pages
+      id-token: write   # asked for by actions/deploy-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
